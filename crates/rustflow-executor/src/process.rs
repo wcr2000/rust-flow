@@ -139,7 +139,7 @@ pub(crate) fn run_via(
     if cancel.is_canceled() {
         return ProcessOutcome::not_started(ProcessEnd::Canceled);
     }
-    let mut cmd = match launcher.and_then(<[OsString]>::split_first) {
+    let (mut cmd, via) = match launcher.and_then(<[OsString]>::split_first) {
         Some((launcher, leading)) => {
             let path = spec
                 .env
@@ -153,9 +153,9 @@ pub(crate) fn run_via(
             }
             let mut c = Command::new(launcher);
             c.args(leading).arg(program);
-            c
+            (c, Some(launcher))
         }
-        None => Command::new(program),
+        None => (Command::new(program), None),
     };
     cmd.args(args).env_clear();
     for key in INHERITED_ENV {
@@ -176,7 +176,16 @@ pub(crate) fn run_via(
     let child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
-            return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(format!("{program}: {e}")));
+            // The program itself was found above, so a failure here is the
+            // launcher's: say so, or the message would blame the task.
+            let message = match via {
+                Some(l) => format!(
+                    "{program}: could not start the task launcher {}: {e}",
+                    l.to_string_lossy()
+                ),
+                None => format!("{program}: {e}"),
+            };
+            return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(message));
         }
     };
     // The child leads its own group, so its PID is the group ID.
@@ -409,8 +418,8 @@ fn end_from_status(status: ExitStatus) -> ProcessEnd {
     }
 }
 
-/// Default search path when `PATH` is unset, as `execvp` uses.
-const DEFAULT_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+/// Default search path when `PATH` is unset, as glibc's `execvp` uses.
+const DEFAULT_PATH: &str = "/bin:/usr/bin";
 
 /// Find `program` the way `execvp` would: as a path if it contains `/`
 /// (relative to `cwd`), otherwise in each directory of `path`. The error is
@@ -437,10 +446,16 @@ fn find_program(
     let dirs = path.map_or_else(|| DEFAULT_PATH.into(), std::ffi::OsStr::to_os_string);
     let mut denied = None;
     for dir in std::env::split_paths(&dirs) {
+        // An empty or relative entry is resolved where the task runs, as
+        // `execvp` in the launcher resolves it after changing directory.
         let dir = if dir.as_os_str().is_empty() {
             Path::new(".").to_path_buf()
         } else {
             dir
+        };
+        let dir = match cwd {
+            Some(base) if dir.is_relative() => base.join(dir),
+            _ => dir,
         };
         match executable(&dir.join(program)) {
             Ok(()) => return Ok(()),

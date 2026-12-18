@@ -270,10 +270,23 @@ pub(crate) fn run(
                 }
             }
         }
-        let state = store
-            .run(&run_id)
-            .map_err(|e| failed(format!("reading run {run_id}: {e}")))?
-            .map(|r| r.state);
+        // A failed read counts like a failed step, so the same limit applies
+        // and running tasks are stopped before giving up.
+        let state = match store.run(&run_id) {
+            Ok(state) => state.map(|r| r.state),
+            Err(e) => {
+                failures += 1;
+                eprintln!("reading run {run_id} failed, retrying: {e}");
+                if failures >= MAX_STEP_FAILURES {
+                    let _ = runner.shutdown(&mut store, now());
+                    return Err(failed(format!(
+                        "giving up after {failures} failed steps in a row: {e}"
+                    )));
+                }
+                std::thread::sleep(RUN_STEP);
+                continue;
+            }
+        };
         match state {
             Some(s) if s.is_terminal() || s == RunState::NeedsReview => {
                 if runner.active() == 0 {
@@ -281,7 +294,10 @@ pub(crate) fn run(
                 }
             }
             Some(_) => {}
-            None => return Err(failed(format!("run {run_id} disappeared"))),
+            None => {
+                let _ = runner.shutdown(&mut store, now());
+                return Err(failed(format!("run {run_id} disappeared")));
+            }
         }
         std::thread::sleep(RUN_STEP);
     }

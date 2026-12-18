@@ -18,7 +18,7 @@ use rustflow_executor::{
 };
 use rustflow_storage::{FinishOutcome, LogStream, Store, StoreError};
 
-use crate::{AttemptEnd, DEFAULT_LEASE, Result, TickReport, record_result, tick};
+use crate::{AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, record_result, tick};
 
 /// How a [`Runner`] works.
 #[derive(Debug, Clone)]
@@ -225,6 +225,9 @@ impl Runner {
                 continue;
             };
             let outcome = handle.join();
+            if let ProcessEnd::SpawnFailed(message) = &outcome.end {
+                self.store_output_later(a.attempt_id, message.as_bytes(), now);
+            }
             // A process stopped because its run was canceled ended as
             // canceled; one stopped only by this shutdown has an unknown
             // outcome.
@@ -285,8 +288,19 @@ impl Runner {
             self.queue_chunk(attempt_id, chunk);
         }
         while let Some(log) = self.pending_logs.front() {
-            store.append_log(log.attempt_id, log.stream, &log.bytes, log.at)?;
-            self.pending_logs.pop_front();
+            match store.append_log(log.attempt_id, log.stream, &log.bytes, log.at) {
+                Ok(()) => {
+                    self.pending_logs.pop_front();
+                }
+                // A row-level error (the attempt is gone, say) would fail the
+                // same way every time: report it once and drop the entry so
+                // it does not hold up the rest of the queue.
+                Err(e) if !e.is_database_failure() => {
+                    self.pending_logs.pop_front();
+                    return Err(e.into());
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
         Ok(())
     }
@@ -317,11 +331,28 @@ impl Runner {
         // finished attempt's log is complete when its outcome is visible.
         self.store_output(store)?;
         while let Some(p) = self.pending_results.front() {
-            let recorded = record_result(store, p.attempt_id, p.fence, &p.end, now)?;
-            let task_state = store.task(&p.run_id, &p.task_id)?.map(|t| t.state);
-            if let Some(p) = self.pending_results.pop_front()
-                && let Some(report) = report.as_deref_mut()
-            {
+            let recorded = match record_result(store, p.attempt_id, p.fence, &p.end, now) {
+                Ok(recorded) => recorded,
+                // As in `store_output`: a row-level error is reported once
+                // and the entry dropped; a database failure keeps it queued.
+                Err(SchedulerError::Store(e)) if !e.is_database_failure() => {
+                    self.pending_results.pop_front();
+                    return Err(e.into());
+                }
+                Err(e) => return Err(e),
+            };
+            // The result is recorded: take it off the queue before anything
+            // else can fail, so it is never recorded twice.
+            let Some(p) = self.pending_results.pop_front() else {
+                break;
+            };
+            // The state is only for the report; a failed read leaves it unknown.
+            let task_state = store
+                .task(&p.run_id, &p.task_id)
+                .ok()
+                .flatten()
+                .map(|t| t.state);
+            if let Some(report) = report.as_deref_mut() {
                 report.finished.push(FinishedAttempt {
                     run_id: p.run_id,
                     task_id: p.task_id,

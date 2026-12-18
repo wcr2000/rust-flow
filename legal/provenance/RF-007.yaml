@@ -40,6 +40,7 @@ destination_paths:
   - crates/rustflow-executor/src/process.rs
   - crates/rustflow-executor/src/slots.rs
   - crates/rustflow-executor/tests/rf007_launcher.rs
+  - crates/rustflow-executor/tests/rf007_launcher_review.rs
   - crates/rustflow-scheduler/Cargo.toml
   - crates/rustflow-scheduler/src/evaluate.rs
   - crates/rustflow-scheduler/src/lib.rs

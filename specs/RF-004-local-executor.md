@@ -79,10 +79,13 @@ would ignore `SIGTERM` and be stopped only by `SIGKILL`.
 
 With a launcher the program is looked up first (as a path when it contains
 `/`, relative to `cwd`; otherwise in the task's `PATH`, or the default
-`/usr/local/bin:/usr/bin:/bin`), so a missing or non-executable program is
-still a spawn failure with the same message as a direct spawn. If `exec`
-fails later anyway, the launcher prints the error on standard error and
-exits with status 127.
+`/bin:/usr/bin`, with empty or relative `PATH` entries taken relative to
+`cwd`), so a missing or non-executable program is still a spawn failure
+with the same message as a direct spawn. The check looks at the execute
+bits, not at who owns the file; if `exec` fails later anyway, the launcher
+prints the error on standard error and exits with status 127. If the
+launcher itself cannot be started (for example, the binary was replaced
+while it ran), the spawn failure says so and names the launcher.
 
 ## Acceptance (from the PRD and issue #4)
 
