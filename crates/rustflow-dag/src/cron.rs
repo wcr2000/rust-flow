@@ -48,6 +48,9 @@ struct Field {
     name: &'static str,
     min: u32,
     max: u32,
+    /// Largest value `*` and `a/n` reach. Day of week accepts 7 for Sunday
+    /// only when written, so `*/2` and `1/2` stop at 6.
+    open_max: u32,
     /// Names for `min`, `min + 1`, …
     names: &'static [&'static str],
     names_start: u32,
@@ -57,6 +60,7 @@ const MINUTE: Field = Field {
     name: "minute",
     min: 0,
     max: 59,
+    open_max: 59,
     names: &[],
     names_start: 0,
 };
@@ -64,6 +68,7 @@ const HOUR: Field = Field {
     name: "hour",
     min: 0,
     max: 23,
+    open_max: 23,
     names: &[],
     names_start: 0,
 };
@@ -71,6 +76,7 @@ const DAY: Field = Field {
     name: "day of month",
     min: 1,
     max: 31,
+    open_max: 31,
     names: &[],
     names_start: 0,
 };
@@ -78,6 +84,7 @@ const MONTH: Field = Field {
     name: "month",
     min: 1,
     max: 12,
+    open_max: 12,
     names: MONTH_NAMES,
     names_start: 1,
 };
@@ -85,6 +92,7 @@ const WEEKDAY: Field = Field {
     name: "day of week",
     min: 0,
     max: 7,
+    open_max: 6,
     names: DAY_NAMES,
     names_start: 0,
 };
@@ -136,7 +144,7 @@ impl Field {
                 None => (item, None),
             };
             let (lo, hi) = if range == "*" {
-                (self.min, self.max)
+                (self.min, self.open_max)
             } else if let Some((a, b)) = range.split_once('-') {
                 let (a, b) = (self.value(a)?, self.value(b)?);
                 if a > b {
@@ -149,7 +157,14 @@ impl Field {
             } else {
                 let a = self.value(range)?;
                 // `a/n` means from a to the maximum.
-                (a, if step.is_some() { self.max } else { a })
+                (
+                    a,
+                    if step.is_some() {
+                        self.open_max.max(a)
+                    } else {
+                        a
+                    },
+                )
             };
             let step = step.unwrap_or(1);
             let mut v = lo;

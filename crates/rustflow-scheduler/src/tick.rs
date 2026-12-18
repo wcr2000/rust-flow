@@ -61,9 +61,20 @@ pub fn create_run_from_pipeline(
     interval: Option<(UnixMillis, UnixMillis)>,
     now: UnixMillis,
 ) -> Result<CreatedRun> {
+    let new = new_run_from_pipeline(pipeline, run_key, trigger, interval)?;
+    Ok(store.create_run(&new, now)?)
+}
+
+/// Validate `pipeline` and describe the run to create from it.
+pub(crate) fn new_run_from_pipeline(
+    pipeline: &str,
+    run_key: &str,
+    trigger: Trigger,
+    interval: Option<(UnixMillis, UnixMillis)>,
+) -> Result<NewRun> {
     let spec = load_pipeline(pipeline).map_err(SchedulerError::Pipeline)?;
     plan(&spec).map_err(SchedulerError::Pipeline)?;
-    let new = NewRun {
+    Ok(NewRun {
         workflow: spec.name.clone(),
         snapshot: pipeline.to_owned(),
         run_key: run_key.to_owned(),
@@ -78,8 +89,7 @@ pub fn create_run_from_pipeline(
                 max_attempts: TaskPolicy::from_spec(t).max_attempts,
             })
             .collect(),
-    };
-    Ok(store.create_run(&new, now)?)
+    })
 }
 
 /// Parsed snapshots, one per run, for the duration of one operation.

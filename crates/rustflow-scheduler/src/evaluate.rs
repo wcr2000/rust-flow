@@ -1,6 +1,8 @@
 //! Registering schedules, creating scheduled runs, pause/resume and manual
 //! runs (RF-006). See `specs/RF-006-cron-and-manual-runs.md`.
 
+use std::collections::HashMap;
+
 use rustflow_core::{UnixMillis, random_hex};
 use rustflow_dag::cron::CronExpr;
 use rustflow_dag::{load_pipeline, plan};
@@ -10,7 +12,7 @@ use rustflow_storage::{
 
 use crate::error::{Result, SchedulerError};
 use crate::schedule::{Schedule, schedule_run_key};
-use crate::tick::create_run_from_pipeline;
+use crate::tick::{create_run_from_pipeline, new_run_from_pipeline};
 use crate::tz::TimeZone;
 
 /// Most runs one schedule gets per evaluation when catching up.
@@ -95,20 +97,21 @@ pub fn register_schedule(
 
 /// Create the runs that are due for every active schedule at `now`.
 ///
-/// Safe to call repeatedly and from several processes: runs are found by
-/// their key before the cursor moves, and the cursor moves with a
-/// compare-and-set. A schedule that fails is skipped and reported; a database
-/// failure stops the evaluation.
+/// Safe to call repeatedly and from several processes: the runs for a
+/// schedule and the move of its cursor happen in one transaction that first
+/// checks the schedule is still active at the cursor this call read, so a
+/// schedule handled elsewhere or paused meanwhile is left alone. A schedule
+/// that fails is skipped and reported; a database failure stops the
+/// evaluation.
 pub fn evaluate_schedules(store: &mut Store, now: UnixMillis) -> Result<ScheduleReport> {
     let mut report = ScheduleReport::default();
+    let mut zones = Zones::default();
     for record in store.schedules()? {
         if record.paused {
             continue;
         }
-        if let Err(e) = evaluate_one(store, &record, now, &mut report) {
-            if let SchedulerError::Store(s) = &e
-                && s.is_database_failure()
-            {
+        if let Err(e) = evaluate_one(store, &record, now, &mut report, &mut zones) {
+            if is_database_failure(&e) {
                 return Err(e);
             }
             report
@@ -119,10 +122,27 @@ pub fn evaluate_schedules(store: &mut Store, now: UnixMillis) -> Result<Schedule
     Ok(report)
 }
 
-fn schedule_of(record: &ScheduleRecord) -> Result<Schedule> {
-    let cron = CronExpr::parse(&record.cron).map_err(SchedulerError::Cron)?;
-    let tz = TimeZone::load(&record.timezone).map_err(SchedulerError::Timezone)?;
-    Ok(Schedule::new(cron, tz))
+fn is_database_failure(e: &SchedulerError) -> bool {
+    matches!(e, SchedulerError::Store(s) if s.is_database_failure())
+}
+
+/// Timezones loaded during one operation, by name.
+#[derive(Default)]
+struct Zones(HashMap<String, TimeZone>);
+
+impl Zones {
+    fn schedule_of(&mut self, record: &ScheduleRecord) -> Result<Schedule> {
+        let cron = CronExpr::parse(&record.cron).map_err(SchedulerError::Cron)?;
+        let tz = match self.0.get(&record.timezone) {
+            Some(tz) => tz.clone(),
+            None => {
+                let tz = TimeZone::load(&record.timezone).map_err(SchedulerError::Timezone)?;
+                self.0.insert(record.timezone.clone(), tz.clone());
+                tz
+            }
+        };
+        Ok(Schedule::new(cron, tz))
+    }
 }
 
 /// Fire times in `(after, before)`, counted up to [`MAX_MISSED_COUNT`].
@@ -141,7 +161,7 @@ fn missed_between(
             at_least = true;
             // Report the true last missed time even when counting stops.
             last = s
-                .prev_at_or_before(UnixMillis(before.0 - 1))
+                .prev_at_or_before(UnixMillis(before.0.saturating_sub(1)))
                 .unwrap_or(next);
             break;
         }
@@ -162,8 +182,9 @@ fn evaluate_one(
     record: &ScheduleRecord,
     now: UnixMillis,
     report: &mut ScheduleReport,
+    zones: &mut Zones,
 ) -> Result<()> {
-    let s = schedule_of(record)?;
+    let s = zones.schedule_of(record)?;
     let cursor = record.cursor;
     let Some(first_due) = s.next_after(cursor).filter(|&f| f <= now) else {
         return Ok(());
@@ -184,37 +205,37 @@ fn evaluate_one(
         (vec![latest], missed)
     };
 
+    let base = new_run_from_pipeline(&record.snapshot, "", Trigger::Schedule, None)?;
+    let mut runs = Vec::with_capacity(fires.len());
     let mut start = s
-        .prev_at_or_before(UnixMillis(fires[0].0 - 1))
+        .prev_at_or_before(UnixMillis(fires[0].0.saturating_sub(1)))
         .unwrap_or(cursor);
     for &fire in &fires {
-        let key = schedule_run_key(fire);
-        match create_run_from_pipeline(
-            store,
-            &record.snapshot,
-            &key,
-            Trigger::Schedule,
-            Some((start, fire)),
-            now,
-        ) {
-            Ok(CreatedRun::Created(run_id)) => report.created.push(ScheduledRun {
-                workflow: record.workflow.clone(),
-                run_id,
-                logical_start: start,
-                logical_end: fire,
-            }),
-            Ok(CreatedRun::Existing(_)) => {}
-            // The key is taken by a run made from another version of the
-            // pipeline (or before the cron changed): that run is the run for
-            // this fire time.
-            Err(SchedulerError::Store(StoreError::Conflict(_)))
-                if store.run_by_key(&record.workflow, &key)?.is_some() => {}
-            Err(e) => return Err(e),
-        }
+        let mut run = base.clone();
+        run.run_key = schedule_run_key(fire);
+        run.logical_start = Some(start);
+        run.logical_end = Some(fire);
+        runs.push(run);
         start = fire;
     }
     let last = fires[fires.len() - 1];
-    store.advance_schedule(&record.workflow, cursor, last, missed.as_ref(), now)?;
+    let Some(results) =
+        store.create_scheduled_runs(&record.workflow, cursor, &runs, last, missed.as_ref(), now)?
+    else {
+        // Another evaluator handled this schedule, or it was paused, after
+        // `record` was read. Nothing was created.
+        return Ok(());
+    };
+    for (run, result) in runs.into_iter().zip(results) {
+        if let CreatedRun::Created(run_id) = result {
+            report.created.push(ScheduledRun {
+                workflow: record.workflow.clone(),
+                run_id,
+                logical_start: run.logical_start.unwrap_or(cursor),
+                logical_end: run.logical_end.unwrap_or(last),
+            });
+        }
+    }
     if let Some(batch) = missed {
         report.missed.push(MissedReport {
             workflow: record.workflow.clone(),
@@ -224,9 +245,13 @@ fn evaluate_one(
     Ok(())
 }
 
-/// Pause a schedule: runs due up to `now` are created first, then no new
-/// scheduled runs start until it is resumed. Returns `false` if it was
-/// already paused. Manual runs are still accepted.
+/// Pause a schedule: runs due up to `now` are created first, as one
+/// evaluation would, then no new scheduled runs start until it is resumed.
+/// With catchup on, fire times still due beyond [`MAX_CATCHUP_RUNS`] are
+/// recorded as missed with reason `catchup_limit`. A schedule that cannot be
+/// evaluated (for example its timezone is no longer installed) is paused
+/// without creating runs. Returns `false` if it was already paused. Manual
+/// runs are still accepted.
 pub fn pause_schedule(store: &mut Store, workflow: &str, now: UnixMillis) -> Result<bool> {
     let record = store
         .schedule(workflow)?
@@ -234,18 +259,53 @@ pub fn pause_schedule(store: &mut Store, workflow: &str, now: UnixMillis) -> Res
     if record.paused {
         return Ok(false);
     }
+    let mut zones = Zones::default();
     let mut ignored = ScheduleReport::default();
-    match evaluate_one(store, &record, now, &mut ignored) {
-        // Another evaluator moved the cursor or paused it meanwhile: fine.
-        Ok(()) | Err(SchedulerError::Store(StoreError::Conflict(_))) => {}
-        Err(e) => return Err(e),
+    match evaluate_one(store, &record, now, &mut ignored, &mut zones) {
+        Ok(()) => record_catchup_leftover(store, workflow, now, &mut zones)?,
+        Err(e) if is_database_failure(&e) => return Err(e),
+        // Pausing is how an operator stops a broken schedule, so it must not
+        // depend on the schedule being evaluable.
+        Err(_) => {}
     }
     Ok(store.pause_schedule(workflow, now)?)
 }
 
+/// Before a pause with catchup on: record fire times due up to `now` that
+/// one evaluation did not reach.
+fn record_catchup_leftover(
+    store: &mut Store,
+    workflow: &str,
+    now: UnixMillis,
+    zones: &mut Zones,
+) -> Result<()> {
+    let Some(current) = store.schedule(workflow)? else {
+        return Ok(());
+    };
+    if current.paused || !current.catchup {
+        return Ok(());
+    }
+    let Ok(s) = zones.schedule_of(&current) else {
+        return Ok(());
+    };
+    let Some(left) = missed_between(
+        &s,
+        current.cursor,
+        UnixMillis(now.0.saturating_add(1)),
+        MissedReason::CatchupLimit,
+    ) else {
+        return Ok(());
+    };
+    match store.advance_schedule(workflow, current.cursor, left.last, Some(&left), now) {
+        Ok(()) | Err(StoreError::Conflict(_)) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Resume a paused schedule. Fire times that fell while it was paused are
 /// reported as missed (reason `paused`) and never run, even with catchup on;
-/// the next run is for the first fire time after `now`.
+/// the next run is for the first fire time after `now`. A schedule that
+/// cannot be evaluated is resumed without a missed report.
 pub fn resume_schedule(
     store: &mut Store,
     workflow: &str,
@@ -257,13 +317,14 @@ pub fn resume_schedule(
     if !record.paused {
         return Ok(ResumeOutcome::NotPaused);
     }
-    let s = schedule_of(&record)?;
-    let missed = missed_between(
-        &s,
-        record.cursor,
-        UnixMillis(now.0 + 1),
-        MissedReason::Paused,
-    );
+    let missed = Zones::default().schedule_of(&record).ok().and_then(|s| {
+        missed_between(
+            &s,
+            record.cursor,
+            UnixMillis(now.0.saturating_add(1)),
+            MissedReason::Paused,
+        )
+    });
     let new_cursor = now.max(record.cursor);
     if store.resume_schedule(workflow, record.cursor, new_cursor, missed.as_ref(), now)? {
         Ok(ResumeOutcome::Resumed(missed))

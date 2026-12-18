@@ -193,7 +193,11 @@ impl TimeZone {
         if l.hour > 23 || l.minute > 59 {
             return LocalResult::Nonexistent;
         }
-        let Some(days) = days_from_civil(l.year, l.month, l.day) else {
+        // `days_from_civil` only bounds the day to 1..=31, so a round trip
+        // rejects dates such as February 30.
+        let Some(days) = days_from_civil(l.year, l.month, l.day)
+            .filter(|&d| civil_from_days(d) == (l.year, l.month, l.day))
+        else {
             return LocalResult::Nonexistent;
         };
         let Some(local) = days
@@ -211,19 +215,26 @@ impl TimeZone {
         // Any offset in effect near `local` is the offset at one of these
         // instants unless two transitions fall within a day of each other.
         let mut found: Vec<i64> = Vec::with_capacity(3);
-        for probe in [local - DAY, local, local + DAY] {
+        for probe in [local.checked_sub(DAY), Some(local), local.checked_add(DAY)] {
+            let Some(probe) = probe else { continue };
             let off = i64::from(self.offset_at_secs(probe));
-            let u = local - off;
+            let Some(u) = local.checked_sub(off) else {
+                continue;
+            };
             if i64::from(self.offset_at_secs(u)) == off && !found.contains(&u) {
                 found.push(u);
             }
         }
+        // Instants that do not fit in milliseconds have no answer.
+        let mut found: Vec<UnixMillis> = found
+            .into_iter()
+            .filter_map(|u| u.checked_mul(1000).map(UnixMillis))
+            .collect();
         found.sort_unstable();
-        let ms = |s: i64| UnixMillis(s.saturating_mul(1000));
         match found.as_slice() {
             [] => LocalResult::Nonexistent,
-            [one] => LocalResult::Single(ms(*one)),
-            [first, .., last] => LocalResult::Ambiguous(ms(*first), ms(*last)),
+            [one] => LocalResult::Single(*one),
+            [first, .., last] => LocalResult::Ambiguous(*first, *last),
         }
     }
 }
@@ -522,9 +533,16 @@ impl PosixRule {
         };
         // UTC instant of each year's start and end.
         let at = |year: i64| -> Option<(i64, i64)> {
-            let start =
-                dst.start.day(year)? * DAY + i64::from(dst.start_time) - i64::from(self.std_offset);
-            let end = dst.end.day(year)? * DAY + i64::from(dst.end_time) - i64::from(dst.offset);
+            let start = dst
+                .start
+                .day(year)?
+                .checked_mul(DAY)?
+                .checked_add(i64::from(dst.start_time) - i64::from(self.std_offset))?;
+            let end = dst
+                .end
+                .day(year)?
+                .checked_mul(DAY)?
+                .checked_add(i64::from(dst.end_time) - i64::from(dst.offset))?;
             Some((start, end))
         };
         let year = civil_from_days(

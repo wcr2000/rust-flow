@@ -250,8 +250,11 @@ fn migration_2_adds_schedules_to_an_existing_database() {
     // Turn the file back into a version 1 database.
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
-        conn.execute_batch("DROP TABLE schedule; DELETE FROM schema_migrations WHERE version = 2;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE schedule; DROP INDEX workflow_version_owner;
+             DELETE FROM schema_migrations WHERE version = 2;",
+        )
+        .unwrap();
     }
     let mut store = Store::open(dir.db()).unwrap();
     assert_eq!(LATEST_SCHEMA_VERSION, 2);
@@ -275,20 +278,134 @@ fn the_schedule_table_rejects_inconsistent_rows() {
         .unwrap();
     drop(store);
     let conn = rusqlite::Connection::open(dir.db()).unwrap();
-    for sql in [
-        "UPDATE schedule SET paused = 2",
-        "UPDATE schedule SET catchup = -1",
-        "UPDATE schedule SET missed_reason = 'bogus', missed_count = 1",
-        "UPDATE schedule SET missed_count = 3",
-        "UPDATE schedule SET missed_reason = 'paused'",
-        "UPDATE schedule SET missed_count = 0, missed_reason = 'paused'",
-        "UPDATE schedule SET missed_total = -1",
-    ] {
-        assert!(conn.execute(sql, []).is_err(), "{sql}");
-    }
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    // A version of another workflow.
     conn.execute(
-        "UPDATE schedule SET missed_count = 1, missed_reason = 'paused'",
+        "INSERT INTO workflow_version (version_id, workflow, fingerprint, snapshot, created_at)
+         VALUES (9999, 'other', 'x', 'x', 0)",
         [],
     )
     .unwrap();
+    const FULL: &str = "missed_count = 1, missed_at_least = 0, missed_first = 5, missed_last = 9";
+    for sql in [
+        "UPDATE schedule SET paused = 2".to_owned(),
+        "UPDATE schedule SET catchup = -1".to_owned(),
+        format!("UPDATE schedule SET {FULL}, missed_reason = 'bogus'"),
+        "UPDATE schedule SET missed_count = 3".to_owned(),
+        "UPDATE schedule SET missed_reason = 'paused'".to_owned(),
+        "UPDATE schedule SET missed_count = 1, missed_reason = 'paused'".to_owned(),
+        "UPDATE schedule SET missed_count = 0, missed_at_least = 0, missed_first = 5,
+             missed_last = 9, missed_reason = 'paused'"
+            .to_owned(),
+        "UPDATE schedule SET missed_count = 1, missed_at_least = 0, missed_first = 9,
+             missed_last = 5, missed_reason = 'paused'"
+            .to_owned(),
+        "UPDATE schedule SET missed_total = -1".to_owned(),
+        "UPDATE schedule SET version_id = 9999".to_owned(),
+        "UPDATE schedule SET version_id = 12345".to_owned(),
+    ] {
+        assert!(conn.execute(&sql, []).is_err(), "{sql}");
+    }
+    for reason in ["catchup_off", "catchup_limit", "paused"] {
+        conn.execute(
+            &format!("UPDATE schedule SET {FULL}, missed_reason = '{reason}'"),
+            [],
+        )
+        .unwrap();
+    }
+}
+
+fn scheduled_run(key: &str, trigger: Trigger) -> NewRun {
+    NewRun {
+        workflow: "etl".into(),
+        snapshot: SNAPSHOT.into(),
+        run_key: key.into(),
+        trigger,
+        logical_start: Some(at(0)),
+        logical_end: Some(at(1)),
+        tasks: vec![NewTask {
+            task_id: "a".into(),
+            max_attempts: 1,
+        }],
+    }
+}
+
+#[test]
+fn scheduled_runs_and_the_cursor_move_together_or_not_at_all() {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(0))
+        .unwrap();
+    let run = scheduled_run("schedule:1", Trigger::Schedule);
+
+    // An evaluator that read the row before a pause creates nothing.
+    assert!(store.pause_schedule("etl", at(0)).unwrap());
+    let stale = store
+        .create_scheduled_runs("etl", at(0), std::slice::from_ref(&run), at(1), None, at(1))
+        .unwrap();
+    assert_eq!(stale, None);
+    assert!(store.runs(Some("etl"), 10).unwrap().is_empty());
+    assert!(
+        store
+            .resume_schedule("etl", at(0), at(0), None, at(1))
+            .unwrap()
+    );
+
+    // An evaluator holding an old cursor creates nothing either.
+    let first = store
+        .create_scheduled_runs("etl", at(0), std::slice::from_ref(&run), at(1), None, at(1))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        first.as_slice(),
+        [rustflow_storage::CreatedRun::Created(_)]
+    ));
+    let again = store
+        .create_scheduled_runs("etl", at(0), std::slice::from_ref(&run), at(1), None, at(1))
+        .unwrap();
+    assert_eq!(again, None);
+    assert_eq!(store.runs(Some("etl"), 10).unwrap().len(), 1);
+
+    // A key used by a manual run is a conflict, and nothing in the batch is
+    // kept: not the run before it, not the cursor.
+    store
+        .create_run(&scheduled_run("schedule:3", Trigger::Manual), at(1))
+        .unwrap();
+    let mut two = scheduled_run("schedule:2", Trigger::Schedule);
+    two.logical_start = Some(at(1));
+    two.logical_end = Some(at(2));
+    let three = scheduled_run("schedule:3", Trigger::Schedule);
+    let err = store
+        .create_scheduled_runs("etl", at(1), &[two, three], at(3), None, at(3))
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Conflict(_)), "{err}");
+    assert!(store.run_by_key("etl", "schedule:2").unwrap().is_none());
+    assert_eq!(store.schedule("etl").unwrap().unwrap().cursor, at(1));
+
+    // A key already used by a scheduled run from another pipeline version
+    // counts as that run.
+    let other = SNAPSHOT.replace("command: [\"true\"]", "command: [\"false\"]");
+    let mut changed = scheduled_run("schedule:1", Trigger::Schedule);
+    changed.snapshot = other;
+    let existing = store
+        .create_scheduled_runs("etl", at(1), &[changed], at(1), None, at(4))
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        existing.as_slice(),
+        [rustflow_storage::CreatedRun::Existing(_)]
+    ));
+
+    // Only scheduled runs of this workflow are accepted.
+    let err = store
+        .create_scheduled_runs(
+            "etl",
+            at(1),
+            &[scheduled_run("x", Trigger::Manual)],
+            at(1),
+            None,
+            at(4),
+        )
+        .unwrap_err();
+    assert!(matches!(err, StoreError::Conflict(_)));
 }

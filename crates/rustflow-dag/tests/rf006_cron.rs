@@ -226,3 +226,21 @@ fn timezone_and_catchup_need_a_schedule() {
         "{d}"
     );
 }
+
+#[test]
+fn open_ended_day_of_week_steps_do_not_wrap_to_sunday() {
+    let every_other = CronExpr::parse("0 0 * * 1/2").unwrap();
+    let days: Vec<u32> = (0..7)
+        .filter(|&wd| every_other.matches_date(1, 15, wd))
+        .collect();
+    assert_eq!(days, vec![1, 3, 5]);
+    let even = CronExpr::parse("0 0 * * */2").unwrap();
+    let days: Vec<u32> = (0..7).filter(|&wd| even.matches_date(1, 15, wd)).collect();
+    assert_eq!(days, vec![0, 2, 4, 6]);
+    // A written 7 is still Sunday.
+    let sunday = CronExpr::parse("0 0 * * 5-7").unwrap();
+    let days: Vec<u32> = (0..7)
+        .filter(|&wd| sunday.matches_date(1, 15, wd))
+        .collect();
+    assert_eq!(days, vec![0, 5, 6]);
+}

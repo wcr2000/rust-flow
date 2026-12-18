@@ -268,9 +268,10 @@ fn malformed_data_is_rejected_without_panicking() {
         TimeZone::from_tzif("x", b"NotTZif"),
         Err(TzError::Invalid { .. })
     ));
-    for cut in [5, 20, 44, 50, good.len() - 3] {
+    // The last cut leaves a footer without its closing newline.
+    for cut in [5, 20, 44, 50, good.len() - 3, good.len() - 1] {
         let r = TimeZone::from_tzif("x", &good[..cut]);
-        assert!(r.is_err() || cut == good.len() - 3, "cut at {cut} accepted");
+        assert!(r.is_err(), "cut at {cut} accepted");
     }
     // Absurd counts.
     let mut huge = good.clone();
@@ -331,5 +332,33 @@ fn to_local_and_resolve_round_trip_outside_transitions() {
             LocalResult::Nonexistent => panic!("{l:?} came from a real instant"),
         }
         t += 37 * 60_000;
+    }
+}
+
+#[test]
+fn impossible_and_extreme_local_times_are_nonexistent() {
+    let ny = zone("America/New_York");
+    assert_eq!(
+        ny.resolve(local(2026, 2, 30, 12, 0)),
+        LocalResult::Nonexistent
+    );
+    assert_eq!(
+        ny.resolve(local(2026, 4, 31, 12, 0)),
+        LocalResult::Nonexistent
+    );
+    assert_eq!(
+        ny.resolve(local(2027, 2, 29, 12, 0)),
+        LocalResult::Nonexistent
+    );
+    assert!(matches!(
+        ny.resolve(local(2028, 2, 29, 12, 0)),
+        LocalResult::Single(_)
+    ));
+    // Far outside any calendar: no panic, no answer.
+    for year in [i64::MAX, i64::MIN, i64::MAX / 86_400 / 366] {
+        assert_eq!(
+            ny.resolve(local(year, 1, 1, 0, 0)),
+            LocalResult::Nonexistent
+        );
     }
 }

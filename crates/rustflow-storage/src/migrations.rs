@@ -93,9 +93,11 @@ CREATE INDEX event_by_run ON event (run_id, event_id);
         version: 2,
         name: "schedules",
         sql: r#"
+CREATE UNIQUE INDEX workflow_version_owner ON workflow_version (workflow, version_id);
+
 CREATE TABLE schedule (
     workflow        TEXT PRIMARY KEY,
-    version_id      INTEGER NOT NULL REFERENCES workflow_version (version_id),
+    version_id      INTEGER NOT NULL,
     cron            TEXT NOT NULL,
     timezone        TEXT NOT NULL,
     catchup         INTEGER NOT NULL CHECK (catchup IN (0, 1)),
@@ -106,10 +108,17 @@ CREATE TABLE schedule (
     missed_at_least INTEGER CHECK (missed_at_least IN (0, 1)),
     missed_first    INTEGER,
     missed_last     INTEGER,
-    missed_reason   TEXT CHECK (missed_reason IN ('catchup_off', 'paused')),
+    missed_reason   TEXT CHECK (missed_reason IN ('catchup_off', 'catchup_limit', 'paused')),
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL,
-    CHECK ((missed_count IS NULL) = (missed_reason IS NULL))
+    -- The last missed batch is either wholly present or wholly absent.
+    CHECK ((missed_count IS NULL) = (missed_reason IS NULL)
+       AND (missed_count IS NULL) = (missed_at_least IS NULL)
+       AND (missed_count IS NULL) = (missed_first IS NULL)
+       AND (missed_count IS NULL) = (missed_last IS NULL)),
+    CHECK (missed_first <= missed_last),
+    -- The version must belong to this schedule's workflow.
+    FOREIGN KEY (workflow, version_id) REFERENCES workflow_version (workflow, version_id)
 );
 "#,
     },

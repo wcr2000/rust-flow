@@ -567,23 +567,164 @@ fn two_evaluators_on_one_database_create_each_run_once() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("state.db");
     let mut a = Store::open(&path).unwrap();
-    let mut b = Store::open(&path).unwrap();
     let p = pipeline("m", "*/10 * * * *", "catchup: true\n");
     register_schedule(&mut a, &p, at(0, 0)).unwrap();
-    let mut now = at(0, 0);
-    let mut created = 0;
-    // Steps of 7 minutes up to 06:04 cover the fires 00:10 to 06:00.
-    while now < at(6, 5) {
-        // Both see the same cursor; one of them loses the compare-and-set.
-        let ra = evaluate_schedules(&mut a, now).unwrap();
-        let rb = evaluate_schedules(&mut b, now).unwrap();
-        created += ra.created.len() + rb.created.len();
-        now = UnixMillis(now.0 + 7 * 60_000);
-    }
+    // Two evaluators in two threads, each with its own connection, are
+    // released together at every step so they read the same cursor and race
+    // for it. Steps of 7 minutes up to 06:04 cover the fires 00:10 to 06:00.
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let workers: Vec<_> = (0..2)
+        .map(|_| {
+            let path = path.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let mut store = Store::open(&path).unwrap();
+                let mut created = 0;
+                let mut now = at(0, 0);
+                while now < at(6, 5) {
+                    barrier.wait();
+                    let report = evaluate_schedules(&mut store, now).unwrap();
+                    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+                    created += report.created.len();
+                    now = UnixMillis(now.0 + 7 * 60_000);
+                }
+                created
+            })
+        })
+        .collect();
+    let created: usize = workers.into_iter().map(|w| w.join().unwrap()).sum();
     let all = ends(&a, "m");
     assert_eq!(all.len(), 36);
     assert_eq!(created, 36);
     assert!(all.windows(2).all(|w| w[0] < w[1]));
-    drop((a, b));
+    drop(a);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_schedule_that_cannot_be_evaluated_can_still_be_paused_and_resumed() {
+    let mut store = Store::open_in_memory().unwrap();
+    let p = pipeline("broken", "0 * * * *", "");
+    // Stored directly, as if the timezone had been uninstalled since.
+    store
+        .upsert_schedule(
+            &rustflow_storage::ScheduleDef {
+                workflow: "broken".to_owned(),
+                snapshot: p,
+                cron: "0 * * * *".to_owned(),
+                timezone: "Nowhere/Gone".to_owned(),
+                catchup: false,
+            },
+            at(0, 0),
+        )
+        .unwrap();
+    let report = evaluate_schedules(&mut store, at(3, 0)).unwrap();
+    assert_eq!(report.skipped.len(), 1);
+    assert!(pause_schedule(&mut store, "broken", at(3, 0)).unwrap());
+    assert!(store.schedule("broken").unwrap().unwrap().paused);
+    assert_eq!(
+        resume_schedule(&mut store, "broken", at(4, 0)).unwrap(),
+        ResumeOutcome::Resumed(None)
+    );
+    let s = store.schedule("broken").unwrap().unwrap();
+    assert!(!s.paused);
+    assert_eq!(s.cursor, at(4, 0));
+    assert!(runs(&store, "broken").is_empty());
+}
+
+#[test]
+fn pausing_with_catchup_records_what_one_evaluation_did_not_reach() {
+    let mut store = Store::open_in_memory().unwrap();
+    let p = pipeline("busy", "* * * * *", "catchup: true\n");
+    register_schedule(&mut store, &p, at(0, 0)).unwrap();
+    // 180 fire times are due; one evaluation creates 100.
+    assert!(pause_schedule(&mut store, "busy", at(3, 0)).unwrap());
+    let made = ends(&store, "busy");
+    assert_eq!(made.len(), 100);
+    assert_eq!(made[99], at(1, 40));
+    let s = store.schedule("busy").unwrap().unwrap();
+    let left = s.last_missed.unwrap();
+    assert_eq!(left.reason, MissedReason::CatchupLimit);
+    assert_eq!(
+        (left.count, left.first, left.last),
+        (80, at(1, 41), at(3, 0))
+    );
+    assert_eq!(s.cursor, at(3, 0));
+    // Resuming reports only what fell while paused.
+    let ResumeOutcome::Resumed(Some(paused)) =
+        resume_schedule(&mut store, "busy", at(4, 0)).unwrap()
+    else {
+        panic!("expected a missed batch")
+    };
+    assert_eq!(paused.reason, MissedReason::Paused);
+    assert_eq!(
+        (paused.count, paused.first, paused.last),
+        (60, at(3, 1), at(4, 0))
+    );
+    assert_eq!(store.schedule("busy").unwrap().unwrap().missed_total, 140);
+}
+
+/// Fire times by brute force: every minute of the window whose local time
+/// matches, keeping only the first instant of a repeated local time.
+fn brute_force_fires(s: &str, tz: &TimeZone, from: UnixMillis, to: UnixMillis) -> Vec<UnixMillis> {
+    let cron = CronExpr::parse(s).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut t = from;
+    while t < to {
+        let l = tz.to_local(t);
+        let days = days_from_civil(l.year, l.month, l.day).unwrap();
+        let weekday = (days + 4).rem_euclid(7) as u32;
+        let key = (l.year, l.month, l.day, l.hour, l.minute);
+        if seen.insert(key)
+            && cron.matches_date(l.month, l.day, weekday)
+            && cron.times().contains(&(l.hour as u8, l.minute as u8))
+        {
+            out.push(t);
+        }
+        t = UnixMillis(t.0 + 60_000);
+    }
+    out
+}
+
+#[test]
+fn fire_times_match_a_minute_by_minute_search_in_unusual_zones() {
+    // Lord Howe moves 30 minutes, Santiago changes at midnight, Sydney is in
+    // the southern hemisphere, Apia skipped 30 December 2011, and New York
+    // is the usual northern case.
+    let cases = [
+        ("Australia/Lord_Howe", 2026),
+        ("America/Santiago", 2026),
+        ("Australia/Sydney", 2026),
+        ("Pacific/Apia", 2011),
+        ("America/New_York", 2026),
+    ];
+    let crons = [
+        "*/30 * * * *",
+        "30 2 * * *",
+        "0 0 * * *",
+        "15 1 * * 0",
+        "0 12 30 * *",
+    ];
+    for (zone, year) in cases {
+        let tz = TimeZone::load(zone).unwrap();
+        let from = utc(year, 1, 1, 0, 0);
+        let to = utc(year + 1, 1, 1, 0, 0);
+        for cron in crons {
+            let s = Schedule::new(CronExpr::parse(cron).unwrap(), tz.clone());
+            let expected = brute_force_fires(cron, &tz, from, to);
+            let got = fires(&s, UnixMillis(from.0 - 1), to);
+            assert_eq!(got.len(), expected.len(), "{zone} {year} `{cron}`");
+            assert!(got == expected, "{zone} {year} `{cron}` differs");
+            // Searching backwards finds the same times.
+            for &f in expected.iter().step_by(97) {
+                assert_eq!(s.prev_at_or_before(f), Some(f), "{zone} `{cron}`");
+                assert_eq!(
+                    s.prev_at_or_before(UnixMillis(f.0 + 59_999)),
+                    Some(f),
+                    "{zone} `{cron}`"
+                );
+            }
+        }
+    }
 }

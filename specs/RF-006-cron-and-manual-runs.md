@@ -29,6 +29,8 @@ Five fields separated by spaces: minute (0–59), hour (0–23), day of month
 Each field is a comma-separated list of items. An item is `*`, a value `a`,
 a range `a-b` (a ≤ b), or any of those followed by `/n` (every n-th value,
 n ≥ 1, starting at the first value of the item; `a/n` means `a-max/n`).
+In the day-of-week field, `*` and `a/n` stop at 6, so `*/2` is 0,2,4,6 and
+`1/2` is 1,3,5; 7 means Sunday only when written, as in `5-7`.
 
 Macros: `@yearly` / `@annually` (`0 0 1 1 *`), `@monthly` (`0 0 1 * *`),
 `@weekly` (`0 0 * * 0`), `@daily` / `@midnight` (`0 0 * * *`), `@hourly`
@@ -86,13 +88,18 @@ paused. With `cursor` the last fire time already handled:
   are stored on the schedule and returned in the report;
 - **catchup on:** every due fire time gets a run, oldest first, at most 100
   per evaluation; the rest are created by later evaluations;
-- the cursor then advances to the last fire time handled, with a
-  compare-and-set, so two evaluators never both advance it.
+- the runs are created and the cursor advances to the last fire time
+  handled **in one transaction**, which first checks that the schedule is
+  still not paused and still has the cursor this evaluation read. If it is
+  paused or another evaluator moved the cursor meanwhile, nothing is created
+  and nothing is reported: the other evaluator handled it.
 
-Runs are created before the cursor moves. If the process stops in between,
-the next evaluation finds the run by its key and does not create another. If
-that key is already used by a run created from an older version of the
-pipeline, the existing run counts as the run for that interval.
+So two evaluators never create the same run, and no run is created for a
+schedule paused after an evaluator read it. If a run key is already used by a
+scheduled run (for example one created from an older version of the
+pipeline), the existing run counts as the run for that interval. A key used
+by a run with another trigger is a conflict: nothing in that evaluation is
+kept and the schedule is reported as skipped.
 
 Missing intervals are only counted up to 100 000 per evaluation; above that
 the report says "at least".
@@ -101,7 +108,11 @@ the report says "at least".
 
 `pause_schedule(store, workflow, now)` first evaluates the schedule once, so
 runs that were already due at `now` are created as usual, then marks it
-paused. It returns `false` when the schedule was already paused and
+paused. With catchup on, fire times still due after that one evaluation
+(more than 100 were due) are recorded as missed with the reason
+`catchup_limit`. A schedule that cannot be evaluated, for example because its
+timezone is no longer installed, is paused without creating runs, because
+pausing is how an operator stops a broken schedule. It returns `false` when the schedule was already paused and
 `NotFound` when there is no schedule. Runs already created continue, and
 manual runs are still accepted.
 
@@ -110,7 +121,8 @@ when the schedule was not paused, and otherwise `ResumeOutcome::Resumed`
 with the missed batch, if any. It moves the cursor to the resume time: fire
 times that fell while the schedule was paused are never run, even with
 catchup on, and are reported as missed with the reason `paused`. The next
-run is for the first fire time after resuming.
+run is for the first fire time after resuming. A schedule that cannot be
+evaluated is resumed without a missed report.
 
 ## Registering a schedule
 
@@ -132,7 +144,10 @@ token, a unique one is generated. Manual runs have no logical interval.
 
 Migration 2 adds a `schedule` table: workflow (primary key), version, cron,
 timezone, catchup, paused, cursor, total missed and the last missed batch
-(count, first, last, reason), created and updated times.
+(count, at-least flag, first, last, reason: `catchup_off`, `catchup_limit`
+or `paused`), created and updated times. Checks keep the missed batch wholly
+present or wholly absent with first ≤ last, and a foreign key on
+(workflow, version) keeps the version within the schedule's workflow.
 
 ## Acceptance (from the PRD and issue #6)
 

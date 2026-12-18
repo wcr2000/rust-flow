@@ -6,13 +6,16 @@
 use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
 use rustflow_core::UnixMillis;
 
-use crate::{Result, Store, StoreError, version_for};
+use crate::{CreatedRun, NewRun, Result, Store, StoreError, Trigger, create_run_in, version_for};
 
 /// Why scheduled intervals were not run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MissedReason {
     /// Catchup is off, so only the latest due interval ran.
     CatchupOff,
+    /// Catchup is on, but the schedule was paused while more intervals were
+    /// due than one evaluation creates.
+    CatchupLimit,
     /// The schedule was paused.
     Paused,
 }
@@ -22,6 +25,7 @@ impl MissedReason {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::CatchupOff => "catchup_off",
+            Self::CatchupLimit => "catchup_limit",
             Self::Paused => "paused",
         }
     }
@@ -30,6 +34,7 @@ impl MissedReason {
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "catchup_off" => Some(Self::CatchupOff),
+            "catchup_limit" => Some(Self::CatchupLimit),
             "paused" => Some(Self::Paused),
             _ => None,
         }
@@ -290,36 +295,106 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current: Option<(bool, i64)> = tx
-            .query_row(
-                "SELECT paused, cursor FROM schedule WHERE workflow = ?1",
-                [workflow],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        match current {
-            None => return Err(not_found(workflow)),
-            Some((true, _)) => {
-                return Err(StoreError::Conflict(format!(
-                    "schedule `{workflow}` is paused"
-                )));
-            }
-            Some((false, cursor)) if cursor != expected_cursor.0 => {
-                return Err(StoreError::Conflict(format!(
-                    "schedule `{workflow}` moved on (cursor is {})",
-                    UnixMillis(cursor)
-                )));
-            }
-            Some(_) if new_cursor < expected_cursor => {
-                return Err(StoreError::Conflict(format!(
-                    "schedule `{workflow}` cursor cannot move back"
-                )));
-            }
-            Some(_) => {}
-        }
+        check_active(&tx, workflow, expected_cursor, new_cursor)?;
         move_cursor(&tx, workflow, new_cursor, missed, now, "")?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Create the runs for an active schedule's due fire times and move its
+    /// cursor, in one transaction, so a run is never created for a schedule
+    /// that was paused or handled by someone else meanwhile.
+    ///
+    /// Returns `None`, changing nothing, if the schedule is paused, its
+    /// cursor is no longer `expected_cursor` or `new_cursor` is earlier.
+    /// Otherwise returns one result per run, in order: a run key already
+    /// used by a scheduled run of this workflow counts as that run, even if
+    /// it was made from another version of the pipeline. A key used by a
+    /// run with another trigger is a [`StoreError::Conflict`] and nothing is
+    /// changed. Every run must have trigger [`Trigger::Schedule`].
+    pub fn create_scheduled_runs(
+        &mut self,
+        workflow: &str,
+        expected_cursor: UnixMillis,
+        runs: &[NewRun],
+        new_cursor: UnixMillis,
+        missed: Option<&MissedBatch>,
+        now: UnixMillis,
+    ) -> Result<Option<Vec<CreatedRun>>> {
+        if let Some(r) = runs
+            .iter()
+            .find(|r| r.workflow != workflow || r.trigger != Trigger::Schedule)
+        {
+            return Err(StoreError::Conflict(format!(
+                "run `{}` is not a scheduled run of workflow `{workflow}`",
+                r.run_key
+            )));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        match check_active(&tx, workflow, expected_cursor, new_cursor) {
+            Ok(()) => {}
+            Err(StoreError::Conflict(_)) => return Ok(None),
+            Err(e) => return Err(e),
+        }
+        let mut created = Vec::with_capacity(runs.len());
+        for run in runs {
+            match create_run_in(&tx, &self.actor, run, now) {
+                Ok(c) => created.push(c),
+                Err(StoreError::Conflict(message)) => {
+                    let taken: Option<(String, String)> = tx
+                        .query_row(
+                            "SELECT run_id, trigger_kind FROM run
+                             WHERE workflow = ?1 AND run_key = ?2",
+                            [workflow, run.run_key.as_str()],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()?;
+                    match taken {
+                        Some((run_id, trigger)) if trigger == Trigger::Schedule.as_str() => {
+                            created.push(CreatedRun::Existing(run_id));
+                        }
+                        _ => return Err(StoreError::Conflict(message)),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        move_cursor(&tx, workflow, new_cursor, missed, now, "")?;
+        tx.commit()?;
+        Ok(Some(created))
+    }
+}
+
+/// Check that a schedule exists, is active, still has `expected_cursor` and
+/// would not move back. [`StoreError::Conflict`] otherwise.
+fn check_active(
+    conn: &rusqlite::Connection,
+    workflow: &str,
+    expected_cursor: UnixMillis,
+    new_cursor: UnixMillis,
+) -> Result<()> {
+    let current: Option<(bool, i64)> = conn
+        .query_row(
+            "SELECT paused, cursor FROM schedule WHERE workflow = ?1",
+            [workflow],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    match current {
+        None => Err(not_found(workflow)),
+        Some((true, _)) => Err(StoreError::Conflict(format!(
+            "schedule `{workflow}` is paused"
+        ))),
+        Some((false, cursor)) if cursor != expected_cursor.0 => Err(StoreError::Conflict(format!(
+            "schedule `{workflow}` moved on (cursor is {})",
+            UnixMillis(cursor)
+        ))),
+        Some(_) if new_cursor < expected_cursor => Err(StoreError::Conflict(format!(
+            "schedule `{workflow}` cursor cannot move back"
+        ))),
+        Some(_) => Ok(()),
     }
 }
 
