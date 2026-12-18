@@ -1,4 +1,4 @@
-# env: Linux 6.18.44-fc-v2836 x86_64; rustc 1.97.0 (2d8144b78 2026-07-07); cargo 1.97.0 (c980f4866 2026-06-30); branch feat/rf-008-logs-dashboard on main 6f03f73
+# env: Linux 6.18.44-fc-v2836 x86_64; rustc 1.97.0 (2d8144b78 2026-07-07); cargo 1.97.0 (c980f4866 2026-06-30); branch feat/rf-008-logs-dashboard on main 6f03f73, with the review fixes
 # note: crates.io is unreachable here, so dependencies were built from their upstream git release tags via [patch.crates-io] path overrides and --locked was not used locally. The --locked run against the committed Cargo.lock is the CI run on the PR.
 $ cargo fmt --all -- --check
 exit=0
@@ -27,45 +27,45 @@ test health_endpoints_need_no_token ... ok
 test manual_runs_are_idempotent_by_key ... ok
 test logs_page_by_sequence_and_escape_text ... ok
 test not_found_resources_are_typed ... ok
-test internal_errors_do_not_leak_details_and_ready_reports_a_broken_store ... ok
-test request_parsing_reads_method_target_headers_and_discards_the_body ... ok
-test operator_decisions_on_review_tasks ... ok
 test pause_and_resume_scheduled_workflows ... ok
+test request_parsing_reads_method_target_headers_and_discards_the_body ... ok
+test internal_errors_do_not_leak_details_and_ready_reports_a_broken_store ... ok
 test request_ids_are_echoed_when_safe_and_generated_otherwise ... ok
+test operator_decisions_on_review_tasks ... ok
 test reusing_a_key_after_the_pipeline_changed_is_a_conflict ... ok
 test tokens_must_be_long_printable_and_are_never_shown ... ok
 test the_server_refuses_a_public_bind_without_allow_remote ... ok
-test unknown_paths_and_versions_are_typed_404s ... ok
 test runs_can_be_read_listed_and_canceled ... ok
+test unknown_paths_and_versions_are_typed_404s ... ok
 test unsafe_characters_in_paths_and_queries_are_400 ... ok
 test workflows_lists_loaded_pipelines_with_schedule_state ... ok
 test wrong_method_is_405_with_allow ... ok
 test the_server_answers_over_tcp_and_enforces_limits ... ok
-test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
      Running tests/rf007_server_limits.rs (target/debug/deps/rf007_server_limits-2e775c5734d3378f)
 test excess_clients_get_503_and_slow_clients_cannot_delay_accept_or_stop ... ok
 test a_client_that_sends_one_byte_at_a_time_is_cut_off_at_the_request_limit ... ok
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.21s
      Running tests/rf008_api.rs (target/debug/deps/rf008_api-6a2e04212f7fbf78)
+test a_run_shows_the_graph_of_its_snapshot ... ok
 test dashboard_assets_are_served_without_a_token_with_strict_headers ... ok
 test other_methods_on_assets_are_405_and_other_paths_keep_rf007_rules ... ok
 test a_workflow_shows_its_graph ... ok
-test a_run_shows_the_graph_of_its_snapshot ... ok
 test the_script_uses_the_endpoints_the_views_need ... ok
 test the_page_is_original_and_loads_only_its_own_files ... ok
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
      Running unittests src/lib.rs (target/debug/deps/rustflow_cli-ece6c120356b744c)
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running unittests src/main.rs (target/debug/deps/rustflow-f8629b7b9e06ab46)
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/rf007_args.rs (target/debug/deps/rf007_args-a45761752fad41b0)
-test state_dir_resolution_order ... ok
 test no_command_or_unknown_command_is_a_usage_error ... ok
-test run_options ... ok
+test state_dir_resolution_order ... ok
 test serve_options_and_defaults ... ok
-test status_cancel_logs ... ok
-test validate_takes_one_or_more_files ... ok
 test version_and_help ... ok
+test run_options ... ok
+test validate_takes_one_or_more_files ... ok
+test status_cancel_logs ... ok
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/rf007_cli.rs (target/debug/deps/rf007_cli-b8c1529b46d0b2f9)
 test a_failed_run_exits_1 ... ok
@@ -79,10 +79,10 @@ test serve_uses_a_token_file_and_refuses_a_weak_one ... ok
 test serve_exposes_an_authenticated_api_on_loopback_and_runs_work ... ok
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
      Running tests/rf007_cli_signals.rs (target/debug/deps/rf007_cli_signals-a85a14ba6a6e0c47)
-test a_missing_program_is_still_reported_as_not_started ... ok
 test a_task_starts_with_no_blocked_or_ignored_signals ... ok
+test a_missing_program_is_still_reported_as_not_started ... ok
 test a_timed_out_task_is_stopped_by_sigterm_without_waiting_for_the_grace_period ... ok
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
      Running tests/rf008_args.rs (target/debug/deps/rf008_args-783652aad2b15daf)
 test export_needs_a_run_and_an_output_directory ... ok
 test prune_logs_needs_a_day_count ... ok
@@ -94,7 +94,7 @@ test stored_logs_are_redacted ... ok
 test export_writes_one_run_to_private_files_and_never_overwrites ... ok
 test prune_logs_removes_output_of_old_runs_and_leaves_a_marker ... ok
 test serve_prunes_at_start_and_serves_the_dashboard ... ok
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
      Running unittests src/lib.rs (target/debug/deps/rustflow_core-5c2800e322f6b499)
 test time::tests::rfc3339_formatting ... ok
 test time::tests::manual_clock_is_shared_between_clones ... ok
@@ -105,8 +105,8 @@ test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 test aggregation_follows_spec_order ... ok
 test attempt_outcomes_limit_the_task_state ... ok
 test only_running_attempts_are_open ... ok
-test task_state_names_round_trip ... ok
 test run_transition_table_matches_spec ... ok
+test task_state_names_round_trip ... ok
 test task_transition_table_matches_spec ... ok
 test terminal_task_states_have_no_exit ... ok
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -116,53 +116,53 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 test blank_schedule_and_timezone_rejected ... ok
 test dangling_dependency_rejected ... ok
 test command_must_be_argv_of_strings ... ok
-test decode_is_deterministic ... ok
 test dependency_on_invalid_but_declared_task_is_not_dangling ... ok
-test diagnostics_render_path_and_code ... ok
 test duplicate_keys_rejected ... ok
-test empty_tasks_rejected ... ok
+test diagnostics_render_path_and_code ... ok
 test duplicate_task_ids_rejected ... ok
+test decode_is_deterministic ... ok
+test empty_tasks_rejected ... ok
 test fixture_file_matches_test_mirror ... ok
 test env_refs_validated ... ok
-test invalid_identifiers_rejected ... ok
 test missing_required_fields_reported_together ... ok
-test root_must_be_mapping ... ok
 test numeric_limits_enforced ... ok
+test repeated_dependency_rejected ... ok
+test root_must_be_mapping ... ok
+test invalid_identifiers_rejected ... ok
 test unknown_task_field_rejected ... ok
 test unknown_top_level_field_rejected ... ok
 test unsupported_version_rejected ... ok
-test repeated_dependency_rejected ... ok
 test valid_fixture_decodes ... ok
 test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/rf001_yaml.rs (target/debug/deps/rf001_yaml-852fb0cb1e23e59c)
 test anchors_and_aliases_rejected ... ok
-test dangling_dependency_reported_even_when_task_has_other_errors ... ok
 test dangling_dependency_in_yaml_rejected ... ok
+test dangling_dependency_reported_even_when_task_has_other_errors ... ok
+test empty_document_rejected ... ok
 test duplicate_task_ids_in_yaml_rejected ... ok
 test block_style_depth_is_limited ... ok
-test fixture_file_loads_end_to_end ... ok
-test empty_document_rejected ... ok
 test large_integers_stay_numbers ... ok
+test fixture_file_loads_end_to_end ... ok
 test multiple_documents_rejected ... ok
 test non_scalar_keys_rejected ... ok
-test nesting_depth_is_limited ... ok
 test parser_keeps_order_and_duplicates ... ok
+test scalars_resolve_with_yaml_1_2_core_schema ... ok
 test special_floats_follow_core_schema ... ok
 test syntax_error_reports_location ... ok
-test scalars_resolve_with_yaml_1_2_core_schema ... ok
-test input_size_is_limited ... ok
 test syntax_errors_name_the_line ... ok
+test tagged_values_must_match_their_tag ... ok
+test nesting_depth_is_limited ... ok
 test unknown_field_in_yaml_rejected ... ok
 test unknown_tags_rejected ... ok
-test tagged_values_must_match_their_tag ... ok
 test unquoted_number_in_argv_is_a_type_error ... ok
+test input_size_is_limited ... ok
 test document_at_the_size_limit_is_accepted ... ok
 test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
      Running tests/rf002_plan.rs (target/debug/deps/rf002_plan-da2b75d4a1b7d8f7)
-test independent_branches_share_a_stage ... ok
-test downstream_waits_for_all_prerequisites ... ok
-test longer_cycle_reported_from_smallest_id_in_run_order ... ok
 test linear_chain_plans_in_dependency_order ... ok
+test downstream_waits_for_all_prerequisites ... ok
+test independent_branches_share_a_stage ... ok
+test longer_cycle_reported_from_smallest_id_in_run_order ... ok
 test plan_ignores_source_order ... ok
 test self_loop_and_cycle_both_reported ... ok
 test self_loop_rejected ... ok
@@ -173,32 +173,32 @@ test property_random_dags_plan_correctly ... ok
 test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
      Running tests/rf005_schema.rs (target/debug/deps/rf005_schema-f17f84a3edbe73ad)
 test retry_delay_out_of_range_rejected ... ok
+test retry_fields_decode_when_valid ... ok
 test retry_fields_with_wrong_types_rejected ... ok
 test retry_fields_default_when_absent ... ok
-test retry_fields_decode_when_valid ... ok
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/rf006_cron.rs (target/debug/deps/rf006_cron-29d054277f238f75)
 test day_fields_match_either_when_both_are_restricted ... ok
-test every_minute_lists_all_times_of_day ... ok
 test bad_schedule_fields_are_reported ... ok
 test invalid_expressions_are_rejected ... ok
 test lists_ranges_and_steps ... ok
-test macros_expand ... ok
 test names_are_case_insensitive_and_sunday_is_0_or_7 ... ok
+test every_minute_lists_all_times_of_day ... ok
+test macros_expand ... ok
 test open_ended_day_of_week_steps_do_not_wrap_to_sunday ... ok
+test timezone_names_are_checked_for_syntax ... ok
 test schedule_fields_decode ... ok
 test timezone_and_catchup_need_a_schedule ... ok
-test timezone_names_are_checked_for_syntax ... ok
 test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running unittests src/lib.rs (target/debug/deps/rustflow_executor-aa8e067b647f7b59)
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/rf004_executor.rs (target/debug/deps/rf004_executor-743ef9fc83c512a0)
 test a_token_canceled_before_start_runs_nothing ... ok
-test arguments_are_passed_without_a_shell ... ok
 test a_panicking_sink_does_not_leave_the_process_running ... ok
-test environment_is_clean_plus_allow_list_plus_task_env ... ok
-test environment_values_are_not_in_debug_output ... ok
+test arguments_are_passed_without_a_shell ... ok
 test background_children_do_not_outlive_a_finished_task ... ok
+test environment_values_are_not_in_debug_output ... ok
+test environment_is_clean_plus_allow_list_plus_task_env ... ok
 test exit_status_is_captured ... ok
 test huge_durations_do_not_panic ... ok
 test output_beyond_the_cap_is_dropped_with_one_marker ... ok
@@ -215,7 +215,7 @@ test working_directory_is_applied ... ok
 test timeout_stops_the_process ... ok
 test timeout_sends_sigterm_to_the_whole_group_first ... ok
 test executor_never_runs_more_than_its_slots ... ok
-test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
      Running tests/rf007_launcher.rs (target/debug/deps/rf007_launcher-67e137e62e365002)
 test missing_or_non_executable_programs_are_still_spawn_failures ... ok
 test a_relative_program_is_found_from_the_working_directory_or_path ... ok
@@ -229,19 +229,26 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
      Running unittests src/lib.rs (target/debug/deps/rustflow_observability-6c96ad8829a3d6be)
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/rf008_redaction.rs (target/debug/deps/rf008_redaction-188069fefc3be917)
-test known_values_are_replaced_everywhere_longest_first ... ok
+test a_known_value_inside_a_key_word_does_not_hide_the_assignment ... ok
+test assignments_inside_escaped_json_are_replaced ... ok
 test bearer_credentials_are_replaced_in_any_case ... ok
+test known_values_are_replaced_everywhere_longest_first ... ok
+test a_url_password_containing_at_is_replaced_whole ... ok
 test many_lines_in_one_push_are_each_redacted ... ok
-test non_utf8_bytes_are_kept_and_ascii_patterns_still_match ... ok
 test ordinary_text_and_empty_values_are_left_alone ... ok
+test non_utf8_bytes_are_kept_and_ascii_patterns_still_match ... ok
+test overlapping_known_values_are_replaced_as_one ... ok
 test passwords_in_urls_are_replaced ... ok
-test the_line_redactor_holds_bytes_until_the_line_ends ... ok
 test sensitive_assignments_are_replaced_in_common_forms ... ok
+test tabs_count_as_blanks_around_separators ... ok
+test the_line_redactor_holds_bytes_until_the_line_ends ... ok
 test the_marker_and_limits_are_as_specified ... ok
+test unterminated_and_escaped_quoted_values_are_replaced ... ok
 test values_shorter_than_the_minimum_and_empty_values_are_not_used ... ok
 test a_long_line_is_stored_in_pieces_and_a_known_value_across_pieces_is_caught ... ok
 test hostile_input_is_handled_in_bounded_time ... ok
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test output_without_newlines_pushed_in_small_pieces_stays_fast ... ok
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
      Running unittests src/lib.rs (target/debug/deps/rustflow_scheduler-2e7dcc69832c0b47)
 test tz::tests::last_week_rule_stays_in_the_month ... ok
 test tz::tests::posix_offsets_count_west ... ok
@@ -253,43 +260,43 @@ test a_canceled_dependency_cancels_its_pending_dependents ... ok
 test a_cancel_request_also_cancels_a_task_in_review ... ok
 test a_run_with_a_broken_snapshot_is_skipped_and_others_continue ... ok
 test a_single_attempt_task_fails_without_retry ... ok
-test an_idempotent_task_is_retried_after_an_expired_lease ... ok
 test an_idempotent_task_that_used_its_attempts_fails_after_an_expired_lease ... ok
-test an_expired_lease_after_a_crash_is_flagged_for_review_and_fenced ... ok
-test backoff_doubles_with_bounded_deterministic_jitter ... ok
+test an_idempotent_task_is_retried_after_an_expired_lease ... ok
 test an_operator_can_resolve_a_task_in_review ... ok
+test backoff_doubles_with_bounded_deterministic_jitter ... ok
 test backoff_is_capped_and_zero_base_retries_at_once ... ok
+test an_expired_lease_after_a_crash_is_flagged_for_review_and_fenced ... ok
 test decision_table_matches_the_spec ... ok
-test an_unreadable_exit_status_is_flagged_for_review ... ok
-test a_task_that_succeeds_on_a_later_attempt_lets_the_run_succeed ... ok
-test expiry_does_nothing_if_the_lease_was_renewed_or_the_attempt_finished ... ok
-test process_ends_map_to_attempt_ends ... ok
 test cancel_request_cancels_waiting_tasks_and_their_dependents ... ok
+test a_task_that_succeeds_on_a_later_attempt_lets_the_run_succeed ... ok
+test an_unreadable_exit_status_is_flagged_for_review ... ok
+test process_ends_map_to_attempt_ends ... ok
 test task_policy_comes_from_the_pipeline_with_defaults ... ok
 test unknown_outcome_is_retried_only_for_idempotent_tasks ... ok
+test expiry_does_nothing_if_the_lease_was_renewed_or_the_attempt_finished ... ok
 test nonzero_exit_retries_after_backoff_then_fails_and_propagates ... ok
 test only_the_failed_branch_is_blocked ... ok
-test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
      Running tests/rf006_schedule.rs (target/debug/deps/rf006_schedule-01fb2a2d70580b64)
 test a_schedule_that_cannot_be_evaluated_can_still_be_paused_and_resumed ... ok
+test a_new_schedule_starts_at_registration_and_runs_each_interval_once ... ok
 test a_run_created_before_a_crash_is_not_created_again ... ok
 test ambiguous_local_times_fire_once_at_the_earlier_instant ... ok
-test a_new_schedule_starts_at_registration_and_runs_each_interval_once ... ok
 test an_unknown_timezone_is_refused_at_registration ... ok
 test catchup_creates_at_most_100_runs_per_evaluation ... ok
 test leap_day_schedules_skip_to_the_next_leap_year ... ok
 test manual_runs_are_accepted_while_the_schedule_is_paused ... ok
+test a_daily_schedule_across_fall_back_creates_one_run_per_day ... ok
 test manual_runs_use_their_idempotency_token ... ok
 test nonexistent_local_times_are_skipped ... ok
-test one_broken_schedule_does_not_stop_the_others ... ok
 test pause_and_resume_of_an_unknown_schedule_are_not_found ... ok
-test a_daily_schedule_across_fall_back_creates_one_run_per_day ... ok
+test one_broken_schedule_does_not_stop_the_others ... ok
 test pause_stops_scheduled_runs_and_resume_does_not_replay_them ... ok
 test pausing_first_creates_the_runs_already_due ... ok
 test registering_again_keeps_the_cursor_and_pause_and_no_schedule_removes_it ... ok
-test pausing_with_catchup_records_what_one_evaluation_did_not_reach ... ok
 test schedules_survive_a_restart ... ok
 test the_cursor_only_moves_from_the_value_the_caller_saw ... ok
+test pausing_with_catchup_records_what_one_evaluation_did_not_reach ... ok
 test a_very_long_outage_reports_at_least_the_counting_limit ... ok
 test utc_is_the_default_and_bangkok_shifts_fire_times ... ok
 test with_catchup_off_only_the_latest_missed_interval_runs_and_the_rest_are_reported ... ok
@@ -297,17 +304,17 @@ test with_catchup_on_every_missed_interval_runs_in_order ... ok
 test two_evaluators_on_one_database_create_each_run_once ... ok
 test the_repeated_hour_does_not_fire_twice ... ok
 test fire_times_match_a_minute_by_minute_search_in_unusual_zones ... ok
-test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.33s
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.78s
      Running tests/rf006_tz.rs (target/debug/deps/rf006_tz-6f6b84aa3f8daa33)
 test a_built_tzif_file_with_transitions_and_footer_is_read ... ok
+test far_future_times_use_the_footer_rule ... ok
 test bangkok_has_a_fixed_offset ... ok
 test footer_rules_alone_are_enough ... ok
-test far_future_times_use_the_footer_rule ... ok
 test impossible_and_extreme_local_times_are_nonexistent ... ok
-test names_are_checked_before_touching_the_file_system ... ok
 test london_and_sydney_switch_on_their_own_rules ... ok
 test new_york_follows_us_daylight_saving_time ... ok
 test utc_is_built_in_and_has_no_offset ... ok
+test names_are_checked_before_touching_the_file_system ... ok
 test malformed_data_is_rejected_without_panicking ... ok
 test to_local_and_resolve_round_trip_outside_transitions ... ok
 test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
@@ -319,25 +326,25 @@ test mark_succeeded_lets_downstream_run ... ok
 test mark_failed_fails_the_run ... ok
 test unknown_run_or_task_is_not_found ... ok
 test retry_returns_the_task_to_ready_while_attempts_remain ... ok
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
      Running tests/rf007_retry_bound.rs (target/debug/deps/rf007_retry_bound-54552fca1b03b2c0)
 test the_checked_transition_still_enforces_the_expected_state ... ok
 test the_checked_transition_refuses_a_task_without_attempts_left ... ok
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
      Running tests/rf007_runner.rs (target/debug/deps/rf007_runner-2f76191a358dbb13)
 test a_missing_runner_variable_fails_the_attempt_without_starting_it ... ok
-test cancel_request_stops_the_running_process ... ok
 test a_failing_task_is_retried_then_fails_the_run ... ok
+test cancel_request_stops_the_running_process ... ok
 test environment_literals_and_runner_variables_reach_the_task ... ok
 test only_run_restricts_which_runs_are_started ... ok
 test runs_a_pipeline_to_success_in_dependency_order_and_stores_output ... ok
-test shutdown_stops_processes_and_records_an_unknown_outcome ... ok
 test output_over_the_cap_is_marked_truncated ... ok
+test shutdown_stops_processes_and_records_an_unknown_outcome ... ok
 test a_fenced_out_attempt_is_stopped ... ok
 test the_parallel_limit_caps_running_processes ... ok
 test timeout_from_the_pipeline_is_enforced ... ok
 test heartbeats_keep_a_long_task_alive_past_its_lease ... ok
-test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.24s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s
      Running tests/rf007_runner_store_failures.rs (target/debug/deps/rf007_runner_store_failures-558416ca7db87fa1)
 test a_process_stopped_for_a_canceled_run_is_recorded_as_canceled_even_at_shutdown ... ok
 test output_and_results_written_while_the_store_fails_are_kept_and_written_later ... ok
@@ -348,48 +355,48 @@ test from_env_values_and_patterns_are_redacted_before_storing ... ok
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
      Running unittests src/lib.rs (target/debug/deps/rustflow_storage-28e12ec9f074ef09)
 test migrations::tests::versions_are_contiguous_and_latest_matches ... ok
-test tests::schema_versions_out_of_range_are_too_new ... ok
 test tests::fingerprint_is_stable ... ok
-test tests::trigger_round_trip ... ok
+test tests::schema_versions_out_of_range_are_too_new ... ok
 test tests::state_columns_accept_exactly_the_known_states ... ok
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test tests::trigger_round_trip ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running tests/rf003_store.rs (target/debug/deps/rf003_store-a180726d46535519)
 test claim_requires_ready_and_rejects_a_second_claim ... ok
 test claim_refuses_when_attempts_are_exhausted ... ok
-test finish_checks_fence_and_rejects_stale_results ... ok
 test cancel_request_is_durable_and_only_for_live_runs ... ok
+test finish_checks_fence_and_rejects_stale_results ... ok
 test attempt_ids_are_not_reused_even_after_the_highest_row_is_deleted ... ok
 test finish_rejects_a_task_state_the_table_forbids ... ok
 test finish_requires_a_task_outcome_that_fits_the_attempt ... ok
 test heartbeat_extends_only_the_current_lease ... ok
 test identical_snapshots_share_a_version_but_changes_do_not_touch_old_runs ... ok
-test newer_schema_is_refused_and_left_unchanged ... ok
 test new_run_starts_queued_with_pending_tasks_and_snapshot ... ok
+test newer_schema_is_refused_and_left_unchanged ... ok
 test migrations_apply_once_and_record_version ... ok
-test running_is_entered_only_by_claim_and_left_only_by_finish ... ok
 test run_key_is_unique_and_idempotent ... ok
+test running_is_entered_only_by_claim_and_left_only_by_finish ... ok
 test transitions_are_compare_and_set_and_follow_the_table ... ok
 test runs_are_listed_newest_first_and_filtered_by_workflow ... ok
 test restart_keeps_snapshot_states_attempt_ids_and_fences ... ok
 test concurrent_claims_from_two_connections_yield_one_attempt ... ok
 test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
      Running tests/rf006_schedule_store.rs (target/debug/deps/rf006_schedule_store-990499e67b3f2c86)
-test a_paused_schedule_cannot_advance_and_resume_checks_the_cursor ... ok
-test a_new_schedule_starts_at_registration_and_updates_keep_the_cursor ... ok
 test a_schedule_and_its_runs_share_one_stored_version ... ok
-test the_cursor_moves_only_forward_from_the_value_seen ... ok
+test a_new_schedule_starts_at_registration_and_updates_keep_the_cursor ... ok
+test a_paused_schedule_cannot_advance_and_resume_checks_the_cursor ... ok
 test missed_totals_add_up_and_the_last_batch_is_kept ... ok
+test the_cursor_moves_only_forward_from_the_value_seen ... ok
 test scheduled_runs_and_the_cursor_move_together_or_not_at_all ... ok
 test migration_2_adds_schedules_to_an_existing_database ... ok
 test the_schedule_table_rejects_inconsistent_rows ... ok
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
      Running tests/rf007_logs.rs (target/debug/deps/rf007_logs-9b665576900cab1d)
-test chunks_keep_capture_order_and_streams ... ok
 test paging_with_after_and_limit ... ok
+test chunks_keep_capture_order_and_streams ... ok
 test stream_names_round_trip ... ok
 test long_writes_are_split_and_empty_writes_store_nothing ... ok
-test sequence_numbers_are_per_attempt ... ok
 test unknown_attempt_is_not_found ... ok
+test sequence_numbers_are_per_attempt ... ok
 test migration_3_adds_log_storage_to_an_existing_database ... ok
 test the_log_table_rejects_inconsistent_rows ... ok
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
@@ -410,23 +417,10 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 exit=0
-$ for n in 1 2 3 4 5; do cargo test -p rustflow-cli; done
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
-# 5 of 5 runs reported 5 passed, 0 failed
-$ node --version && node --test crates/rustflow-api/ui/tests/logic.test.mjs
-v22.23.5
-ok 1 - a task's column is one more than its deepest dependency; rows follow task-id order
-ok 2 - an empty graph and unknown dependencies do not break the layout
-ok 3 - a cycle (which validation rejects) still terminates
-ok 4 - durations read naturally
-ok 5 - durations come from RFC 3339 times, open ones up to now
-ok 6 - states have readable labels and classes
-ok 7 - log pages use after and the page size
-# tests 7
-# pass 7
-# fail 0
-exit=0
+$ for n in 1 2 3 4 5; do cargo test -p rustflow-observability; done
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+# 5 of 5 runs reported 19 passed, 0 failed

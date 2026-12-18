@@ -510,13 +510,21 @@ pub(crate) fn export(run_id: &str, out: &Path, state_flag: Option<PathBuf>) -> O
             "run ID {run_id} cannot be used as a directory name"
         )));
     }
-    let write_err = |p: &Path, e: io::Error| failed(format!("cannot write {}: {e}", p.display()));
+    let attempts = store.attempts(run_id).map_err(err)?;
+    // Every name is checked before anything is created, so a refused export
+    // leaves nothing behind.
+    if let Some(a) = attempts.iter().find(|a| !path_safe(&a.task_id)) {
+        return Err(failed(format!(
+            "task ID {} cannot be used as a directory name",
+            a.task_id
+        )));
+    }
     if !out.exists() {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(out)
-            .map_err(|e| write_err(out, e))?;
+            .map_err(|e| write_failure(out, &e))?;
     }
     let root = out.join(format!("run-{run_id}"));
     private_dir(&root).map_err(|e| {
@@ -526,9 +534,31 @@ pub(crate) fn export(run_id: &str, out: &Path, state_flag: Option<PathBuf>) -> O
                 root.display()
             ))
         } else {
-            write_err(&root, e)
+            write_failure(&root, &e)
         }
     })?;
+    if let Err(failure) = write_export(&store, &root, &json, &attempts) {
+        // The directory is this export's own: remove the partial copy so a
+        // retry can start again.
+        let _ = fs::remove_dir_all(&root);
+        return Err(failure);
+    }
+    println!("{}", root.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn write_failure(p: &Path, e: &io::Error) -> Failure {
+    failed(format!("cannot write {}: {e}", p.display()))
+}
+
+/// Write `run.json` and every attempt's log under the new `root`.
+fn write_export(
+    store: &Store,
+    root: &Path,
+    json: &str,
+    attempts: &[AttemptRecord],
+) -> Result<(), Failure> {
+    let err = |e: StoreError| failed(format!("reading the store: {e}"));
     let run_file = root.join("run.json");
     private_file(&run_file)
         .and_then(|mut f| {
@@ -536,37 +566,30 @@ pub(crate) fn export(run_id: &str, out: &Path, state_flag: Option<PathBuf>) -> O
             f.write_all(b"\n")?;
             f.sync_all()
         })
-        .map_err(|e| write_err(&run_file, e))?;
+        .map_err(|e| write_failure(&run_file, &e))?;
     let logs_dir = root.join("logs");
-    private_dir(&logs_dir).map_err(|e| write_err(&logs_dir, e))?;
-    for a in store.attempts(run_id).map_err(err)? {
-        if !path_safe(&a.task_id) {
-            return Err(failed(format!(
-                "task ID {} cannot be used as a directory name",
-                a.task_id
-            )));
-        }
+    private_dir(&logs_dir).map_err(|e| write_failure(&logs_dir, &e))?;
+    for a in attempts {
         let task_dir = logs_dir.join(&a.task_id);
         if !task_dir.exists() {
-            private_dir(&task_dir).map_err(|e| write_err(&task_dir, e))?;
+            private_dir(&task_dir).map_err(|e| write_failure(&task_dir, &e))?;
         }
         let file = task_dir.join(format!("attempt-{}.log", a.number));
-        let mut f = private_file(&file).map_err(|e| write_err(&file, e))?;
+        let mut f = private_file(&file).map_err(|e| write_failure(&file, &e))?;
         let mut after = None;
         loop {
             let page = store.logs(a.attempt_id, after, 1000).map_err(err)?;
             for c in &page {
-                f.write_all(&c.data).map_err(|e| write_err(&file, e))?;
+                f.write_all(&c.data).map_err(|e| write_failure(&file, &e))?;
             }
             match page.last() {
                 Some(last) if page.len() == 1000 => after = Some(last.seq),
                 _ => break,
             }
         }
-        f.sync_all().map_err(|e| write_err(&file, e))?;
+        f.sync_all().map_err(|e| write_failure(&file, &e))?;
     }
-    println!("{}", root.display());
-    Ok(ExitCode::SUCCESS)
+    Ok(())
 }
 
 // ---- serve ----

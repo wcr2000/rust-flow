@@ -74,11 +74,17 @@ impl Redactor {
     }
 
     /// Redact one line (or piece of a line).
+    ///
+    /// Every rule looks at the original bytes and reports the ranges it
+    /// would replace; overlapping ranges are merged and replaced once. So one
+    /// rule's replacement can never hide a match from another rule.
     pub fn redact(&self, line: &[u8]) -> Vec<u8> {
-        let out = self.replace_known(line);
-        let out = replace_url_passwords(&out);
-        let out = replace_bearer(&out);
-        replace_assignments(&out)
+        let mut ranges = Vec::new();
+        self.known_ranges(line, &mut ranges);
+        url_password_ranges(line, &mut ranges);
+        bearer_ranges(line, &mut ranges);
+        assignment_ranges(line, &mut ranges);
+        apply(line, ranges)
     }
 
     /// The known value that starts at `line[i..]`, if any (longest first).
@@ -89,22 +95,16 @@ impl Redactor {
             .map(Vec::len)
     }
 
-    fn replace_known(&self, line: &[u8]) -> Vec<u8> {
+    /// Every place a known value occurs, overlapping ones included.
+    fn known_ranges(&self, line: &[u8], ranges: &mut Vec<(usize, usize)>) {
         if self.secrets.is_empty() {
-            return line.to_vec();
+            return;
         }
-        let mut out = Vec::with_capacity(line.len());
-        let mut i = 0;
-        while i < line.len() {
+        for i in 0..line.len() {
             if let Some(len) = self.known_at(line, i) {
-                out.extend_from_slice(REDACTED);
-                i += len;
-            } else {
-                out.push(line[i]);
-                i += 1;
+                ranges.push((i, i + len));
             }
         }
-        out
     }
 
     /// `cut`, moved forward to the end of a known value that spans it, so
@@ -143,10 +143,13 @@ impl LineRedactor {
     /// Add captured bytes; returns the redacted bytes that are ready to
     /// store (complete lines, or pieces of an over-long line), possibly none.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<u8> {
+        // After every push the buffer holds no newline, so only the new
+        // bytes are searched; this keeps output without newlines linear.
+        let old_len = self.buf.len();
         self.buf.extend_from_slice(bytes);
         let mut out = Vec::new();
-        if let Some(last_nl) = self.buf.iter().rposition(|&b| b == b'\n') {
-            let rest = self.buf.split_off(last_nl + 1);
+        if let Some(last_nl) = bytes.iter().rposition(|&b| b == b'\n') {
+            let rest = self.buf.split_off(old_len + last_nl + 1);
             let complete = std::mem::replace(&mut self.buf, rest);
             for line in complete.split_inclusive(|&b| b == b'\n') {
                 out.extend(self.rules.redact(line));
@@ -181,6 +184,11 @@ fn is_key_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')
 }
 
+/// Space or tab: what may stand around a separator.
+fn is_blank(b: u8) -> bool {
+    b == b' ' || b == b'\t'
+}
+
 fn contains_ignore_case(hay: &[u8], needle: &[u8]) -> bool {
     hay.len() >= needle.len()
         && hay
@@ -188,19 +196,45 @@ fn contains_ignore_case(hay: &[u8], needle: &[u8]) -> bool {
             .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
-/// `scheme://user:password@` becomes `scheme://user:[REDACTED]@`.
-fn replace_url_passwords(line: &[u8]) -> Vec<u8> {
+/// Replace each range (merged where they overlap) with [`REDACTED`].
+fn apply(line: &[u8], mut ranges: Vec<(usize, usize)>) -> Vec<u8> {
+    if ranges.is_empty() {
+        return line.to_vec();
+    }
+    ranges.sort_unstable();
     let mut out = Vec::with_capacity(line.len());
+    let mut done = 0;
+    let mut iter = ranges.into_iter().peekable();
+    while let Some((start, mut end)) = iter.next() {
+        while let Some(&(next_start, next_end)) = iter.peek() {
+            if next_start >= end {
+                break;
+            }
+            end = end.max(next_end);
+            iter.next();
+        }
+        let start = start.max(done);
+        if start < end {
+            out.extend_from_slice(&line[done..start]);
+            out.extend_from_slice(REDACTED);
+            done = end;
+        }
+    }
+    out.extend_from_slice(&line[done..]);
+    out
+}
+
+/// The password in `scheme://user:password@host`. It ends at the last `@`
+/// before the next `/`, whitespace or the end, as URL parsers read it.
+fn url_password_ranges(line: &[u8], ranges: &mut Vec<(usize, usize)>) {
     let mut i = 0;
-    while i < line.len() {
-        if !line[i..].starts_with(b"://") {
-            out.push(line[i]);
+    while i + 3 <= line.len() {
+        if &line[i..i + 3] != b"://" {
             i += 1;
             continue;
         }
-        out.extend_from_slice(b"://");
         i += 3;
-        // User part: up to ':' with no '/', '@' or space before it.
+        // User part: up to ':' with no '/', '@' or whitespace before it.
         let Some(colon) = line[i..]
             .iter()
             .position(|&b| matches!(b, b':' | b'/' | b'@') || b.is_ascii_whitespace())
@@ -210,61 +244,58 @@ fn replace_url_passwords(line: &[u8]) -> Vec<u8> {
             continue;
         };
         let pass_start = colon + 1;
-        let at = line[pass_start..]
+        let authority_end = line[pass_start..]
             .iter()
-            .position(|&b| matches!(b, b'@' | b'/') || b.is_ascii_whitespace())
+            .position(|&b| b == b'/' || b.is_ascii_whitespace())
+            .map_or(line.len(), |p| pass_start + p);
+        let at = line[pass_start..authority_end]
+            .iter()
+            .rposition(|&b| b == b'@')
             .map(|p| pass_start + p)
-            .filter(|&p| line[p] == b'@' && p > pass_start);
+            .filter(|&p| p > pass_start);
         if let Some(at) = at {
-            out.extend_from_slice(&line[i..pass_start]);
-            out.extend_from_slice(REDACTED);
-            out.push(b'@');
+            ranges.push((pass_start, at));
             i = at + 1;
+        } else {
+            i = pass_start;
         }
     }
-    out
 }
 
-/// `Bearer xxxxxxxx` becomes `Bearer [REDACTED]`.
-fn replace_bearer(line: &[u8]) -> Vec<u8> {
+/// The credential in `Bearer xxxxxxxx`.
+fn bearer_ranges(line: &[u8], ranges: &mut Vec<(usize, usize)>) {
     const WORD: &[u8] = b"bearer";
     let is_cred = |b: u8| b.is_ascii_alphanumeric() || b"._~+/=-".contains(&b);
-    let mut out = Vec::with_capacity(line.len());
     let mut i = 0;
     while i < line.len() {
         if !(line.len() - i > WORD.len() && line[i..i + WORD.len()].eq_ignore_ascii_case(WORD)) {
-            out.push(line[i]);
             i += 1;
             continue;
         }
         let mut j = i + WORD.len();
         let after_word = j;
-        while j < line.len() && line[j] == b' ' {
+        while j < line.len() && is_blank(line[j]) {
             j += 1;
         }
         let cred_start = j;
         while j < line.len() && is_cred(line[j]) {
             j += 1;
         }
-        out.extend_from_slice(&line[i..cred_start]);
         if cred_start > after_word && j - cred_start >= MIN_BEARER_BYTES {
-            out.extend_from_slice(REDACTED);
+            ranges.push((cred_start, j));
             i = j;
         } else {
-            i = cred_start;
+            i = cred_start.max(i + 1);
         }
     }
-    out
 }
 
-/// A sensitive `KEY=value`, `KEY: value` or `"KEY": "value"` has its value
-/// replaced.
-fn replace_assignments(line: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(line.len());
+/// The value of a sensitive `KEY=value`, `KEY: value`, `"KEY": "value"`, or
+/// the same with backslash-escaped quotes (JSON inside a JSON string).
+fn assignment_ranges(line: &[u8], ranges: &mut Vec<(usize, usize)>) {
     let mut i = 0;
     while i < line.len() {
         if !is_key_byte(line[i]) {
-            out.push(line[i]);
             i += 1;
             continue;
         }
@@ -274,17 +305,24 @@ fn replace_assignments(line: &[u8]) -> Vec<u8> {
             i += 1;
         }
         let key = &line[start..i];
-        out.extend_from_slice(key);
         if !SENSITIVE_WORDS.iter().any(|w| contains_ignore_case(key, w)) {
             continue;
         }
         if let Some((value_start, value_end)) = value_after_key(line, i) {
-            out.extend_from_slice(&line[i..value_start]);
-            out.extend_from_slice(REDACTED);
+            ranges.push((value_start, value_end));
             i = value_end;
         }
     }
-    out
+}
+
+/// A quote at `line[j..]`: `"`, `'`, `\"` or `\'`. Returns the quote
+/// bytes' length and whether it was escaped.
+fn quote_at(line: &[u8], j: usize) -> Option<(usize, u8, bool)> {
+    match line.get(j..) {
+        Some([q @ (b'"' | b'\''), ..]) => Some((1, *q, false)),
+        Some([b'\\', q @ (b'"' | b'\''), ..]) => Some((2, *q, true)),
+        _ => None,
+    }
 }
 
 /// Where the value of an assignment starting right after a key at `i`
@@ -292,32 +330,54 @@ fn replace_assignments(line: &[u8]) -> Vec<u8> {
 fn value_after_key(line: &[u8], i: usize) -> Option<(usize, usize)> {
     let mut j = i;
     // Closing quote of a quoted key.
-    if j < line.len() && matches!(line[j], b'"' | b'\'') {
-        j += 1;
+    if let Some((len, _, _)) = quote_at(line, j) {
+        j += len;
     }
-    while j < line.len() && line[j] == b' ' {
+    while j < line.len() && is_blank(line[j]) {
         j += 1;
     }
     if j >= line.len() || !matches!(line[j], b'=' | b':') {
         return None;
     }
     j += 1;
-    while j < line.len() && line[j] == b' ' {
+    while j < line.len() && is_blank(line[j]) {
         j += 1;
     }
-    let quote = match line.get(j) {
-        Some(&q @ (b'"' | b'\'')) => {
-            j += 1;
-            Some(q)
-        }
-        _ => None,
-    };
+    let quote = quote_at(line, j);
+    if let Some((len, _, _)) = quote {
+        j += len;
+    }
     let end = match quote {
-        Some(q) => line[j..].iter().position(|&b| b == q).map(|p| j + p)?,
+        Some((_, q, escaped)) => quoted_end(line, j, q, escaped),
         None => line[j..]
             .iter()
             .position(|&b| b.is_ascii_whitespace() || b"\"',;&".contains(&b))
             .map_or(line.len(), |p| j + p),
     };
     (end > j).then_some((j, end))
+}
+
+/// End of a quoted value starting at `j`. A plain-quoted value skips
+/// backslash escapes; an escaped-quoted one ends at the next `\q`. A value
+/// with no closing quote runs to the end of the line.
+fn quoted_end(line: &[u8], j: usize, q: u8, escaped: bool) -> usize {
+    let line_end = line[j..]
+        .iter()
+        .position(|&b| b == b'\n' || b == b'\r')
+        .map_or(line.len(), |p| j + p);
+    let mut k = j;
+    while k < line_end {
+        match line[k] {
+            b'\\' if escaped => {
+                if line.get(k + 1) == Some(&q) {
+                    return k;
+                }
+                k += 2;
+            }
+            b'\\' => k += 2,
+            b if b == q && !escaped => return k,
+            _ => k += 1,
+        }
+    }
+    line_end
 }

@@ -184,3 +184,75 @@ fn hostile_input_is_handled_in_bounded_time() {
         started.elapsed()
     );
 }
+
+// Review findings on PR #21: each case below leaked before the fix.
+
+#[test]
+fn a_known_value_inside_a_key_word_does_not_hide_the_assignment() {
+    let rules = Redactor::new(["secret", "pass"]);
+    let out = red(&rules, "client_secret=XYZ123 password=hunter2\n");
+    assert!(!out.contains("XYZ123"), "{out}");
+    assert!(!out.contains("hunter2"), "{out}");
+}
+
+#[test]
+fn overlapping_known_values_are_replaced_as_one() {
+    let rules = Redactor::new(["abcd1234", "1234wxyz"]);
+    assert_eq!(red(&rules, "x abcd1234wxyz y"), "x [REDACTED] y");
+}
+
+#[test]
+fn a_url_password_containing_at_is_replaced_whole() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, "postgres://user:p@ss@db:5432/x\n"),
+        "postgres://user:[REDACTED]@db:5432/x\n"
+    );
+}
+
+#[test]
+fn unterminated_and_escaped_quoted_values_are_replaced() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, "password=\"hunter2\n"),
+        "password=\"[REDACTED]\n"
+    );
+    assert_eq!(
+        red(&rules, r#"{"password": "ab\"cd", "u": 1}"#),
+        r#"{"password": "[REDACTED]", "u": 1}"#
+    );
+}
+
+#[test]
+fn assignments_inside_escaped_json_are_replaced() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, r#"{"body":"{\"password\":\"hunter2\",\"u\":1}"}"#),
+        r#"{"body":"{\"password\":\"[REDACTED]\",\"u\":1}"}"#
+    );
+}
+
+#[test]
+fn tabs_count_as_blanks_around_separators() {
+    let rules = none();
+    assert_eq!(red(&rules, "Bearer\tabcdefghij"), "Bearer\t[REDACTED]");
+    assert_eq!(red(&rules, "PASSWORD\t=\tx1"), "PASSWORD\t=\t[REDACTED]");
+}
+
+#[test]
+fn output_without_newlines_pushed_in_small_pieces_stays_fast() {
+    let rules = Arc::new(Redactor::new(["topsecret"]));
+    let mut lr = LineRedactor::new(rules);
+    let started = std::time::Instant::now();
+    let mut stored = 0;
+    for _ in 0..(1024 * 1024) {
+        stored += lr.push(b"x").len();
+    }
+    stored += lr.finish().len();
+    assert_eq!(stored, 1024 * 1024);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
+}

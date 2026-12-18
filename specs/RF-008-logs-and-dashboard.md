@@ -33,17 +33,29 @@ What is replaced by `[REDACTED]`:
    them would wreck ordinary output; this is a documented gap. Longer values
    are matched first, so a value that contains another is replaced whole.
 2. **Bearer credentials.** After the word `Bearer` (any case) and one or
-   more spaces, a run of at least 8 characters from `A-Z a-z 0-9 . _ ~ + /
+   more spaces or tabs, a run of at least 8 characters from `A-Z a-z 0-9 . _ ~ + /
    = -`.
-3. **Passwords in URLs.** In `scheme://user:password@host`, the password
-   (characters up to `@`, with no `/`, space or second `@` in between).
+3. **Passwords in URLs.** In `scheme://user:password@host`, the password:
+   from the `:` after the user to the last `@` before the next `/`,
+   whitespace or the end of the line, as URL parsers read it (so a
+   password may contain `@`).
 4. **Sensitive assignments.** A key that contains, in any case, one of
    `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`,
    `access_key`, `private_key` or `credential`, written as `KEY=value`,
-   `KEY: value`, `"KEY": "value"` or `'KEY': 'value'`. The key runs over
-   `A-Z a-z 0-9 _ . -`. A quoted value ends at its closing quote; an
-   unquoted one at whitespace, `"`, `'`, `,`, `;` or `&`. An empty value is
-   left alone.
+   `KEY: value`, `"KEY": "value"` or `'KEY': 'value'`, also with
+   backslash-escaped quotes (`\"KEY\":\"value\"`, JSON inside a JSON
+   string), and with spaces or tabs around the separator. The key runs over
+   `A-Z a-z 0-9 _ . -`. A quoted value ends at its closing quote, skipping
+   backslash escapes (an escaped-quoted value ends at the next escaped
+   quote); a value whose quote never closes runs to the end of the line. An
+   unquoted value ends at whitespace, `"`, `'`, `,`, `;` or `&`. An empty
+   value is left alone.
+
+Every rule looks at the original bytes; where the parts they would replace
+overlap, the merged part is replaced once. So a known value that happens to
+be part of a key (for example `secret` in `client_secret=`) never hides the
+assignment from rule 4, and overlapping known values leave nothing between
+them.
 
 How it is applied:
 
@@ -55,7 +67,11 @@ How it is applied:
 - A line longer than 64 KiB is redacted and stored in pieces. The last
   bytes of each piece (one less than the longest known value) are held back
   and joined to the next piece, so a known value split across the boundary
-  is still caught; the patterns are not, which is a documented gap.
+  is still caught; the patterns are not, which is a documented gap. The
+  hold is capped at 32 KiB, so a known value longer than that can be missed
+  across a boundary (documented gap).
+- Output that never ends a line (a progress bar that rewrites itself with
+  `\r`) is shown only when 64 KiB have built up or the attempt ends.
 - `system` messages written by RustFlow (spawn failures, output limits) go
   through the same rules.
 - Redaction works on bytes; the patterns are ASCII, so output that is not

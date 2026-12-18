@@ -154,55 +154,75 @@ impl Store {
     /// attempts already pruned, are left alone, so running it again changes
     /// nothing. See specs/RF-008-logs-and-dashboard.md, section Retention.
     pub fn prune_logs(&mut self, ended_before: UnixMillis, now: UnixMillis) -> Result<PruneReport> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let candidates: Vec<(i64, i64, i64)> = {
-            let mut stmt = tx.prepare(
-                "SELECT l.attempt_id, COUNT(*), MAX(l.seq)
+        let candidates: Vec<i64> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT DISTINCT l.attempt_id
                  FROM log_chunk l
                  JOIN attempt a ON a.attempt_id = l.attempt_id
                  JOIN run r ON r.run_id = a.run_id
                  WHERE r.state IN ('succeeded', 'failed', 'canceled')
                    AND r.ended_at IS NOT NULL AND r.ended_at < ?1
-                 GROUP BY l.attempt_id
                  ORDER BY l.attempt_id",
             )?;
-            let rows =
-                stmt.query_map([ended_before.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            let rows = stmt.query_map([ended_before.0], |r| r.get(0))?;
             rows.collect::<std::result::Result<_, _>>()?
         };
         let marker = format!("{RETENTION_MARKER}{}", now.to_rfc3339());
         let mut report = PruneReport::default();
-        for (attempt_id, count, last_seq) in candidates {
-            if count == 1 {
-                let (stream, data): (String, Vec<u8>) = tx.query_row(
-                    "SELECT stream, data FROM log_chunk WHERE attempt_id = ?1",
-                    [attempt_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
-                if stream == LogStream::System.as_str()
-                    && data.starts_with(RETENTION_MARKER.as_bytes())
-                {
-                    continue;
-                }
+        // One short transaction per attempt, so a large first pass never
+        // holds the write lock for long.
+        for attempt_id in candidates {
+            if let Some(chunks) = self.prune_attempt(attempt_id, &marker, now)? {
+                report.attempts += 1;
+                report.chunks += chunks;
             }
-            tx.execute("DELETE FROM log_chunk WHERE attempt_id = ?1", [attempt_id])?;
-            tx.execute(
-                "INSERT INTO log_chunk (attempt_id, seq, stream, at, data)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    attempt_id,
-                    last_seq + 1,
-                    LogStream::System.as_str(),
-                    now.0,
-                    marker.as_bytes()
-                ],
-            )?;
-            report.attempts += 1;
-            report.chunks += u64::try_from(count).unwrap_or(0);
         }
-        tx.commit()?;
         Ok(report)
+    }
+
+    /// Replace one attempt's output with the marker; `None` if it has no
+    /// output or holds only an earlier marker.
+    fn prune_attempt(
+        &mut self,
+        attempt_id: i64,
+        marker: &str,
+        now: UnixMillis,
+    ) -> Result<Option<u64>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (count, last_seq): (i64, Option<i64>) = tx.query_row(
+            "SELECT COUNT(*), MAX(seq) FROM log_chunk WHERE attempt_id = ?1",
+            [attempt_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let Some(last_seq) = last_seq else {
+            return Ok(None);
+        };
+        if count == 1 {
+            let (stream, data): (String, Vec<u8>) = tx.query_row(
+                "SELECT stream, data FROM log_chunk WHERE attempt_id = ?1",
+                [attempt_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if stream == LogStream::System.as_str() && data.starts_with(RETENTION_MARKER.as_bytes())
+            {
+                return Ok(None);
+            }
+        }
+        tx.execute("DELETE FROM log_chunk WHERE attempt_id = ?1", [attempt_id])?;
+        tx.execute(
+            "INSERT INTO log_chunk (attempt_id, seq, stream, at, data)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                attempt_id,
+                last_seq + 1,
+                LogStream::System.as_str(),
+                now.0,
+                marker.as_bytes()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(Some(u64::try_from(count).unwrap_or(0)))
     }
 }

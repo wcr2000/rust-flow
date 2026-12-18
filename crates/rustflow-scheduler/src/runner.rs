@@ -257,9 +257,9 @@ impl Runner {
                 continue;
             };
             let outcome = handle.join();
-            self.finish_output(a.attempt_id, now);
+            let rules = self.finish_output(a.attempt_id, now);
             if let ProcessEnd::SpawnFailed(message) = &outcome.end {
-                self.store_output_later(a.attempt_id, message.as_bytes(), now);
+                self.queue_system(a.attempt_id, message.as_bytes(), now, rules.as_deref());
             }
             // A process stopped because its run was canceled ended as
             // canceled; one stopped only by this shutdown has an unknown
@@ -295,10 +295,29 @@ impl Runner {
             rustflow_executor::Stream::Stdout => LogStream::Stdout,
             rustflow_executor::Stream::Stderr => LogStream::Stderr,
         };
-        let redaction = self
-            .redactions
-            .entry(attempt_id)
-            .or_insert_with(|| Redaction::new(Redactor::default()));
+        let Some(redaction) = self.redactions.get_mut(&attempt_id) else {
+            // Not expected: every chunk arrives before its attempt's output
+            // is finished. Store it redacted by the fixed patterns, and keep
+            // no state that nothing would remove.
+            let (bytes, stream) = match chunk.data {
+                ChunkData::Bytes(bytes) => (Redactor::default().redact(&bytes), stream),
+                ChunkData::Truncated => (
+                    format!(
+                        "{} passed the output limit; later bytes were not kept",
+                        chunk.stream.as_str()
+                    )
+                    .into_bytes(),
+                    LogStream::System,
+                ),
+            };
+            self.pending_logs.push_back(PendingLog {
+                attempt_id,
+                stream,
+                bytes,
+                at: chunk.at,
+            });
+            return;
+        };
         let (ready, marker) = match chunk.data {
             ChunkData::Bytes(bytes) => (
                 redaction
@@ -339,8 +358,8 @@ impl Runner {
 
     /// Queue everything received from an attempt's finished process,
     /// including the bytes its line buffers still hold, and forget its
-    /// redaction state.
-    fn finish_output(&mut self, attempt_id: i64, at: UnixMillis) {
+    /// redaction state. Returns the attempt's rules, if it had any.
+    fn finish_output(&mut self, attempt_id: i64, at: UnixMillis) -> Option<Arc<Redactor>> {
         while let Ok((id, chunk)) = self.rx.try_recv() {
             self.queue_chunk(id, chunk);
         }
@@ -358,7 +377,9 @@ impl Runner {
                     });
                 }
             }
+            return Some(redaction.rules);
         }
+        None
     }
 
     /// Move output received from processes to the pending queue, then write
@@ -387,15 +408,30 @@ impl Runner {
     }
 
     /// Queue a `system` log line for `attempt_id`, after the output already
-    /// received from its process.
-    /// The message is redacted with the attempt's rules, or the fixed
-    /// patterns if it has none.
+    /// received from its process. The message is redacted with the
+    /// attempt's rules, or the fixed patterns if it has none.
     fn store_output_later(&mut self, attempt_id: i64, message: &[u8], at: UnixMillis) {
         while let Ok((id, chunk)) = self.rx.try_recv() {
             self.queue_chunk(id, chunk);
         }
-        let bytes = match self.redactions.get(&attempt_id) {
-            Some(r) => r.rules.redact(message),
+        let rules = self
+            .redactions
+            .get(&attempt_id)
+            .map(|r| Arc::clone(&r.rules));
+        self.queue_system(attempt_id, message, at, rules.as_deref());
+    }
+
+    /// Queue a `system` log line redacted with `rules`, or the fixed
+    /// patterns if there are none.
+    fn queue_system(
+        &mut self,
+        attempt_id: i64,
+        message: &[u8],
+        at: UnixMillis,
+        rules: Option<&Redactor>,
+    ) {
+        let bytes = match rules {
+            Some(r) => r.redact(message),
             None => Redactor::default().redact(message),
         };
         self.pending_logs.push_back(PendingLog {
@@ -475,10 +511,10 @@ impl Runner {
             };
             // Every chunk was sent before the process thread returned.
             let outcome = handle.join();
-            self.finish_output(a.attempt_id, now);
+            let rules = self.finish_output(a.attempt_id, now);
             if let ProcessEnd::SpawnFailed(message) = &outcome.end {
                 // Why it did not start goes to the attempt's log too.
-                self.store_output_later(a.attempt_id, message.as_bytes(), now);
+                self.queue_system(a.attempt_id, message.as_bytes(), now, rules.as_deref());
             }
             self.pending_results.push_back(PendingResult {
                 run_id: a.run_id,

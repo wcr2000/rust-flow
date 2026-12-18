@@ -21,6 +21,13 @@ const $ = (id) => document.getElementById(id);
 
 class SignedOut extends Error {}
 
+// A response that arrives after the user has moved to another page.
+class Stale extends Error {}
+
+// Bumped on every navigation, so a slow answer for an older page is dropped
+// instead of drawing over the newer one.
+let routeGen = 0;
+
 // ---- DOM helpers (text only) ----
 
 function el(tag, attrs = {}, ...children) {
@@ -92,6 +99,7 @@ function showError(message) {
 // ---- API ----
 
 async function api(path, method = "GET") {
+  const gen = routeGen;
   const token = sessionStorage.getItem(TOKEN_KEY);
   if (!token) {
     showTokenForm();
@@ -114,6 +122,7 @@ async function api(path, method = "GET") {
   } catch {
     body = null;
   }
+  if (gen !== routeGen) throw new Stale();
   if (!res.ok) {
     const message = body && body.error && body.error.message;
     throw new Error(message ? String(message) : `The request failed (${res.status}).`);
@@ -360,7 +369,7 @@ async function cancelRun(runId) {
     await api(`/api/v1/runs/${segment(runId)}/cancel`, "POST");
     await route();
   } catch (e) {
-    if (!(e instanceof SignedOut)) showError(e.message);
+    if (!(e instanceof SignedOut || e instanceof Stale)) showError(e.message);
   }
 }
 
@@ -392,7 +401,7 @@ async function logsPanel(attemptIdText) {
 
   more.addEventListener("click", () =>
     load().catch((e) => {
-      if (!(e instanceof SignedOut)) status.textContent = e.message;
+      if (!(e instanceof SignedOut || e instanceof Stale)) status.textContent = e.message;
     }),
   );
   await load();
@@ -402,6 +411,7 @@ async function logsPanel(attemptIdText) {
 // ---- routing ----
 
 async function route() {
+  routeGen += 1;
   if (!sessionStorage.getItem(TOKEN_KEY)) {
     showTokenForm();
     return;
