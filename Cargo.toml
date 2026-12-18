@@ -20,6 +20,10 @@ repository = "https://github.com/ferrunox/rustflow"
 authors = ["The RustFlow Authors"]
 publish = false
 
+[workspace.dependencies]
+# YAML 1.2 parser, MIT OR Apache-2.0. Default `encoding` feature off: input is &str.
+yaml-rust2 = { version = "0.13", default-features = false }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"

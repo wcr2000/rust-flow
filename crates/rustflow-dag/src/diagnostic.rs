@@ -28,6 +28,8 @@ pub enum DiagnosticKind {
     SelfDependency,
     /// The dependency graph has a cycle.
     Cycle,
+    /// The document text is not valid or not supported YAML.
+    Syntax,
 }
 
 impl DiagnosticKind {
@@ -45,6 +47,7 @@ impl DiagnosticKind {
             DiagnosticKind::DuplicateDependency => "duplicate-dependency",
             DiagnosticKind::SelfDependency => "self-dependency",
             DiagnosticKind::Cycle => "cycle",
+            DiagnosticKind::Syntax => "syntax",
         }
     }
 }
