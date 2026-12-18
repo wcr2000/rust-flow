@@ -23,7 +23,8 @@ upstream material is attributed under its applicable license.
 | RF-002 DAG validation and deterministic plan | implemented and tested |
 | RF-003 run persistence (SQLite state, run keys, claims with fences) | implemented and tested |
 | RF-004 local process executor (no shell, clean env, timeout, cancel, group kill, output cap, slots; Linux/macOS) | implemented and tested |
-| RF-005 to RF-008 (retries, cron, API/CLI, dashboard) | planned |
+| RF-005 retries with backoff, lost-lease recovery, failure propagation (scheduler tick) | implemented and tested |
+| RF-006 to RF-008 (cron, API/CLI, dashboard) | planned |
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
 acceptance criteria, and [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md)

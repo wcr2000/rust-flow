@@ -1,0 +1,176 @@
+//! Pure retry policy: how an attempt ended, what the task becomes, and when
+//! it may run again.
+
+use std::time::Duration;
+
+use rustflow_core::{AttemptState, TaskState, UnixMillis};
+use rustflow_dag::{MAX_RETRY_DELAY_SECONDS, TaskSpec};
+use rustflow_executor::ProcessEnd;
+use rustflow_storage::Finish;
+
+/// Base retry delay when a task does not set `retry_delay_seconds`.
+pub const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(10);
+
+/// Longest delay between attempts, jitter included (one day).
+pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(MAX_RETRY_DELAY_SECONDS);
+
+/// Lease a runner should take per claim and keep extending with heartbeats.
+pub const DEFAULT_LEASE: Duration = Duration::from_secs(30);
+
+/// How an attempt ended, as far as the scheduler can tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttemptEnd {
+    /// The process exited with this code.
+    Exited(i32),
+    /// The process was killed by a signal RustFlow did not send.
+    Signaled(i32),
+    /// The process could not be started.
+    SpawnFailed(String),
+    /// The timeout passed and the process was stopped.
+    TimedOut,
+    /// The attempt was canceled.
+    Canceled,
+    /// The lease expired without a result (crash or lost runner).
+    LeaseExpired,
+    /// The process ran but its outcome is unknown.
+    Unknown(String),
+}
+
+impl From<&ProcessEnd> for AttemptEnd {
+    fn from(end: &ProcessEnd) -> Self {
+        match end {
+            ProcessEnd::Exited(c) => Self::Exited(*c),
+            ProcessEnd::Signaled(s) => Self::Signaled(*s),
+            ProcessEnd::TimedOut => Self::TimedOut,
+            ProcessEnd::Canceled => Self::Canceled,
+            ProcessEnd::SpawnFailed(m) => Self::SpawnFailed(m.clone()),
+            ProcessEnd::WaitFailed(m) => Self::Unknown(m.clone()),
+        }
+    }
+}
+
+/// Retry settings of one task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskPolicy {
+    /// Attempts including the first.
+    pub max_attempts: u32,
+    /// Base delay before the first retry.
+    pub retry_delay: Duration,
+    /// Whether an attempt with an unknown outcome may be retried automatically.
+    pub idempotent: bool,
+}
+
+impl TaskPolicy {
+    /// The policy a pipeline task declares, with the RF-005 defaults.
+    pub fn from_spec(spec: &TaskSpec) -> Self {
+        Self {
+            max_attempts: spec.max_attempts.unwrap_or(1).max(1),
+            retry_delay: spec
+                .retry_delay_seconds
+                .map_or(DEFAULT_RETRY_DELAY, Duration::from_secs),
+            idempotent: spec.idempotent,
+        }
+    }
+}
+
+/// FNV-1a, 64 bit: a small, stable hash for deterministic jitter.
+fn fnv1a(parts: &[&[u8]]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            h ^= 0x1f;
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for &b in *part {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    h
+}
+
+/// Delay before the retry that follows attempt `attempt` (1-based):
+/// `base × 2^(attempt−1)`, capped at 80 % of [`MAX_RETRY_DELAY`], plus 0–25 %
+/// deterministic jitter, so the total never exceeds [`MAX_RETRY_DELAY`] and
+/// retries keep their spread at the cap. A zero base gives zero.
+pub fn retry_delay(base: Duration, attempt: u32, run_id: &str, task_id: &str) -> Duration {
+    if base.is_zero() {
+        return Duration::ZERO;
+    }
+    let cap = MAX_RETRY_DELAY.as_millis();
+    let exp = attempt.saturating_sub(1).min(64);
+    let factor = 1u128.checked_shl(exp).unwrap_or(u128::MAX);
+    let plain = base.as_millis().saturating_mul(factor).min(cap / 5 * 4);
+    let h = fnv1a(&[
+        run_id.as_bytes(),
+        task_id.as_bytes(),
+        &attempt.to_le_bytes(),
+    ]);
+    let jitter = plain * u128::from(h % 251) / 1000;
+    let total = plain.saturating_add(jitter).min(cap);
+    Duration::from_millis(u64::try_from(total).unwrap_or(u64::MAX))
+}
+
+fn plus(now: UnixMillis, d: Duration) -> UnixMillis {
+    let ms = i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
+    UnixMillis(now.0.saturating_add(ms))
+}
+
+/// Decide what attempt number `attempt` of a task with `policy` turns into,
+/// per the table in the RF-005 spec. `run_id` and `task_id` seed the jitter.
+pub fn decide(
+    end: &AttemptEnd,
+    attempt: u32,
+    policy: &TaskPolicy,
+    run_id: &str,
+    task_id: &str,
+    now: UnixMillis,
+) -> Finish {
+    let can_retry = attempt < policy.max_attempts;
+    let retry_or_fail = || {
+        if can_retry {
+            (
+                TaskState::RetryWait,
+                Some(plus(
+                    now,
+                    retry_delay(policy.retry_delay, attempt, run_id, task_id),
+                )),
+            )
+        } else {
+            (TaskState::Failed, None)
+        }
+    };
+    let (attempt_state, exit_code, error) = match end {
+        AttemptEnd::Exited(0) => (AttemptState::Succeeded, Some(0), None),
+        AttemptEnd::Exited(c) => (AttemptState::Failed, Some(*c), None),
+        AttemptEnd::Signaled(s) => (
+            AttemptState::Failed,
+            None,
+            Some(format!("killed by signal {s}")),
+        ),
+        AttemptEnd::SpawnFailed(m) => (AttemptState::Failed, None, Some(m.clone())),
+        AttemptEnd::TimedOut => (AttemptState::TimedOut, None, Some("timed out".to_owned())),
+        AttemptEnd::Canceled => (AttemptState::Canceled, None, None),
+        AttemptEnd::LeaseExpired => (
+            AttemptState::Lost,
+            None,
+            Some("lease expired without a result".to_owned()),
+        ),
+        AttemptEnd::Unknown(m) => (AttemptState::Lost, None, Some(m.clone())),
+    };
+    let (task_state, eligible_at) = match attempt_state {
+        AttemptState::Succeeded => (TaskState::Succeeded, None),
+        AttemptState::Canceled => (TaskState::Canceled, None),
+        AttemptState::Lost if !policy.idempotent => (TaskState::NeedsReview, None),
+        // Failed, timed out, or lost on an idempotent task. (`Running` is never
+        // produced above.)
+        _ => retry_or_fail(),
+    };
+    Finish {
+        attempt_state,
+        exit_code,
+        error,
+        task_state,
+        eligible_at,
+    }
+}

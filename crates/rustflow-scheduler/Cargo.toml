@@ -11,3 +11,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rustflow-core.workspace = true
+rustflow-dag.workspace = true
+rustflow-storage.workspace = true
+rustflow-executor.workspace = true

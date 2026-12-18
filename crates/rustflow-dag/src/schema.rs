@@ -11,6 +11,9 @@ use crate::value::Value;
 pub const SCHEMA_VERSION: i64 = 1;
 /// Maximum length of a pipeline name or task ID.
 pub const MAX_ID_LEN: usize = 128;
+/// Upper bound for `retry_delay_seconds` (one day).
+pub const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
+
 /// Upper bound for `max_attempts`.
 pub const MAX_ATTEMPTS_LIMIT: u32 = 100;
 
@@ -62,6 +65,13 @@ pub struct TaskSpec {
     pub timeout_seconds: Option<u64>,
     /// Maximum number of attempts, including the first.
     pub max_attempts: Option<u32>,
+    /// Base delay before the first retry, in seconds (RF-005). Later retries
+    /// double it, up to a cap.
+    pub retry_delay_seconds: Option<u64>,
+    /// Whether running the task twice is harmless (RF-005). Only then is an
+    /// attempt with an unknown outcome retried automatically; otherwise it
+    /// goes to `needs_review`.
+    pub idempotent: bool,
     /// Environment variables to set for the task.
     pub env: BTreeMap<String, EnvValue>,
 }
@@ -97,6 +107,8 @@ const TASK_FIELDS: &[&str] = &[
     "depends_on",
     "timeout_seconds",
     "max_attempts",
+    "retry_delay_seconds",
+    "idempotent",
     "env",
 ];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
@@ -389,6 +401,23 @@ impl Decoder {
             )
             .map(|n| n as u32)
         });
+        let retry_delay_seconds = f.get("retry_delay_seconds").map(|v| {
+            self.int_in_range(
+                v,
+                &join(path, "retry_delay_seconds"),
+                0,
+                i64::try_from(MAX_RETRY_DELAY_SECONDS).unwrap_or(i64::MAX),
+            )
+            .map(|n| n as u64)
+        });
+        let idempotent = match f.get("idempotent") {
+            None => Some(false),
+            Some(Value::Bool(b)) => Some(*b),
+            Some(other) => {
+                self.wrong_type(&join(path, "idempotent"), "a boolean", other);
+                None
+            }
+        };
         let env = f
             .get("env")
             .map(|v| self.env(v, &join(path, "env")))
@@ -402,6 +431,8 @@ impl Decoder {
             depends_on: depends_on?,
             timeout_seconds: timeout_seconds.flatten(),
             max_attempts: max_attempts.flatten(),
+            retry_delay_seconds: retry_delay_seconds.flatten(),
+            idempotent: idempotent?,
             env: env?,
         })
     }
