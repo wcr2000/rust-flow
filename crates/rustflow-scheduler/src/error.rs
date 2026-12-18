@@ -3,7 +3,10 @@
 use std::fmt;
 
 use rustflow_dag::Diagnostics;
+use rustflow_dag::cron::CronError;
 use rustflow_storage::StoreError;
+
+use crate::tz::TzError;
 
 /// Result alias for this crate.
 pub type Result<T> = std::result::Result<T, SchedulerError>;
@@ -15,6 +18,12 @@ pub enum SchedulerError {
     Store(StoreError),
     /// The pipeline text is not a valid pipeline.
     Pipeline(Diagnostics),
+    /// A stored cron expression could not be parsed.
+    Cron(CronError),
+    /// A schedule's timezone could not be loaded.
+    Timezone(TzError),
+    /// A manual-run token has characters or a length that are not allowed.
+    InvalidToken(String),
     /// A run's stored snapshot could not be used.
     Snapshot {
         /// Run ID.
@@ -29,6 +38,12 @@ impl fmt::Display for SchedulerError {
         match self {
             Self::Store(e) => write!(f, "store: {e}"),
             Self::Pipeline(d) => write!(f, "invalid pipeline: {d}"),
+            Self::Cron(e) => write!(f, "invalid cron expression: {e}"),
+            Self::Timezone(e) => write!(f, "{e}"),
+            Self::InvalidToken(t) => write!(
+                f,
+                "invalid run token {t:?}: use 1-128 characters from A-Z a-z 0-9 . _ : -"
+            ),
             Self::Snapshot { run_id, message } => {
                 write!(f, "snapshot of run {run_id}: {message}")
             }
@@ -41,7 +56,9 @@ impl std::error::Error for SchedulerError {
         match self {
             Self::Store(e) => Some(e),
             Self::Pipeline(d) => Some(d),
-            Self::Snapshot { .. } => None,
+            Self::Cron(e) => Some(e),
+            Self::Timezone(e) => Some(e),
+            Self::InvalidToken(_) | Self::Snapshot { .. } => None,
         }
     }
 }

@@ -1,4 +1,4 @@
-//! SQLite run persistence (RF-003).
+//! SQLite run persistence (RF-003) and schedule state (RF-006).
 //!
 //! A [`Store`] wraps one SQLite connection. Open one per thread; SQLite
 //! serialises writers across connections and processes. Every write that must
@@ -7,6 +7,7 @@
 
 mod error;
 mod migrations;
+mod schedule;
 
 use std::path::Path;
 use std::time::Duration;
@@ -17,6 +18,7 @@ use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis, new_run_id};
 
 pub use error::StoreError;
 pub use migrations::LATEST_SCHEMA_VERSION;
+pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 
 use migrations::MIGRATIONS;
 
@@ -363,7 +365,6 @@ impl Store {
                 "max_attempts must be at least 1".to_owned(),
             ));
         }
-        let fp = fingerprint(&new.snapshot);
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -399,35 +400,7 @@ impl Store {
             };
         }
 
-        let version_id: Option<i64> = {
-            let mut stmt = tx.prepare(
-                "SELECT version_id, snapshot FROM workflow_version
-                 WHERE workflow = ?1 AND fingerprint = ?2 ORDER BY version_id",
-            )?;
-            let rows = stmt.query_map(params![new.workflow, fp], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })?;
-            let mut found = None;
-            for row in rows {
-                let (id, snapshot) = row?;
-                if snapshot == new.snapshot {
-                    found = Some(id);
-                    break;
-                }
-            }
-            found
-        };
-        let version_id = match version_id {
-            Some(id) => id,
-            None => {
-                tx.execute(
-                    "INSERT INTO workflow_version (workflow, fingerprint, snapshot, created_at)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![new.workflow, fp, new.snapshot, now.0],
-                )?;
-                tx.last_insert_rowid()
-            }
-        };
+        let version_id = version_for(&tx, &new.workflow, &new.snapshot, now)?;
 
         let run_id = new_run_id();
         tx.execute(
@@ -1207,6 +1180,33 @@ fn insert_event(conn: &Connection, e: &EventInput<'_>) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+/// The version row holding exactly `snapshot` for `workflow`, created if
+/// missing.
+fn version_for(conn: &Connection, workflow: &str, snapshot: &str, now: UnixMillis) -> Result<i64> {
+    let fp = fingerprint(snapshot);
+    {
+        let mut stmt = conn.prepare(
+            "SELECT version_id, snapshot FROM workflow_version
+             WHERE workflow = ?1 AND fingerprint = ?2 ORDER BY version_id",
+        )?;
+        let rows = stmt.query_map(params![workflow, fp], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, text) = row?;
+            if text == snapshot {
+                return Ok(id);
+            }
+        }
+    }
+    conn.execute(
+        "INSERT INTO workflow_version (workflow, fingerprint, snapshot, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![workflow, fp, snapshot, now.0],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
 /// Non-cryptographic 64-bit FNV-1a fingerprint used only to find candidate

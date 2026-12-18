@@ -4,6 +4,7 @@ use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::cron::{CronExpr, valid_timezone_name};
 use crate::diagnostic::{Diagnostic, DiagnosticKind as K, Diagnostics};
 use crate::value::Value;
 
@@ -83,10 +84,14 @@ pub struct PipelineSpec {
     pub version: u32,
     /// Pipeline name.
     pub name: String,
-    /// Cron expression, not yet interpreted (RF-006).
+    /// Cron expression, checked for syntax (RF-006). `None` means the
+    /// pipeline only runs when started by hand.
     pub schedule: Option<String>,
-    /// IANA timezone name, not yet interpreted (RF-006).
+    /// IANA timezone name, checked for syntax (RF-006). `None` means UTC.
     pub timezone: Option<String>,
+    /// Whether every missed schedule interval is run, not only the latest
+    /// (RF-006). Off by default.
+    pub catchup: bool,
     /// Tasks keyed by ID, ordered by ID.
     pub tasks: BTreeMap<TaskId, TaskSpec>,
 }
@@ -101,7 +106,9 @@ pub fn decode(value: &Value) -> Result<PipelineSpec, Diagnostics> {
     }
 }
 
-const TOP_FIELDS: &[&str] = &["version", "name", "schedule", "timezone", "tasks"];
+const TOP_FIELDS: &[&str] = &[
+    "version", "name", "schedule", "timezone", "catchup", "tasks",
+];
 const TASK_FIELDS: &[&str] = &[
     "command",
     "depends_on",
@@ -282,12 +289,52 @@ impl Decoder {
             }
         });
 
-        let schedule = f
-            .get("schedule")
-            .map(|v| self.non_blank_string(v, "schedule"));
-        let timezone = f
-            .get("timezone")
-            .map(|v| self.non_blank_string(v, "timezone"));
+        let schedule = f.get("schedule").map(|v| {
+            let s = self.non_blank_string(v, "schedule")?;
+            match CronExpr::parse(&s) {
+                Ok(_) => Some(s),
+                Err(e) => {
+                    self.push(
+                        K::InvalidValue,
+                        "schedule",
+                        format!("invalid cron expression: {e}"),
+                    );
+                    None
+                }
+            }
+        });
+        let timezone = f.get("timezone").map(|v| {
+            let s = self.non_blank_string(v, "timezone")?;
+            if valid_timezone_name(&s) {
+                Some(s)
+            } else {
+                self.push(
+                    K::InvalidValue,
+                    "timezone",
+                    format!("`{s}` is not a valid timezone name (expected an IANA name such as Asia/Bangkok)"),
+                );
+                None
+            }
+        });
+        let catchup = match f.get("catchup") {
+            None => Some(false),
+            Some(Value::Bool(b)) => Some(*b),
+            Some(other) => {
+                self.wrong_type("catchup", "a boolean", other);
+                None
+            }
+        };
+        if !f.contains_key("schedule") {
+            for key in ["timezone", "catchup"] {
+                if f.contains_key(key) {
+                    self.push(
+                        K::InvalidValue,
+                        key,
+                        format!("`{key}` has no effect without `schedule`"),
+                    );
+                }
+            }
+        }
 
         let tasks = self.required(&f, "", "tasks").and_then(|v| self.tasks(v));
 
@@ -296,6 +343,7 @@ impl Decoder {
             name: name?,
             schedule: schedule.flatten(),
             timezone: timezone.flatten(),
+            catchup: catchup?,
             tasks: tasks?,
         })
     }

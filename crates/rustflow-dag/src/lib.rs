@@ -8,14 +8,19 @@
 //! [`Diagnostics`]. [`plan`] validates the dependency graph and builds an
 //! [`ExecutionPlan`]. [`load_pipeline`] runs both layers on YAML text.
 //!
-//! See `specs/RF-001-pipeline-schema.md` and `specs/RF-002-dag-planning.md`.
+//! Cron expressions for schedules are in [`cron`] (RF-006).
+//!
+//! See `specs/RF-001-pipeline-schema.md`, `specs/RF-002-dag-planning.md` and
+//! `specs/RF-006-cron-and-manual-runs.md`.
 
+pub mod cron;
 mod diagnostic;
 mod plan;
 mod schema;
 mod value;
 mod yaml;
 
+pub use cron::valid_timezone_name;
 pub use diagnostic::{Diagnostic, DiagnosticKind, Diagnostics};
 pub use plan::{ExecutionPlan, plan};
 pub use schema::{
