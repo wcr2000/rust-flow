@@ -90,8 +90,9 @@ fn fnv1a(parts: &[&[u8]]) -> u64 {
 }
 
 /// Delay before the retry that follows attempt `attempt` (1-based):
-/// `base × 2^(attempt−1)` plus 0–25 % deterministic jitter, capped at
-/// [`MAX_RETRY_DELAY`]. A zero base gives zero.
+/// `base × 2^(attempt−1)`, capped at 80 % of [`MAX_RETRY_DELAY`], plus 0–25 %
+/// deterministic jitter, so the total never exceeds [`MAX_RETRY_DELAY`] and
+/// retries keep their spread at the cap. A zero base gives zero.
 pub fn retry_delay(base: Duration, attempt: u32, run_id: &str, task_id: &str) -> Duration {
     if base.is_zero() {
         return Duration::ZERO;
@@ -99,7 +100,7 @@ pub fn retry_delay(base: Duration, attempt: u32, run_id: &str, task_id: &str) ->
     let cap = MAX_RETRY_DELAY.as_millis();
     let exp = attempt.saturating_sub(1).min(64);
     let factor = 1u128.checked_shl(exp).unwrap_or(u128::MAX);
-    let plain = base.as_millis().saturating_mul(factor).min(cap);
+    let plain = base.as_millis().saturating_mul(factor).min(cap / 5 * 4);
     let h = fnv1a(&[
         run_id.as_bytes(),
         task_id.as_bytes(),

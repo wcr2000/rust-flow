@@ -12,7 +12,7 @@ use rustflow_storage::{
 };
 
 use crate::error::{Result, SchedulerError};
-use crate::policy::{AttemptEnd, TaskPolicy, decide};
+use crate::policy::{AttemptEnd, DEFAULT_RETRY_DELAY, TaskPolicy, decide};
 
 /// A task state change made by [`tick`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub struct TickReport {
     pub tasks: Vec<TaskChange>,
     /// Run state changes, in the order they were made.
     pub runs: Vec<RunChange>,
-    /// Runs skipped because their snapshot could not be used.
+    /// Runs that could not be processed this tick, once each, with the reason.
     pub skipped_runs: Vec<(String, String)>,
 }
 
@@ -83,42 +83,53 @@ pub fn create_run_from_pipeline(
 }
 
 /// Parsed snapshots, one per run, for the duration of one operation.
+/// Failures are cached too, so a broken snapshot is read once.
 #[derive(Default)]
-struct Specs(HashMap<String, PipelineSpec>);
+struct Specs(HashMap<String, std::result::Result<PipelineSpec, String>>);
 
 impl Specs {
     fn get(&mut self, store: &Store, run_id: &str) -> Result<&PipelineSpec> {
         if !self.0.contains_key(run_id) {
-            let text = store
-                .snapshot(run_id)?
-                .ok_or_else(|| SchedulerError::Snapshot {
-                    run_id: run_id.to_owned(),
-                    message: "no snapshot stored".to_owned(),
-                })?;
-            let spec = load_pipeline(&text).map_err(|d| SchedulerError::Snapshot {
-                run_id: run_id.to_owned(),
-                message: d.to_string(),
-            })?;
-            self.0.insert(run_id.to_owned(), spec);
+            let parsed = match store.snapshot(run_id) {
+                Ok(Some(text)) => load_pipeline(&text).map_err(|d| d.to_string()),
+                Ok(None) => Err("no snapshot stored".to_owned()),
+                Err(e) if e.is_database_failure() => return Err(e.into()),
+                Err(e) => Err(e.to_string()),
+            };
+            self.0.insert(run_id.to_owned(), parsed);
         }
-        self.0.get(run_id).ok_or_else(|| SchedulerError::Snapshot {
-            run_id: run_id.to_owned(),
-            message: "snapshot cache miss".to_owned(),
-        })
+        match self.0.get(run_id) {
+            Some(Ok(spec)) => Ok(spec),
+            Some(Err(message)) => Err(SchedulerError::Snapshot {
+                run_id: run_id.to_owned(),
+                message: message.clone(),
+            }),
+            None => Err(SchedulerError::Snapshot {
+                run_id: run_id.to_owned(),
+                message: "snapshot cache miss".to_owned(),
+            }),
+        }
     }
 }
 
+/// The task's policy from the run's snapshot, with the stored
+/// `max_attempts` (what claims enforce). If the snapshot cannot be used,
+/// falls back to the stored bound, the default delay and non-idempotent, so
+/// a result is never dropped.
 fn policy_for(store: &Store, specs: &mut Specs, attempt: &AttemptRecord) -> Result<TaskPolicy> {
-    let spec = specs.get(store, &attempt.run_id)?;
-    let task_spec =
-        spec.tasks
+    let from_spec = match specs.get(store, &attempt.run_id) {
+        Ok(spec) => spec
+            .tasks
             .get(attempt.task_id.as_str())
-            .ok_or_else(|| SchedulerError::Snapshot {
-                run_id: attempt.run_id.clone(),
-                message: format!("task {} is not in the snapshot", attempt.task_id),
-            })?;
-    let mut policy = TaskPolicy::from_spec(task_spec);
-    // The stored bound is authoritative (it is what claims enforce).
+            .map(TaskPolicy::from_spec),
+        Err(SchedulerError::Snapshot { .. }) => None,
+        Err(e) => return Err(e),
+    };
+    let mut policy = from_spec.unwrap_or(TaskPolicy {
+        max_attempts: 1,
+        retry_delay: DEFAULT_RETRY_DELAY,
+        idempotent: false,
+    });
     if let Some(task) = store.task(&attempt.run_id, &attempt.task_id)? {
         policy.max_attempts = task.max_attempts;
     }
@@ -133,6 +144,7 @@ fn record(
     end: &AttemptEnd,
     now: UnixMillis,
 ) -> Result<(FinishOutcome, Finish)> {
+    let expiry = *end == AttemptEnd::LeaseExpired;
     let policy = policy_for(store, specs, attempt)?;
     let finish = decide(
         end,
@@ -142,7 +154,11 @@ fn record(
         &attempt.task_id,
         now,
     );
-    let outcome = store.finish_attempt(attempt.attempt_id, fence, &finish, now)?;
+    let outcome = if expiry {
+        store.expire_attempt(attempt.attempt_id, fence, &finish, now)?
+    } else {
+        store.finish_attempt(attempt.attempt_id, fence, &finish, now)?
+    };
     Ok((outcome, finish))
 }
 
@@ -210,7 +226,9 @@ fn move_task(
 }
 
 /// One pass of the scheduler, at time `now` (the server's clock). Safe to
-/// repeat; a second tick at the same time changes nothing.
+/// repeat; a second tick at the same time changes nothing. Only a database
+/// failure stops it; a run that cannot be processed is listed in
+/// [`TickReport::skipped_runs`] and the others go on.
 pub fn tick(store: &mut Store, now: UnixMillis) -> Result<TickReport> {
     let mut report = TickReport::default();
     let mut specs = Specs::default();
@@ -238,12 +256,9 @@ pub fn tick(store: &mut Store, now: UnixMillis) -> Result<TickReport> {
                     to: finish.task_state,
                 });
             }
-            Ok((FinishOutcome::Stale, _)) | Err(SchedulerError::Store(StoreError::Conflict(_))) => {
-            }
-            Err(SchedulerError::Snapshot { run_id, message }) => {
-                report.skipped_runs.push((run_id, message));
-            }
-            Err(e) => return Err(e),
+            // A result or heartbeat won the race; nothing to do.
+            Ok((FinishOutcome::Stale, _)) => {}
+            Err(e) => skip_run(&mut report, &attempt.run_id, e)?,
         }
     }
 
@@ -252,15 +267,28 @@ pub fn tick(store: &mut Store, now: UnixMillis) -> Result<TickReport> {
         if report.skipped_runs.iter().any(|(id, _)| *id == run.run_id) {
             continue;
         }
-        match tick_run(store, &mut specs, &mut report, &run, now) {
-            Ok(()) => {}
-            Err(SchedulerError::Snapshot { run_id, message }) => {
-                report.skipped_runs.push((run_id, message));
-            }
-            Err(e) => return Err(e),
+        if let Err(e) = tick_run(store, &mut specs, &mut report, &run, now) {
+            skip_run(&mut report, &run.run_id, e)?;
         }
     }
     Ok(report)
+}
+
+/// Record a per-run failure in the report, or pass on a database failure.
+fn skip_run(report: &mut TickReport, run_id: &str, e: SchedulerError) -> Result<()> {
+    if let SchedulerError::Store(s) = &e
+        && s.is_database_failure()
+    {
+        return Err(e);
+    }
+    let message = match e {
+        SchedulerError::Snapshot { message, .. } => message,
+        other => other.to_string(),
+    };
+    if !report.skipped_runs.iter().any(|(id, _)| id == run_id) {
+        report.skipped_runs.push((run_id.to_owned(), message));
+    }
+    Ok(())
 }
 
 fn tick_run(
@@ -282,16 +310,13 @@ fn tick_run(
             )
         })
         .collect();
-    let mut states: BTreeMap<String, TaskState> = store
-        .tasks(run_id)?
-        .into_iter()
-        .map(|t| (t.task_id, t.state))
+    let records = store.tasks(run_id)?;
+    let eligible: BTreeMap<String, Option<UnixMillis>> = records
+        .iter()
+        .map(|t| (t.task_id.clone(), t.eligible_at))
         .collect();
-    let eligible: BTreeMap<String, Option<UnixMillis>> = store
-        .tasks(run_id)?
-        .into_iter()
-        .map(|t| (t.task_id, t.eligible_at))
-        .collect();
+    let mut states: BTreeMap<String, TaskState> =
+        records.into_iter().map(|t| (t.task_id, t.state)).collect();
 
     // 2.1 Cancellation of work that has not started.
     if run.cancel_requested {
@@ -300,7 +325,10 @@ fn tick_run(
             .filter(|(_, s)| {
                 matches!(
                     s,
-                    TaskState::Pending | TaskState::Ready | TaskState::RetryWait
+                    TaskState::Pending
+                        | TaskState::Ready
+                        | TaskState::RetryWait
+                        | TaskState::NeedsReview
                 )
             })
             .map(|(id, s)| (id.clone(), *s))

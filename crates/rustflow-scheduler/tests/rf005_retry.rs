@@ -117,13 +117,22 @@ fn backoff_doubles_with_bounded_deterministic_jitter() {
 #[test]
 fn backoff_is_capped_and_zero_base_retries_at_once() {
     assert_eq!(MAX_RETRY_DELAY, Duration::from_secs(86_400));
-    let d = retry_delay(Duration::from_secs(3600), 100, "r", "t");
-    assert_eq!(d, MAX_RETRY_DELAY);
-    assert_eq!(retry_delay(Duration::ZERO, 5, "r", "t"), Duration::ZERO);
-    assert_eq!(
-        retry_delay(Duration::MAX, u32::MAX, "r", "t"),
-        MAX_RETRY_DELAY
+    // At the cap the base delay is 80 % of a day, so the 0-25 % jitter keeps
+    // the total at or under a day and retries still spread out.
+    let floor = MAX_RETRY_DELAY / 5 * 4;
+    let mut seen = std::collections::BTreeSet::new();
+    for task in ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"] {
+        let d = retry_delay(Duration::from_secs(3600), 100, "r", task);
+        assert!(d >= floor && d <= MAX_RETRY_DELAY, "{task}: {d:?}");
+        seen.insert(d);
+    }
+    assert!(
+        seen.len() > 1,
+        "jitter must still spread retries at the cap"
     );
+    assert_eq!(retry_delay(Duration::ZERO, 5, "r", "t"), Duration::ZERO);
+    let huge = retry_delay(Duration::MAX, u32::MAX, "r", "t");
+    assert!(huge >= floor && huge <= MAX_RETRY_DELAY, "{huge:?}");
 }
 
 #[test]
@@ -609,4 +618,186 @@ fn cancel_request_cancels_waiting_tasks_and_their_dependents() {
     .unwrap();
     tick(&mut store, at(5)).unwrap();
     assert_eq!(run_state(&store, &run_id), RunState::Canceled);
+}
+
+#[test]
+fn a_canceled_dependency_cancels_its_pending_dependents() {
+    // No run cancel: `a` itself is canceled, so `b` is canceled by the
+    // dependency rule, not by the cancel request.
+    let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n  b:\n    command: [\"true\"]\n    depends_on: [a]\n";
+    let mut store = Store::open_in_memory().unwrap();
+    let run_id = start(&mut store, p, at(0));
+    let ca = claim(&mut store, &run_id, "a", at(1));
+    record_result(
+        &mut store,
+        ca.attempt_id,
+        ca.fence,
+        &AttemptEnd::Canceled,
+        at(2),
+    )
+    .unwrap();
+    assert!(!store.run(&run_id).unwrap().unwrap().cancel_requested);
+    let report = tick(&mut store, at(3)).unwrap();
+    assert!(
+        report.tasks.iter().any(|c| c.task_id == "b"
+            && c.from == TaskState::Pending
+            && c.to == TaskState::Canceled)
+    );
+    assert_eq!(run_state(&store, &run_id), RunState::Canceled);
+}
+
+#[test]
+fn a_cancel_request_also_cancels_a_task_in_review() {
+    let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n  b:\n    command: [\"true\"]\n    depends_on: [a]\n";
+    let mut store = Store::open_in_memory().unwrap();
+    let run_id = start(&mut store, p, at(0));
+    let ca = claim(&mut store, &run_id, "a", at(1));
+    let expiry = lease(at(1));
+    tick(&mut store, UnixMillis(expiry.0 + 1)).unwrap();
+    assert_eq!(state(&store, &run_id, "a"), TaskState::NeedsReview);
+    assert!(
+        store
+            .request_cancel(&run_id, UnixMillis(expiry.0 + 2))
+            .unwrap()
+    );
+    tick(&mut store, UnixMillis(expiry.0 + 3)).unwrap();
+    assert_eq!(state(&store, &run_id, "a"), TaskState::Canceled);
+    assert_eq!(state(&store, &run_id, "b"), TaskState::Canceled);
+    assert_eq!(run_state(&store, &run_id), RunState::Canceled);
+    let _ = ca;
+}
+
+#[test]
+fn a_run_with_a_broken_snapshot_is_skipped_and_others_continue() {
+    let mut store = Store::open_in_memory().unwrap();
+    let bad = store
+        .create_run(
+            &rustflow_storage::NewRun {
+                workflow: "broken".into(),
+                snapshot: "version: 1\nname: broken\ntasks: [not, a, map]\n".into(),
+                run_key: "k-broken".into(),
+                trigger: Trigger::Manual,
+                logical_start: None,
+                logical_end: None,
+                tasks: vec![rustflow_storage::NewTask {
+                    task_id: "a".into(),
+                    max_attempts: 1,
+                }],
+            },
+            at(0),
+        )
+        .unwrap()
+        .run_id()
+        .to_owned();
+    let good = start(
+        &mut store,
+        "version: 1\nname: ok\ntasks:\n  a:\n    command: [\"true\"]\n",
+        at(0),
+    );
+    let report = tick(&mut store, at(1)).unwrap();
+    assert_eq!(report.skipped_runs.len(), 1, "{report:?}");
+    assert_eq!(report.skipped_runs[0].0, bad);
+    assert_eq!(state(&store, &good, "a"), TaskState::Ready);
+    assert_eq!(run_state(&store, &good), RunState::Running);
+    assert_eq!(run_state(&store, &bad), RunState::Queued);
+}
+
+#[test]
+fn a_result_for_a_run_with_a_broken_snapshot_is_still_recorded() {
+    let mut store = Store::open_in_memory().unwrap();
+    let run_id = store
+        .create_run(
+            &rustflow_storage::NewRun {
+                workflow: "broken".into(),
+                snapshot: "not: [valid".into(),
+                run_key: "k".into(),
+                trigger: Trigger::Manual,
+                logical_start: None,
+                logical_end: None,
+                tasks: vec![rustflow_storage::NewTask {
+                    task_id: "a".into(),
+                    max_attempts: 2,
+                }],
+            },
+            at(0),
+        )
+        .unwrap()
+        .run_id()
+        .to_owned();
+    store
+        .transition_task(
+            &TaskTransition {
+                run_id: &run_id,
+                task_id: "a",
+                from: TaskState::Pending,
+                to: TaskState::Ready,
+                eligible_at: None,
+                reason: "test",
+            },
+            at(1),
+        )
+        .unwrap();
+    let c = claim(&mut store, &run_id, "a", at(2));
+    let out = record_result(
+        &mut store,
+        c.attempt_id,
+        c.fence,
+        &AttemptEnd::Exited(3),
+        at(3),
+    )
+    .unwrap();
+    assert_eq!(out, FinishOutcome::Accepted);
+    // Stored max_attempts (2) is used, with the default delay.
+    let task = store.task(&run_id, "a").unwrap().unwrap();
+    assert_eq!(task.state, TaskState::RetryWait);
+    let delay = task.eligible_at.unwrap().0 - at(3).0;
+    let base = i64::try_from(DEFAULT_RETRY_DELAY.as_millis()).unwrap();
+    assert!(delay >= base && delay <= base * 5 / 4, "{delay}");
+}
+
+#[test]
+fn expiry_does_nothing_if_the_lease_was_renewed_or_the_attempt_finished() {
+    let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n";
+    let mut store = Store::open_in_memory().unwrap();
+    let run_id = start(&mut store, p, at(0));
+    let c = claim(&mut store, &run_id, "a", at(1));
+    let lost = rustflow_storage::Finish {
+        attempt_state: AttemptState::Lost,
+        exit_code: None,
+        error: Some("lease expired".into()),
+        task_state: TaskState::NeedsReview,
+        eligible_at: None,
+    };
+    let events = store.events(&run_id).unwrap().len();
+    // The lease has not ended yet (as if a heartbeat just renewed it).
+    let out = store
+        .expire_attempt(c.attempt_id, c.fence, &lost, at(2))
+        .unwrap();
+    assert_eq!(out, FinishOutcome::Stale);
+    assert_eq!(state(&store, &run_id, "a"), TaskState::Running);
+    assert_eq!(
+        store.events(&run_id).unwrap().len(),
+        events,
+        "no event written"
+    );
+    // The attempt finished first; a late expiry writes nothing either.
+    record_result(
+        &mut store,
+        c.attempt_id,
+        c.fence,
+        &AttemptEnd::Exited(0),
+        at(3),
+    )
+    .unwrap();
+    let events = store.events(&run_id).unwrap().len();
+    let out = store
+        .expire_attempt(c.attempt_id, c.fence, &lost, UnixMillis(lease(at(1)).0 + 1))
+        .unwrap();
+    assert_eq!(out, FinishOutcome::Stale);
+    assert_eq!(state(&store, &run_id, "a"), TaskState::Succeeded);
+    assert_eq!(
+        store.events(&run_id).unwrap().len(),
+        events,
+        "no event written"
+    );
 }

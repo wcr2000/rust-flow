@@ -39,6 +39,24 @@ pub enum StoreError {
     Corrupt(String),
 }
 
+impl StoreError {
+    /// Whether the database itself failed (locked, unreadable, I/O, schema),
+    /// as opposed to one row or one request being wrong. Callers that work
+    /// through many rows stop on these and skip the rest.
+    pub fn is_database_failure(&self) -> bool {
+        match self {
+            Self::Db(e) => !matches!(
+                e,
+                rusqlite::Error::FromSqlConversionFailure(..)
+                    | rusqlite::Error::InvalidColumnType(..)
+                    | rusqlite::Error::IntegralValueOutOfRange(..)
+            ),
+            Self::SchemaTooNew { .. } => true,
+            _ => false,
+        }
+    }
+}
+
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

@@ -826,6 +826,39 @@ impl Store {
         finish: &Finish,
         now: UnixMillis,
     ) -> Result<FinishOutcome> {
+        self.finish_checked(attempt_id, fence, finish, now, false)
+    }
+
+    /// Finish an attempt as lost because its lease expired, checking in the
+    /// same transaction that it is still current and that its lease ended
+    /// before `now`. If either check fails (a result or heartbeat won the
+    /// race) nothing is written, not even an event, and the call returns
+    /// [`FinishOutcome::Stale`]. `finish.attempt_state` must be `lost`.
+    pub fn expire_attempt(
+        &mut self,
+        attempt_id: i64,
+        fence: i64,
+        finish: &Finish,
+        now: UnixMillis,
+    ) -> Result<FinishOutcome> {
+        if finish.attempt_state != AttemptState::Lost {
+            return Err(StoreError::InvalidTransition {
+                subject: format!("attempt {attempt_id} expiry"),
+                from: AttemptState::Running.to_string(),
+                to: finish.attempt_state.to_string(),
+            });
+        }
+        self.finish_checked(attempt_id, fence, finish, now, true)
+    }
+
+    fn finish_checked(
+        &mut self,
+        attempt_id: i64,
+        fence: i64,
+        finish: &Finish,
+        now: UnixMillis,
+        only_if_expired: bool,
+    ) -> Result<FinishOutcome> {
         if !finish.attempt_state.allows_task_outcome(finish.task_state) {
             return Err(StoreError::InvalidTransition {
                 subject: format!(
@@ -839,9 +872,9 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let row: Option<(String, String, String, i64, String, i64)> = tx
+        let row: Option<(String, String, String, i64, String, i64, i64)> = tx
             .query_row(
-                "SELECT a.run_id, a.task_id, a.state, a.fence, t.state, t.fence
+                "SELECT a.run_id, a.task_id, a.state, a.fence, t.state, t.fence, a.lease_expires_at
                  FROM attempt a
                  JOIN task_instance t ON t.run_id = a.run_id AND t.task_id = a.task_id
                  WHERE a.attempt_id = ?1",
@@ -854,17 +887,22 @@ impl Store {
                         r.get(3)?,
                         r.get(4)?,
                         r.get(5)?,
+                        r.get(6)?,
                     ))
                 },
             )
             .optional()?;
-        let (run_id, task_id, attempt_state, attempt_fence, task_state, task_fence) =
+        let (run_id, task_id, attempt_state, attempt_fence, task_state, task_fence, lease) =
             row.ok_or_else(|| StoreError::NotFound(format!("attempt {attempt_id}")))?;
 
         let current = attempt_state == AttemptState::Running.as_str()
             && attempt_fence == fence
             && task_fence == fence
             && task_state == TaskState::Running.as_str();
+        if only_if_expired && !(current && lease < now.0) {
+            // Nothing to expire: the attempt finished or renewed its lease.
+            return Ok(FinishOutcome::Stale);
+        }
         if !current {
             let detail = format!(
                 "fence {fence}, current fence {task_fence}, attempt {attempt_state}, task {task_state}"

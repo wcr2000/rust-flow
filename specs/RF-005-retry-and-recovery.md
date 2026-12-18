@@ -39,11 +39,12 @@ attempts remain), `succeeded` or `failed`.
 
 For the retry after attempt `n` (n ≥ 1) with base delay `b`:
 
-- delay = `b × 2^(n−1)`, capped at 24 hours;
+- delay = `b × 2^(n−1)`, capped at 19.2 hours (80 % of 24 hours);
 - plus jitter of 0–25 % of that delay, derived deterministically from the run
   ID, task ID and `n` (FNV-1a hash), so the same inputs always give the same
-  time and concurrent retries spread out;
-- the total is capped at 24 hours. A base of 0 retries immediately.
+  time and concurrent retries spread out, also at the cap;
+- the total therefore never exceeds 24 hours. A base of 0 retries
+  immediately.
 
 The task's `eligible_at` is set to `now + delay`; it becomes `ready` at the
 first scheduler tick at or after that time.
@@ -56,11 +57,13 @@ first scheduler tick at or after that time.
    `now` (server clock) is finished as `lost` and decided by the table above.
    Finishing it advances the task's fence (RF-003), so a result that arrives
    later from the old process is recorded as `stale_result` and changes
-   nothing.
+   nothing. The expiry is checked again inside the write transaction
+   (`Store::expire_attempt`): if the runner recorded a result or renewed the
+   lease in the meantime, nothing is written.
 2. For every run that is not terminal (`queued`, `running`, `needs_review`):
-   1. if cancellation was requested, moves `pending`, `ready` and
-      `retry_wait` tasks to `canceled` (running attempts are stopped by the
-      runner, which records `canceled`);
+   1. if cancellation was requested, moves `pending`, `ready`, `retry_wait`
+      and `needs_review` tasks to `canceled` (running attempts are stopped by
+      the runner, which records `canceled`);
    2. moves `retry_wait` tasks whose `eligible_at` has passed to `ready`;
    3. resolves `pending` tasks by the all-success rule, repeated until nothing
       changes: any dependency `failed` or `upstream_failed` →
@@ -73,16 +76,20 @@ first scheduler tick at or after that time.
 A compare-and-set conflict (another writer changed the row first) skips that
 row; the next tick sees the new state.
 
-A run whose snapshot cannot be read or parsed is skipped, listed in the
-report's `skipped_runs` with the reason, and the tick goes on with the other
-runs.
+A run that cannot be processed (its snapshot cannot be read or parsed, or a
+row of it cannot be read) is skipped, listed once in the report's
+`skipped_runs` with the reason, and the tick goes on with the other runs. Only
+a database error (for example the file is locked or unreadable) stops the
+tick.
 
 ## Recording a result
 
 `record_result(store, attempt_id, fence, end, now)` looks up the attempt, the
 task's `max_attempts` and the task's policy in the run's snapshot, decides the
 outcome by the table above and applies it with the fence. A result for an
-attempt that is no longer current returns `Stale` and changes nothing.
+attempt that is no longer current returns `Stale` and changes nothing. If the
+snapshot cannot be read, the result is still recorded, with the stored
+`max_attempts`, the default delay and `idempotent: false`.
 
 ## Acceptance (from the PRD and issue #5)
 
