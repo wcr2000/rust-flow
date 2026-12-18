@@ -132,3 +132,77 @@ impl Store {
         Ok(out)
     }
 }
+
+/// Start of the system chunk that replaces pruned output; the RFC 3339 time
+/// of the pruning follows it.
+pub const RETENTION_MARKER: &str = "output removed by log retention at ";
+
+/// What one pruning pass removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PruneReport {
+    /// Attempts whose output was removed.
+    pub attempts: u64,
+    /// Chunks removed (the markers added are not counted).
+    pub chunks: u64,
+}
+
+impl Store {
+    /// Remove the stored output of attempts in runs that ended (succeeded,
+    /// failed or canceled) strictly before `ended_before`, leaving one system
+    /// chunk per attempt that says when, numbered after the removed ones.
+    /// Run, task and attempt records are kept. Attempts with no output, and
+    /// attempts already pruned, are left alone, so running it again changes
+    /// nothing. See specs/RF-008-logs-and-dashboard.md, section Retention.
+    pub fn prune_logs(&mut self, ended_before: UnixMillis, now: UnixMillis) -> Result<PruneReport> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let candidates: Vec<(i64, i64, i64)> = {
+            let mut stmt = tx.prepare(
+                "SELECT l.attempt_id, COUNT(*), MAX(l.seq)
+                 FROM log_chunk l
+                 JOIN attempt a ON a.attempt_id = l.attempt_id
+                 JOIN run r ON r.run_id = a.run_id
+                 WHERE r.state IN ('succeeded', 'failed', 'canceled')
+                   AND r.ended_at IS NOT NULL AND r.ended_at < ?1
+                 GROUP BY l.attempt_id
+                 ORDER BY l.attempt_id",
+            )?;
+            let rows =
+                stmt.query_map([ended_before.0], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let marker = format!("{RETENTION_MARKER}{}", now.to_rfc3339());
+        let mut report = PruneReport::default();
+        for (attempt_id, count, last_seq) in candidates {
+            if count == 1 {
+                let (stream, data): (String, Vec<u8>) = tx.query_row(
+                    "SELECT stream, data FROM log_chunk WHERE attempt_id = ?1",
+                    [attempt_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if stream == LogStream::System.as_str()
+                    && data.starts_with(RETENTION_MARKER.as_bytes())
+                {
+                    continue;
+                }
+            }
+            tx.execute("DELETE FROM log_chunk WHERE attempt_id = ?1", [attempt_id])?;
+            tx.execute(
+                "INSERT INTO log_chunk (attempt_id, seq, stream, at, data)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    attempt_id,
+                    last_seq + 1,
+                    LogStream::System.as_str(),
+                    now.0,
+                    marker.as_bytes()
+                ],
+            )?;
+            report.attempts += 1;
+            report.chunks += u64::try_from(count).unwrap_or(0);
+        }
+        tx.commit()?;
+        Ok(report)
+    }
+}

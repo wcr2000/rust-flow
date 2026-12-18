@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use rustflow_core::{UnixMillis, random_hex};
-use rustflow_dag::load_pipeline;
+use rustflow_dag::{PipelineSpec, load_pipeline};
 use rustflow_scheduler::{
     Resolution, ResumeOutcome, SchedulerError, create_manual_run, pause_schedule, resolve_task,
     resume_schedule,
@@ -17,6 +17,7 @@ use rustflow_storage::{
 use crate::http::{Request, Response};
 use crate::json::{Obj, array};
 use crate::token::Token;
+use crate::ui;
 
 /// Default and largest page size for `GET /runs`.
 const RUNS_DEFAULT_LIMIT: u32 = 50;
@@ -153,6 +154,27 @@ pub fn handle(state: &ApiState, req: &Request, now: UnixMillis) -> Response {
         Some((p, q)) => (p, Some(q)),
         None => (req.target.as_str(), None),
     };
+    // Dashboard files (RF-008) need no token: they hold no data, and every
+    // call they make to the API carries the token.
+    if let Some(asset) = ui::asset(path)
+        && req.method == "GET"
+        && query.is_none_or(str::is_empty)
+    {
+        let mut headers = vec![
+            ("Content-Type".to_owned(), asset.content_type.to_owned()),
+            ("X-Request-Id".to_owned(), request_id),
+        ];
+        headers.extend(
+            ui::SECURITY_HEADERS
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        );
+        return Response {
+            status: 200,
+            headers,
+            body: asset.body.to_owned(),
+        };
+    }
     let result = dispatch(state, req, path, query, now);
     let mut headers = vec![
         ("Content-Type".to_owned(), "application/json".to_owned()),
@@ -193,7 +215,12 @@ fn dispatch(
     query: Option<&str>,
     now: UnixMillis,
 ) -> ApiResult {
-    // Health checks are the only endpoints without a token.
+    // A dashboard file asked for with another method or a query.
+    if ui::asset(path).is_some() {
+        only(req, "GET")?;
+        no_query(query)?;
+    }
+    // Health checks and dashboard files are the only paths without a token.
     match path {
         "/api/v1/health/live" => {
             only(req, "GET")?;
@@ -241,6 +268,11 @@ fn dispatch(
             no_query(query)?;
             list_workflows(state)
         }
+        ["workflows", name] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            get_workflow(state, name)
+        }
         ["workflows", name, "runs"] => {
             only(req, "POST")?;
             no_query(query)?;
@@ -262,6 +294,11 @@ fn dispatch(
             no_query(query)?;
             let run = get_run(state, id)?;
             Ok((200, run_json(&run)))
+        }
+        ["runs", id, "graph"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            run_graph(state, id)
         }
         ["runs", id, "tasks"] => {
             only(req, "GET")?;
@@ -398,22 +435,61 @@ fn list_workflows(state: &ApiState) -> ApiResult {
         let Ok(spec) = load_pipeline(text) else {
             continue;
         };
-        let schedule = spec.schedule.as_deref();
-        let timezone = schedule.map(|_| spec.timezone.as_deref().unwrap_or("UTC"));
-        let paused = state
-            .with_store(|st| st.schedule(name))?
-            .is_some_and(|s| s.paused);
-        items.push(
-            Obj::new()
-                .str("name", name)
-                .int("tasks", i64::try_from(spec.tasks.len()).unwrap_or(i64::MAX))
-                .opt_str("schedule", schedule)
-                .opt_str("timezone", timezone)
-                .bool("paused", paused)
-                .finish(),
-        );
+        items.push(workflow_obj(state, name, &spec)?.finish());
     }
     Ok((200, Obj::new().raw("workflows", &array(items)).finish()))
+}
+
+/// Name, task count, schedule, time zone and paused flag of a workflow.
+fn workflow_obj(state: &ApiState, name: &str, spec: &PipelineSpec) -> Result<Obj, ApiError> {
+    let schedule = spec.schedule.as_deref();
+    let timezone = schedule.map(|_| spec.timezone.as_deref().unwrap_or("UTC"));
+    let paused = state
+        .with_store(|st| st.schedule(name))?
+        .is_some_and(|s| s.paused);
+    Ok(Obj::new()
+        .str("name", name)
+        .int("tasks", i64::try_from(spec.tasks.len()).unwrap_or(i64::MAX))
+        .opt_str("schedule", schedule)
+        .opt_str("timezone", timezone)
+        .bool("paused", paused))
+}
+
+fn get_workflow(state: &ApiState, name: &str) -> ApiResult {
+    let spec = state
+        .workflow_text(name)
+        .and_then(|text| load_pipeline(&text).ok())
+        .ok_or_else(|| ApiError::not_found(format!("workflow `{name}`")))?;
+    let body = workflow_obj(state, name, &spec)?
+        .raw("graph", &graph_json(&spec))
+        .finish();
+    Ok((200, body))
+}
+
+fn run_graph(state: &ApiState, id: &str) -> ApiResult {
+    let (run, snapshot) = state.with_store(|st| -> Result<_, ApiError> {
+        let run = st
+            .run(id)?
+            .ok_or_else(|| ApiError::not_found(format!("run `{id}`")))?;
+        Ok((run, st.snapshot(id)?))
+    })?;
+    let spec = snapshot
+        .and_then(|text| load_pipeline(&text).ok())
+        .ok_or_else(|| {
+            ApiError::new(
+                500,
+                "internal",
+                "the run's pipeline snapshot could not be read",
+            )
+        })?;
+    Ok((
+        200,
+        Obj::new()
+            .str("run_id", &run.run_id)
+            .str("workflow", &run.workflow)
+            .raw("graph", &graph_json(&spec))
+            .finish(),
+    ))
 }
 
 fn create_run(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
@@ -567,7 +643,62 @@ fn logs(state: &ApiState, attempt: i64, after: Option<u32>, limit: u32) -> ApiRe
 
 // ---- encoders ----
 
+/// Tasks sorted by ID, each with its sorted dependencies.
+fn graph_json(spec: &PipelineSpec) -> String {
+    let items = spec.tasks.iter().map(|(id, task)| {
+        let mut deps: Vec<&str> = task.depends_on.iter().map(|d| d.as_str()).collect();
+        deps.sort_unstable();
+        deps.dedup();
+        let deps: Vec<String> = deps
+            .into_iter()
+            .map(|d| {
+                let mut s = String::new();
+                crate::json::push_str(&mut s, d);
+                s
+            })
+            .collect();
+        Obj::new()
+            .str("task_id", id.as_str())
+            .raw("depends_on", &array(deps))
+            .finish()
+    });
+    array(items)
+}
+
+/// Everything RustFlow keeps about a run, as JSON: the run's fields (as
+/// `GET /runs/{id}`), then `tasks` with their attempts and the `graph` of its
+/// pipeline snapshot (empty if the snapshot cannot be read). `None` if there is no such run. Used by
+/// `rustflow export` (RF-008).
+pub fn run_export_json(store: &Store, run_id: &str) -> Result<Option<String>, StoreError> {
+    let Some(run) = store.run(run_id)? else {
+        return Ok(None);
+    };
+    let tasks = store.tasks(run_id)?;
+    let attempts = store.attempts(run_id)?;
+    let graph = store
+        .snapshot(run_id)?
+        .and_then(|text| load_pipeline(&text).ok())
+        .map_or_else(|| "[]".to_owned(), |spec| graph_json(&spec));
+    let items = tasks.iter().map(|t| {
+        let history = attempts
+            .iter()
+            .filter(|a| a.task_id == t.task_id)
+            .map(attempt_json);
+        task_obj(t).raw("attempt_history", &array(history)).finish()
+    });
+    Ok(Some(
+        run_obj(&run)
+            .raw("tasks", &array(items))
+            .raw("graph", &graph)
+            .finish(),
+    ))
+}
+
 fn run_json(r: &RunRecord) -> String {
+    run_obj(r).finish()
+}
+
+fn run_obj(r: &RunRecord) -> Obj {
     Obj::new()
         .str("run_id", &r.run_id)
         .str("workflow", &r.workflow)
@@ -580,7 +711,6 @@ fn run_json(r: &RunRecord) -> String {
         .time("created_at", r.created_at)
         .opt_time("started_at", r.started_at)
         .opt_time("ended_at", r.ended_at)
-        .finish()
 }
 
 fn task_obj(t: &TaskRecord) -> Obj {

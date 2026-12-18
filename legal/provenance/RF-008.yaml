@@ -1,0 +1,61 @@
+id: RF-008
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - RFC 3986, URI Generic Syntax (public specification, userinfo component)
+    - RFC 6750, Bearer Token Usage (public specification)
+    - W3C Content Security Policy Level 3 (public specification)
+    - WHATWG HTML and DOM standards; ECMAScript (public specifications)
+    - Node.js node:test and node:assert documentation (test runner only)
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, UI, screenshots, docs and tests were not consulted; no third-party UI framework, graph-layout library, redaction library or regex crate was used or read
+derived_code: none
+destination_paths:
+  - crates/rustflow-observability/src/lib.rs
+  - crates/rustflow-observability/tests/rf008_redaction.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/logs.rs
+  - crates/rustflow-storage/tests/rf008_retention.rs
+  - crates/rustflow-scheduler/Cargo.toml
+  - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-scheduler/tests/rf008_runner_redaction.rs
+  - crates/rustflow-scheduler/tests/rf007_runner.rs
+  - crates/rustflow-api/src/lib.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/src/ui.rs
+  - crates/rustflow-api/ui/index.html
+  - crates/rustflow-api/ui/app.mjs
+  - crates/rustflow-api/ui/logic.mjs
+  - crates/rustflow-api/ui/app.css
+  - crates/rustflow-api/ui/tests/logic.test.mjs
+  - crates/rustflow-api/tests/rf008_api.rs
+  - crates/rustflow-cli/Cargo.toml
+  - crates/rustflow-cli/src/lib.rs
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf008_args.rs
+  - crates/rustflow-cli/tests/rf008_cli.rs
+  - specs/RF-008-logs-and-dashboard.md
+  - specs/RF-007-cli-and-api.md
+  - docs/adr/ADR-005-log-retention-and-redaction.md
+  - .github/workflows/ci.yml
+  - README.md
+  - Cargo.lock
+dependencies: [] # internal workspace crates only; rustflow-scheduler now depends on rustflow-observability; rusqlite (already used) is a dev-dependency of rustflow-cli; the dashboard uses no third-party code, fonts or icons; CI runs the dashboard helper tests with the Node.js preinstalled on the runner (no new action)
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

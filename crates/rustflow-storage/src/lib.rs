@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis, new_run_id};
 
 pub use error::StoreError;
-pub use logs::{LOG_CHUNK_BYTES, LogChunk, LogStream};
+pub use logs::{LOG_CHUNK_BYTES, LogChunk, LogStream, PruneReport, RETENTION_MARKER};
 pub use migrations::LATEST_SCHEMA_VERSION;
 pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 

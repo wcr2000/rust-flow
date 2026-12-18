@@ -1,5 +1,5 @@
 // RF-008: tests for the dashboard's pure helpers (specs/RF-008-logs-and-dashboard.md,
-// section Dashboard). Run with: node --test crates/rustflow-api/ui/tests/
+// section Dashboard). Run with: node --test crates/rustflow-api/ui/tests/logic.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {

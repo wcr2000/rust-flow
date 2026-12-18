@@ -10,6 +10,8 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 pub const MAX_PARALLEL: usize = 256;
 /// Largest `--limit`.
 pub const MAX_LIMIT: u32 = 1000;
+/// Largest `--log-retention-days` and `--older-than-days` (about 100 years).
+pub const MAX_RETENTION_DAYS: u32 = 36_500;
 
 /// A parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +80,33 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `prune-logs --older-than-days N` (RF-008).
+    PruneLogs {
+        /// Remove output of runs that ended more than this many days ago.
+        older_than_days: u32,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
+    /// `export RUN_ID --out DIR` (RF-008).
+    Export {
+        /// Run to export.
+        run_id: String,
+        /// Directory that receives `run-RUN_ID/`.
+        out: PathBuf,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
+}
+
+/// A parsed command line with the options that do not belong to one
+/// [`Command`] variant: `serve --log-retention-days` (RF-008).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invocation {
+    /// The command.
+    pub command: Command,
+    /// `serve --log-retention-days`: prune output of runs that ended more
+    /// than this many days ago, at start and then hourly.
+    pub log_retention_days: Option<u32>,
 }
 
 /// A usage error. The message names the offending word or option.
@@ -104,19 +133,25 @@ Usage:
   rustflow validate FILE...
   rustflow run FILE [--key TOKEN] [--parallel N] [--state-dir DIR]
   rustflow serve --pipelines DIR [--bind IP:PORT] [--allow-remote]
-                 [--token-file FILE] [--parallel N] [--state-dir DIR]
+                 [--token-file FILE] [--parallel N] [--log-retention-days N]
+                 [--state-dir DIR]
   rustflow status [RUN_ID] [--workflow NAME] [--limit N] [--state-dir DIR]
   rustflow cancel RUN_ID [--state-dir DIR]
   rustflow logs RUN_ID [--task TASK [--attempt N]] [--state-dir DIR]
+  rustflow prune-logs --older-than-days N [--state-dir DIR]
+  rustflow export RUN_ID --out DIR [--state-dir DIR]
   rustflow --version | help
 
 Commands:
   validate  check pipeline files without touching any state
   run       create a manual run and execute it in the foreground
-  serve     load pipelines, run schedules and serve the HTTP API
+  serve     load pipelines, run schedules, serve the HTTP API and the
+            dashboard at /ui/
   status    show recent runs, or one run and its tasks
   cancel    request cancellation of a run
   logs      print the captured output of a run's tasks
+  prune-logs  remove stored output of runs that ended more than N days ago
+  export    write a run's record and output to files under DIR
 
 The state directory is --state-dir, else $RUSTFLOW_HOME, else ./.rustflow.
 Exit codes: 0 success, 1 operation did not succeed, 2 usage or configuration error.
@@ -235,12 +270,34 @@ fn parallel(p: &Parsed) -> Result<Option<usize>, UsageError> {
         .transpose()
 }
 
-/// Parse the arguments after the program name.
+fn days(p: &Parsed, name: &str) -> Result<Option<u32>, UsageError> {
+    p.value(name)
+        .map(|v| {
+            v.parse::<u32>()
+                .ok()
+                .filter(|n| (1..=MAX_RETENTION_DAYS).contains(n))
+                .ok_or_else(|| {
+                    usage(format!(
+                        "{name} must be a number from 1 to {MAX_RETENTION_DAYS}"
+                    ))
+                })
+        })
+        .transpose()
+}
+
+/// Parse the arguments after the program name. Options outside
+/// [`Command`] are dropped; [`parse_invocation`] returns them too.
 pub fn parse_args(args: &[String]) -> Result<Command, UsageError> {
+    parse_invocation(args).map(|i| i.command)
+}
+
+/// Parse the arguments after the program name, with every option.
+pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
     let Some((first, rest)) = args.split_first() else {
         return Err(usage("missing command; run `rustflow help` for usage"));
     };
-    match first.as_str() {
+    let mut log_retention_days = None;
+    let command = match first.as_str() {
         "--version" | "-V" if rest.is_empty() => Ok(Command::Version),
         "help" | "--help" | "-h" => Ok(Command::Help),
         "validate" => {
@@ -282,6 +339,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, UsageError> {
                         "--bind",
                         "--token-file",
                         "--parallel",
+                        "--log-retention-days",
                         "--state-dir",
                     ],
                     flags: &["--allow-remote"],
@@ -297,6 +355,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, UsageError> {
             let bind: SocketAddr = bind.parse().map_err(|_| {
                 usage("--bind must be IP:PORT, for example 127.0.0.1:8080 or [::1]:8080")
             })?;
+            log_retention_days = days(&p, "--log-retention-days")?;
             Ok(Command::Serve {
                 pipelines,
                 bind,
@@ -374,10 +433,50 @@ pub fn parse_args(args: &[String]) -> Result<Command, UsageError> {
                 state_dir: p.path("--state-dir"),
             })
         }
+        "prune-logs" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--older-than-days", "--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            if let Some(extra) = p.positionals.first() {
+                return Err(usage(format!("unexpected argument `{extra}`")));
+            }
+            let older_than_days = days(&p, "--older-than-days")?
+                .ok_or_else(|| usage("prune-logs needs --older-than-days N"))?;
+            Ok(Command::PruneLogs {
+                older_than_days,
+                state_dir: p.path("--state-dir"),
+            })
+        }
+        "export" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--out", "--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            let run_id = exactly_one(&p, "export", "a RUN_ID")?;
+            let out = p
+                .path("--out")
+                .ok_or_else(|| usage("export needs --out DIR"))?;
+            Ok(Command::Export {
+                run_id,
+                out,
+                state_dir: p.path("--state-dir"),
+            })
+        }
         other => Err(usage(format!(
             "unknown command `{other}`; run `rustflow help` for usage"
         ))),
-    }
+    }?;
+    Ok(Invocation {
+        command,
+        log_retention_days,
+    })
 }
 
 /// The state directory: `--state-dir`, else a non-empty `$RUSTFLOW_HOME`,

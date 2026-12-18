@@ -1,7 +1,8 @@
 //! The `rustflow` command-line interface (RF-007).
 //!
 //! `validate`, `run`, `serve`, `status`, `cancel` and `logs`. See
-//! `specs/RF-007-cli-and-api.md`.
+//! `specs/RF-007-cli-and-api.md`. RF-008 adds `prune-logs`, `export` and
+//! `serve --log-retention-days` (`specs/RF-008-logs-and-dashboard.md`).
 
 mod args;
 mod commands;
@@ -9,7 +10,8 @@ mod commands;
 use std::process::ExitCode;
 
 pub use args::{
-    Command, DEFAULT_BIND, HELP, MAX_LIMIT, MAX_PARALLEL, UsageError, parse_args, resolve_state_dir,
+    Command, DEFAULT_BIND, HELP, Invocation, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS,
+    UsageError, parse_args, parse_invocation, resolve_state_dir,
 };
 
 /// Hidden first argument that makes `rustflow` the task launcher: `rustflow
@@ -34,8 +36,11 @@ pub fn exec_task(args: &[String]) -> ExitCode {
 /// process exit code. Messages go to standard error, results to standard
 /// output.
 pub fn run(args: &[String]) -> ExitCode {
-    let command = match parse_args(args) {
-        Ok(c) => c,
+    let Invocation {
+        command,
+        log_retention_days,
+    } = match parse_invocation(args) {
+        Ok(i) => i,
         Err(e) => {
             eprintln!("rustflow: {e}");
             return ExitCode::from(commands::USAGE);
@@ -70,6 +75,7 @@ pub fn run(args: &[String]) -> ExitCode {
             allow_remote,
             token_file.as_deref(),
             parallel,
+            log_retention_days,
             state_dir,
         ),
         Command::Status {
@@ -85,6 +91,15 @@ pub fn run(args: &[String]) -> ExitCode {
             attempt,
             state_dir,
         } => commands::logs(&run_id, task.as_deref(), attempt, state_dir),
+        Command::PruneLogs {
+            older_than_days,
+            state_dir,
+        } => commands::prune_logs(older_than_days, state_dir),
+        Command::Export {
+            run_id,
+            out,
+            state_dir,
+        } => commands::export(&run_id, &out, state_dir),
     };
     match outcome {
         Ok(code) => code,

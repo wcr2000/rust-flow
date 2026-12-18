@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nix::sys::signal::{SigSet, Signal};
-use rustflow_api::{ApiState, Server, Token, check_bind};
+use rustflow_api::{ApiState, Server, Token, check_bind, run_export_json};
 use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
     Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run, evaluate_schedules,
     register_schedule, tick,
 };
-use rustflow_storage::{AttemptRecord, Store};
+use rustflow_storage::{AttemptRecord, PruneReport, Store, StoreError};
 
 use crate::args::resolve_state_dir;
 
@@ -56,6 +56,10 @@ const RUN_STEP: Duration = Duration::from_millis(50);
 const MAX_STEP_FAILURES: u32 = 600;
 /// How often `serve` steps.
 const SERVE_STEP: Duration = Duration::from_millis(200);
+/// How often `serve --log-retention-days` prunes after the first time.
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// Milliseconds in a day.
+const DAY_MS: i64 = 86_400_000;
 /// The launcher for task processes: this binary with [`crate::EXEC_TASK`].
 fn launcher() -> Vec<std::ffi::OsString> {
     match std::env::current_exe() {
@@ -451,6 +455,120 @@ pub(crate) fn logs(
     Ok(ExitCode::SUCCESS)
 }
 
+// ---- retention and export (RF-008) ----
+
+/// Remove the output of runs that ended more than `days` days before `now`.
+fn prune(store: &mut Store, days: u32, now: UnixMillis) -> Result<PruneReport, StoreError> {
+    let cutoff = UnixMillis(now.0.saturating_sub(i64::from(days).saturating_mul(DAY_MS)));
+    store.prune_logs(cutoff, now)
+}
+
+fn prune_line(r: PruneReport) -> String {
+    format!(
+        "removed output of {} attempts ({} chunks)",
+        r.attempts, r.chunks
+    )
+}
+
+pub(crate) fn prune_logs(days: u32, state_flag: Option<PathBuf>) -> Outcome {
+    let mut store = open_existing_store(state_flag)?;
+    let report = prune(&mut store, days, now())
+        .map_err(|e| failed(format!("removing old output failed: {e}")))?;
+    println!("{}", prune_line(report));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A store name usable as one path component.
+fn path_safe(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
+
+fn private_dir(path: &Path) -> io::Result<()> {
+    DirBuilder::new().mode(0o700).create(path)
+}
+
+fn private_file(path: &Path) -> io::Result<fs::File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+pub(crate) fn export(run_id: &str, out: &Path, state_flag: Option<PathBuf>) -> Outcome {
+    let store = open_existing_store(state_flag)?;
+    let err = |e: StoreError| failed(format!("reading the store: {e}"));
+    let json = run_export_json(&store, run_id)
+        .map_err(err)?
+        .ok_or_else(|| failed(format!("run {run_id} not found")))?;
+    if !path_safe(run_id) {
+        return Err(failed(format!(
+            "run ID {run_id} cannot be used as a directory name"
+        )));
+    }
+    let write_err = |p: &Path, e: io::Error| failed(format!("cannot write {}: {e}", p.display()));
+    if !out.exists() {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(out)
+            .map_err(|e| write_err(out, e))?;
+    }
+    let root = out.join(format!("run-{run_id}"));
+    private_dir(&root).map_err(|e| {
+        if e.kind() == io::ErrorKind::AlreadyExists {
+            failed(format!(
+                "{} already exists; an export never overwrites",
+                root.display()
+            ))
+        } else {
+            write_err(&root, e)
+        }
+    })?;
+    let run_file = root.join("run.json");
+    private_file(&run_file)
+        .and_then(|mut f| {
+            f.write_all(json.as_bytes())?;
+            f.write_all(b"\n")?;
+            f.sync_all()
+        })
+        .map_err(|e| write_err(&run_file, e))?;
+    let logs_dir = root.join("logs");
+    private_dir(&logs_dir).map_err(|e| write_err(&logs_dir, e))?;
+    for a in store.attempts(run_id).map_err(err)? {
+        if !path_safe(&a.task_id) {
+            return Err(failed(format!(
+                "task ID {} cannot be used as a directory name",
+                a.task_id
+            )));
+        }
+        let task_dir = logs_dir.join(&a.task_id);
+        if !task_dir.exists() {
+            private_dir(&task_dir).map_err(|e| write_err(&task_dir, e))?;
+        }
+        let file = task_dir.join(format!("attempt-{}.log", a.number));
+        let mut f = private_file(&file).map_err(|e| write_err(&file, e))?;
+        let mut after = None;
+        loop {
+            let page = store.logs(a.attempt_id, after, 1000).map_err(err)?;
+            for c in &page {
+                f.write_all(&c.data).map_err(|e| write_err(&file, e))?;
+            }
+            match page.last() {
+                Some(last) if page.len() == 1000 => after = Some(last.seq),
+                _ => break,
+            }
+        }
+        f.sync_all().map_err(|e| write_err(&file, e))?;
+    }
+    println!("{}", root.display());
+    Ok(ExitCode::SUCCESS)
+}
+
 // ---- serve ----
 
 /// Load every `*.yaml` / `*.yml` file directly in `dir`, sorted by file
@@ -570,6 +688,7 @@ pub(crate) fn serve(
     allow_remote: bool,
     token_file: Option<&Path>,
     parallel: Option<usize>,
+    log_retention_days: Option<u32>,
     state_flag: Option<PathBuf>,
 ) -> Outcome {
     check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
@@ -595,6 +714,7 @@ pub(crate) fn serve(
     let addr = server.local_addr();
     eprintln!("API token: {source}");
     println!("listening on {addr}");
+    println!("dashboard at http://{addr}/ui/");
     let _ = io::stdout().flush();
 
     let stop_api = Arc::new(AtomicBool::new(false));
@@ -610,8 +730,23 @@ pub(crate) fn serve(
         launcher: launcher(),
         ..RunnerConfig::default()
     });
+    let mut last_prune: Option<std::time::Instant> = None;
     while !stop.load(Ordering::SeqCst) {
         let t = now();
+        if let Some(days) = log_retention_days
+            && last_prune.is_none_or(|at| at.elapsed() >= PRUNE_EVERY)
+        {
+            let first = last_prune.is_none();
+            last_prune = Some(std::time::Instant::now());
+            match prune(&mut store, days, t) {
+                Ok(r) if first || r.attempts > 0 => {
+                    println!("{}", prune_line(r));
+                    let _ = io::stdout().flush();
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("removing old output failed: {e}"),
+            }
+        }
         if let Err(e) = evaluate_schedules(&mut store, t) {
             eprintln!("schedule evaluation failed: {e}");
         }

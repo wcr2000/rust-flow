@@ -8,6 +8,7 @@
 //! and the CLI.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use rustflow_dag::{EnvValue, PipelineSpec, TaskSpec, load_pipeline};
 use rustflow_executor::{
     CancelToken, ChunkData, Executor, OutputChunk, ProcessEnd, ProcessSpec, TaskHandle,
 };
+use rustflow_observability::{LineRedactor, Redactor};
 use rustflow_storage::{FinishOutcome, LogStream, Store, StoreError};
 
 use crate::{AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, record_result, tick};
@@ -118,6 +120,33 @@ struct PendingLog {
     at: UnixMillis,
 }
 
+/// Redaction state of one attempt's output (RF-008): its rules and one line
+/// buffer per stream.
+struct Redaction {
+    rules: Arc<Redactor>,
+    stdout: LineRedactor,
+    stderr: LineRedactor,
+}
+
+impl Redaction {
+    fn new(rules: Redactor) -> Self {
+        let rules = Arc::new(rules);
+        Self {
+            stdout: LineRedactor::new(Arc::clone(&rules)),
+            stderr: LineRedactor::new(Arc::clone(&rules)),
+            rules,
+        }
+    }
+
+    fn stream(&mut self, stream: LogStream) -> Option<&mut LineRedactor> {
+        match stream {
+            LogStream::Stdout => Some(&mut self.stdout),
+            LogStream::Stderr => Some(&mut self.stderr),
+            LogStream::System => None,
+        }
+    }
+}
+
 /// A finished attempt whose result is not yet recorded.
 struct PendingResult {
     run_id: String,
@@ -137,6 +166,8 @@ pub struct Runner {
     specs: HashMap<String, std::result::Result<PipelineSpec, String>>,
     /// Kept until written, so a failing store loses no output.
     pending_logs: VecDeque<PendingLog>,
+    /// Redaction state of attempts whose output may still arrive.
+    redactions: HashMap<i64, Redaction>,
     /// Kept until recorded, so a failing store loses no result.
     pending_results: VecDeque<PendingResult>,
 }
@@ -167,6 +198,7 @@ impl Runner {
             rx,
             specs: HashMap::new(),
             pending_logs: VecDeque::new(),
+            redactions: HashMap::new(),
             pending_results: VecDeque::new(),
         }
     }
@@ -225,6 +257,7 @@ impl Runner {
                 continue;
             };
             let outcome = handle.join();
+            self.finish_output(a.attempt_id, now);
             if let ProcessEnd::SpawnFailed(message) = &outcome.end {
                 self.store_output_later(a.attempt_id, message.as_bytes(), now);
             }
@@ -254,30 +287,78 @@ impl Runner {
         }
     }
 
+    /// Queue output received from a process, redacted line by line. Bytes
+    /// of an unfinished line are held until the line ends, the stream
+    /// reaches its cap or the process ends.
     fn queue_chunk(&mut self, attempt_id: i64, chunk: OutputChunk) {
-        let (stream, bytes) = match chunk.data {
+        let stream = match chunk.stream {
+            rustflow_executor::Stream::Stdout => LogStream::Stdout,
+            rustflow_executor::Stream::Stderr => LogStream::Stderr,
+        };
+        let redaction = self
+            .redactions
+            .entry(attempt_id)
+            .or_insert_with(|| Redaction::new(Redactor::default()));
+        let (ready, marker) = match chunk.data {
             ChunkData::Bytes(bytes) => (
-                match chunk.stream {
-                    rustflow_executor::Stream::Stdout => LogStream::Stdout,
-                    rustflow_executor::Stream::Stderr => LogStream::Stderr,
-                },
-                bytes,
+                redaction
+                    .stream(stream)
+                    .map(|r| r.push(&bytes))
+                    .unwrap_or_default(),
+                None,
             ),
+            // The stream reached its cap: release what it held, then say so.
             ChunkData::Truncated => (
-                LogStream::System,
-                format!(
+                redaction
+                    .stream(stream)
+                    .map(LineRedactor::finish)
+                    .unwrap_or_default(),
+                Some(format!(
                     "{} passed the output limit; later bytes were not kept",
                     chunk.stream.as_str()
-                )
-                .into_bytes(),
+                )),
             ),
         };
-        self.pending_logs.push_back(PendingLog {
-            attempt_id,
-            stream,
-            bytes,
-            at: chunk.at,
-        });
+        if !ready.is_empty() {
+            self.pending_logs.push_back(PendingLog {
+                attempt_id,
+                stream,
+                bytes: ready,
+                at: chunk.at,
+            });
+        }
+        if let Some(marker) = marker {
+            self.pending_logs.push_back(PendingLog {
+                attempt_id,
+                stream: LogStream::System,
+                bytes: marker.into_bytes(),
+                at: chunk.at,
+            });
+        }
+    }
+
+    /// Queue everything received from an attempt's finished process,
+    /// including the bytes its line buffers still hold, and forget its
+    /// redaction state.
+    fn finish_output(&mut self, attempt_id: i64, at: UnixMillis) {
+        while let Ok((id, chunk)) = self.rx.try_recv() {
+            self.queue_chunk(id, chunk);
+        }
+        if let Some(mut redaction) = self.redactions.remove(&attempt_id) {
+            for (stream, held) in [
+                (LogStream::Stdout, redaction.stdout.finish()),
+                (LogStream::Stderr, redaction.stderr.finish()),
+            ] {
+                if !held.is_empty() {
+                    self.pending_logs.push_back(PendingLog {
+                        attempt_id,
+                        stream,
+                        bytes: held,
+                        at,
+                    });
+                }
+            }
+        }
     }
 
     /// Move output received from processes to the pending queue, then write
@@ -307,14 +388,20 @@ impl Runner {
 
     /// Queue a `system` log line for `attempt_id`, after the output already
     /// received from its process.
+    /// The message is redacted with the attempt's rules, or the fixed
+    /// patterns if it has none.
     fn store_output_later(&mut self, attempt_id: i64, message: &[u8], at: UnixMillis) {
         while let Ok((id, chunk)) = self.rx.try_recv() {
             self.queue_chunk(id, chunk);
         }
+        let bytes = match self.redactions.get(&attempt_id) {
+            Some(r) => r.rules.redact(message),
+            None => Redactor::default().redact(message),
+        };
         self.pending_logs.push_back(PendingLog {
             attempt_id,
             stream: LogStream::System,
-            bytes: message.to_vec(),
+            bytes,
             at,
         });
     }
@@ -388,6 +475,7 @@ impl Runner {
             };
             // Every chunk was sent before the process thread returned.
             let outcome = handle.join();
+            self.finish_output(a.attempt_id, now);
             if let ProcessEnd::SpawnFailed(message) = &outcome.end {
                 // Why it did not start goes to the attempt's log too.
                 self.store_output_later(a.attempt_id, message.as_bytes(), now);
@@ -535,6 +623,15 @@ impl Runner {
                 return self.record_pending(store, now, Some(report));
             }
         };
+        // Values taken from the runner's environment are secrets for
+        // redaction; literals are not.
+        let secrets = task
+            .env
+            .iter()
+            .filter(|(_, v)| matches!(v, EnvValue::FromEnv(_)))
+            .filter_map(|(name, _)| spec.env.get(name));
+        self.redactions
+            .insert(claim.attempt_id, Redaction::new(Redactor::new(secrets)));
         let cancel = CancelToken::new();
         let tx = self.tx.clone();
         let attempt_id = claim.attempt_id;

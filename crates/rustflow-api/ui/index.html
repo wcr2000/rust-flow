@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustFlow</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script type="module" src="/ui/app.mjs"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/">RustFlow</a>
+  <nav aria-label="Main">
+    <a href="#/">Workflows</a>
+  </nav>
+  <button type="button" id="sign-out" class="quiet" hidden>Forget token</button>
+</header>
+<main id="main">
+  <section id="token-view" class="panel" hidden>
+    <h1>Sign in</h1>
+    <p>Paste the API token that <code>rustflow serve</code> uses. It is kept in this tab only and is forgotten when the tab closes.</p>
+    <form id="token-form" autocomplete="off">
+      <label for="token-input">API token</label>
+      <input id="token-input" name="token" type="password" required minlength="32" spellcheck="false">
+      <button type="submit">Open dashboard</button>
+    </form>
+    <p id="token-error" class="error" role="alert" hidden></p>
+  </section>
+  <section id="view" aria-live="polite"></section>
+</main>
+</body>
+</html>

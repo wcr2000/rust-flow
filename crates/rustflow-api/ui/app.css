@@ -1,0 +1,127 @@
+/* RustFlow dashboard. Original design; system fonts only. */
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1c2430;
+  --muted: #5b6676;
+  --line: #d9dee6;
+  --accent: #b4441c;
+  --ok: #1f7a3d;
+  --bad: #b3261e;
+  --warn: #8a5a00;
+  --info: #1d5fa8;
+  --idle: #6b7280;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14181f;
+    --panel: #1c222b;
+    --text: #e6e9ee;
+    --muted: #9aa4b2;
+    --line: #333c48;
+    --accent: #f08a5d;
+    --ok: #5fcf86;
+    --bad: #ff8a80;
+    --warn: #f2c04c;
+    --info: #7fb2f0;
+    --idle: #a0a8b4;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+a { color: var(--accent); }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.top {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.75rem 1.25rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 700; color: var(--text); text-decoration: none; letter-spacing: 0.02em; }
+.top nav { flex: 1; }
+.top nav a { text-decoration: none; }
+main { max-width: 1200px; margin: 0 auto; padding: 1.25rem; }
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+}
+h1 { font-size: 1.35rem; margin: 0 0 0.75rem; }
+h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
+.crumbs { color: var(--muted); margin-bottom: 0.5rem; }
+form { display: grid; gap: 0.5rem; max-width: 28rem; }
+input {
+  padding: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+button {
+  font: inherit;
+  padding: 0.45rem 0.9rem;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  justify-self: start;
+}
+button.quiet { background: transparent; color: var(--accent); }
+button.danger { background: var(--bad); border-color: var(--bad); }
+button:disabled { opacity: 0.5; cursor: default; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
+.error { color: var(--bad); }
+.muted { color: var(--muted); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.badge {
+  display: inline-block;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.state-succeeded { color: var(--ok); }
+.state-failed, .state-upstream_failed, .state-timed_out, .state-lost { color: var(--bad); }
+.state-needs_review, .state-retry_wait { color: var(--warn); }
+.state-running, .state-ready, .state-queued { color: var(--info); }
+.state-pending, .state-canceled, .state-unknown { color: var(--idle); }
+.graph { overflow-x: auto; }
+.graph svg { display: block; }
+.graph .node rect { fill: var(--panel); stroke: currentColor; stroke-width: 2; }
+.graph .node text { fill: var(--text); font-size: 13px; }
+.graph .node text.sub { fill: currentColor; font-size: 11px; }
+.graph .edge { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+.graph .arrow { fill: var(--muted); }
+.logs {
+  margin: 0;
+  padding: 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  max-height: 32rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+}
+.logs .stderr { color: var(--bad); }
+.logs .system { color: var(--warn); font-style: italic; }
+.logs .tag { color: var(--muted); user-select: none; }
+.row-actions { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }

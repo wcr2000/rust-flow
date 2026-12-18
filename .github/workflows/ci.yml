@@ -34,7 +34,7 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
       - name: dashboard script tests
-        run: node --test crates/rustflow-api/ui/tests/
+        run: node --version && node --test crates/rustflow-api/ui/tests/logic.test.mjs
 
   deny:
     name: cargo-deny
