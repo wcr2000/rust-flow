@@ -1,21 +1,11 @@
-//! `rustflow` command-line entry point.
-//!
-//! Status: placeholder. Commands are tracked under RF-007 in the roadmap.
+//! `rustflow` command-line entry point. See the `rustflow_cli` library.
 
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let version = env!("CARGO_PKG_VERSION");
-    match std::env::args().nth(1).as_deref() {
-        Some("--version") | Some("-V") => {
-            println!("rustflow {version}");
-            ExitCode::SUCCESS
-        }
-        _ => {
-            eprintln!(
-                "rustflow {version} (pre-alpha): no commands are implemented yet; see RF-007"
-            );
-            ExitCode::from(2)
-        }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some(rustflow_cli::EXEC_TASK) {
+        return rustflow_cli::exec_task(&args[1..]);
     }
+    rustflow_cli::run(&args)
 }

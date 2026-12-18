@@ -251,15 +251,18 @@ fn migration_2_adds_schedules_to_an_existing_database() {
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
         conn.execute_batch(
-            "DROP TABLE schedule; DROP INDEX workflow_version_owner;
-             DELETE FROM schema_migrations WHERE version = 2;",
+            "DROP TABLE log_chunk; DROP TABLE schedule; DROP INDEX workflow_version_owner;
+             DELETE FROM schema_migrations WHERE version >= 2;",
         )
         .unwrap();
     }
     let mut store = Store::open(dir.db()).unwrap();
-    assert_eq!(LATEST_SCHEMA_VERSION, 2);
-    assert_eq!(store.schema_version().unwrap(), 2);
-    assert_eq!(store.applied_migrations().unwrap(), vec![1, 2]);
+    // Migration 2 and every later one were applied in order.
+    assert_eq!(store.schema_version().unwrap(), LATEST_SCHEMA_VERSION);
+    assert_eq!(
+        store.applied_migrations().unwrap(),
+        (1..=LATEST_SCHEMA_VERSION).collect::<Vec<_>>()
+    );
     assert!(store.run(&run_id).unwrap().is_some(), "existing runs kept");
     store
         .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(1))

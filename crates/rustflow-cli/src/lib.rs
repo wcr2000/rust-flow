@@ -1,0 +1,96 @@
+//! The `rustflow` command-line interface (RF-007).
+//!
+//! `validate`, `run`, `serve`, `status`, `cancel` and `logs`. See
+//! `specs/RF-007-cli-and-api.md`.
+
+mod args;
+mod commands;
+
+use std::process::ExitCode;
+
+pub use args::{
+    Command, DEFAULT_BIND, HELP, MAX_LIMIT, MAX_PARALLEL, UsageError, parse_args, resolve_state_dir,
+};
+
+/// Hidden first argument that makes `rustflow` the task launcher: `rustflow
+/// __exec-task PROGRAM [ARGS...]` clears the signal mask and `exec`s
+/// `PROGRAM`, so task processes do not inherit the `SIGINT`/`SIGTERM` block
+/// that `run` and `serve` use to wait for signals.
+pub const EXEC_TASK: &str = "__exec-task";
+
+/// The task launcher (see [`EXEC_TASK`]); `args` is `PROGRAM [ARGS...]`.
+/// Returns only if the program could not be started, with exit code 127.
+pub fn exec_task(args: &[String]) -> ExitCode {
+    let Some((program, rest)) = args.split_first() else {
+        eprintln!("rustflow: {EXEC_TASK} needs a program");
+        return ExitCode::from(127);
+    };
+    let e = rustflow_executor::exec_task(program, rest);
+    eprintln!("{program}: {e}");
+    ExitCode::from(127)
+}
+
+/// Run the command line `args` (without the program name) and return the
+/// process exit code. Messages go to standard error, results to standard
+/// output.
+pub fn run(args: &[String]) -> ExitCode {
+    let command = match parse_args(args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("rustflow: {e}");
+            return ExitCode::from(commands::USAGE);
+        }
+    };
+    let outcome = match command {
+        Command::Version => {
+            println!("rustflow {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Help => {
+            print!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Validate { files } => commands::validate(&files),
+        Command::Run {
+            file,
+            key,
+            parallel,
+            state_dir,
+        } => commands::run(&file, key.as_deref(), parallel, state_dir),
+        Command::Serve {
+            pipelines,
+            bind,
+            allow_remote,
+            token_file,
+            parallel,
+            state_dir,
+        } => commands::serve(
+            &pipelines,
+            bind,
+            allow_remote,
+            token_file.as_deref(),
+            parallel,
+            state_dir,
+        ),
+        Command::Status {
+            run_id,
+            workflow,
+            limit,
+            state_dir,
+        } => commands::status(run_id.as_deref(), workflow.as_deref(), limit, state_dir),
+        Command::Cancel { run_id, state_dir } => commands::cancel(&run_id, state_dir),
+        Command::Logs {
+            run_id,
+            task,
+            attempt,
+            state_dir,
+        } => commands::logs(&run_id, task.as_deref(), attempt, state_dir),
+    };
+    match outcome {
+        Ok(code) => code,
+        Err(f) => {
+            eprintln!("rustflow: {}", f.message);
+            ExitCode::from(f.code)
+        }
+    }
+}

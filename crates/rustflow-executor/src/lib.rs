@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use rustflow_core::UnixMillis;
 
-pub use process::run;
+pub use process::{exec_task, run};
 pub use slots::{Executor, Sink, TaskHandle};
 
 /// Variables copied from RustFlow's own environment into every task, if set.

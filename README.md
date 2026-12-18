@@ -25,13 +25,14 @@ upstream material is attributed under its applicable license.
 | RF-004 local process executor (no shell, clean env, timeout, cancel, group kill, output cap, slots; Linux/macOS) | implemented and tested |
 | RF-005 retries with backoff, lost-lease recovery, failure propagation (scheduler tick) | implemented and tested |
 | RF-006 cron schedules (IANA timezones, DST policy, catchup, pause/resume) and manual runs with idempotency tokens | implemented and tested |
-| RF-007 and RF-008 (API/CLI, logs and dashboard) | planned |
+| RF-007 CLI (`validate`, `run`, `serve`, `status`, `cancel`, `logs`) and versioned HTTP API with bearer-token auth, loopback-only by default; stored task logs | implemented and tested |
+| RF-008 log redaction, retention and dashboard | planned |
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
 acceptance criteria, and [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md)
 for the design.
 
-## Proposed pipeline format (not runnable yet)
+## Pipeline format
 
 ```yaml
 version: 1
@@ -50,6 +51,22 @@ tasks:
     command: ["python", "load.py"]
     depends_on: [transform]
 ```
+
+## Quick start (pre-alpha)
+
+```sh
+cargo build --release
+./target/release/rustflow validate dags/daily_etl.yaml
+./target/release/rustflow run dags/daily_etl.yaml          # one run in the foreground
+./target/release/rustflow serve --pipelines dags           # schedules and API on 127.0.0.1:8080
+./target/release/rustflow status                            # recent runs
+./target/release/rustflow logs RUN_ID
+```
+
+State lives in `--state-dir` (default `$RUSTFLOW_HOME` or `./.rustflow`).
+`serve` creates an API token in `STATE_DIR/api-token` unless one is given;
+every API endpoint except the health checks needs `Authorization: Bearer
+TOKEN`. See [specs/RF-007-cli-and-api.md](specs/RF-007-cli-and-api.md).
 
 ## Upstream baseline
 

@@ -333,7 +333,9 @@ pub fn resume_schedule(
     }
 }
 
-fn valid_token(token: &str) -> bool {
+/// Whether `token` may be used as a manual run key: 1 to [`MAX_TOKEN_LEN`]
+/// characters of `[A-Za-z0-9._:-]`.
+pub fn valid_token(token: &str) -> bool {
     !token.is_empty()
         && token.len() <= MAX_TOKEN_LEN
         && token

@@ -11,3 +11,12 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+rustflow-core.workspace = true
+rustflow-dag.workspace = true
+rustflow-scheduler.workspace = true
+rustflow-storage.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true

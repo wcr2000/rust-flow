@@ -1,0 +1,637 @@
+//! What each command does.
+
+use std::collections::BTreeMap;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::SocketAddr;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use nix::sys::signal::{SigSet, Signal};
+use rustflow_api::{ApiState, Server, Token, check_bind};
+use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
+use rustflow_dag::{load_pipeline, plan};
+use rustflow_scheduler::{
+    Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run, evaluate_schedules,
+    register_schedule, tick,
+};
+use rustflow_storage::{AttemptRecord, Store};
+
+use crate::args::resolve_state_dir;
+
+/// Exit code: the operation ran but did not succeed.
+pub(crate) const FAILED: u8 = 1;
+/// Exit code: usage error or refused configuration.
+pub(crate) const USAGE: u8 = 2;
+
+/// A command's failure: an exit code and a message for standard error.
+pub(crate) struct Failure {
+    pub(crate) code: u8,
+    pub(crate) message: String,
+}
+
+pub(crate) type Outcome = Result<ExitCode, Failure>;
+
+fn failed(message: impl Into<String>) -> Failure {
+    Failure {
+        code: FAILED,
+        message: message.into(),
+    }
+}
+
+fn config(message: impl Into<String>) -> Failure {
+    Failure {
+        code: USAGE,
+        message: message.into(),
+    }
+}
+
+/// How often `run` steps.
+const RUN_STEP: Duration = Duration::from_millis(50);
+/// Failed steps in a row after which `run` gives up (about 30 s).
+const MAX_STEP_FAILURES: u32 = 600;
+/// How often `serve` steps.
+const SERVE_STEP: Duration = Duration::from_millis(200);
+/// The launcher for task processes: this binary with [`crate::EXEC_TASK`].
+fn launcher() -> Vec<std::ffi::OsString> {
+    match std::env::current_exe() {
+        Ok(exe) => vec![exe.into_os_string(), crate::EXEC_TASK.into()],
+        Err(e) => {
+            eprintln!(
+                "warning: cannot locate the rustflow binary ({e}); tasks start with \
+                 SIGINT and SIGTERM blocked and are stopped only by SIGKILL"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Name of the database in the state directory.
+const DB_FILE: &str = "rustflow.db";
+/// Name of the generated token file in the state directory.
+const TOKEN_FILE: &str = "api-token";
+
+fn now() -> UnixMillis {
+    SystemClock.now()
+}
+
+fn default_parallel() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 16)
+}
+
+fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("{n} {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+// ---- state ----
+
+fn state_dir(flag: Option<PathBuf>) -> PathBuf {
+    let env = std::env::var("RUSTFLOW_HOME").ok();
+    resolve_state_dir(flag, env.as_deref())
+}
+
+/// Create the state directory (mode 0700) if missing and open the store.
+fn open_store(flag: Option<PathBuf>, actor: &str) -> Result<(PathBuf, Store), Failure> {
+    let dir = state_dir(flag);
+    if !dir.exists() {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|e| {
+                failed(format!(
+                    "cannot create state directory {}: {e}",
+                    dir.display()
+                ))
+            })?;
+    }
+    let db = dir.join(DB_FILE);
+    let mut store = Store::open(&db)
+        .map_err(|e| failed(format!("cannot open the store {}: {e}", db.display())))?;
+    store.set_actor(actor);
+    Ok((dir, store))
+}
+
+/// Open the store of an existing state directory without creating one.
+fn open_existing_store(flag: Option<PathBuf>) -> Result<Store, Failure> {
+    let dir = state_dir(flag);
+    let db = dir.join(DB_FILE);
+    if !db.exists() {
+        return Err(failed(format!("no RustFlow store at {}", db.display())));
+    }
+    let mut store = Store::open(&db)
+        .map_err(|e| failed(format!("cannot open the store {}: {e}", db.display())))?;
+    store.set_actor("cli");
+    Ok(store)
+}
+
+// ---- signals ----
+
+/// Block SIGINT and SIGTERM in this thread (and so in every thread started
+/// after it) and start a thread that waits for either and sets the returned
+/// flag. Must be called before any other thread is started. Child processes
+/// start with the default mask, so tasks still receive signals normally.
+fn shutdown_on_signal() -> Result<Arc<AtomicBool>, Failure> {
+    let mut set = SigSet::empty();
+    set.add(Signal::SIGINT);
+    set.add(Signal::SIGTERM);
+    set.thread_block()
+        .map_err(|e| failed(format!("cannot set up signal handling: {e}")))?;
+    let flag = Arc::new(AtomicBool::new(false));
+    let raised = Arc::clone(&flag);
+    std::thread::Builder::new()
+        .name("rustflow-signals".to_owned())
+        .spawn(move || {
+            // The first signal asks for an orderly stop; a second one,
+            // while stopping takes too long, exits at once (128 + signal).
+            loop {
+                if let Ok(sig) = set.wait()
+                    && raised.swap(true, Ordering::SeqCst)
+                {
+                    eprintln!("second signal: exiting without waiting for tasks");
+                    std::process::exit(128 + sig as i32);
+                }
+            }
+        })
+        .map_err(|e| failed(format!("cannot start the signal thread: {e}")))?;
+    Ok(flag)
+}
+
+// ---- validate ----
+
+/// Read, load and plan a pipeline file. `Err` is the message to print.
+fn load_file(path: &Path) -> Result<(String, rustflow_dag::PipelineSpec), String> {
+    let text =
+        fs::read_to_string(path).map_err(|e| format!("{}: cannot read: {e}", path.display()))?;
+    let spec = load_pipeline(&text).map_err(|d| format!("{}: {d}", path.display()))?;
+    plan(&spec).map_err(|d| format!("{}: {d}", path.display()))?;
+    Ok((text, spec))
+}
+
+pub(crate) fn validate(files: &[PathBuf]) -> Outcome {
+    let mut all_ok = true;
+    for f in files {
+        match load_file(f) {
+            Ok((_, spec)) => println!(
+                "ok: {}: {} ({})",
+                f.display(),
+                spec.name,
+                plural(spec.tasks.len(), "task")
+            ),
+            Err(msg) => {
+                all_ok = false;
+                eprintln!("{msg}");
+            }
+        }
+    }
+    Ok(if all_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(FAILED)
+    })
+}
+
+// ---- run ----
+
+fn print_step(report: &StepReport) {
+    for s in &report.started {
+        println!("{} running (attempt {})", s.task_id, s.number);
+    }
+    for f in &report.finished {
+        if let Some(state) = f.task_state {
+            println!("{} {}", f.task_id, state.as_str());
+        }
+    }
+}
+
+pub(crate) fn run(
+    file: &Path,
+    key: Option<&str>,
+    parallel: Option<usize>,
+    state_flag: Option<PathBuf>,
+) -> Outcome {
+    let (text, _) = load_file(file).map_err(failed)?;
+    if key.is_some_and(|k| !rustflow_scheduler::valid_token(k)) {
+        return Err(config("--key must be 1-128 characters of [A-Za-z0-9._:-]"));
+    }
+    let stop = shutdown_on_signal()?;
+    let (_, mut store) = open_store(state_flag, "cli")?;
+    let created = create_manual_run(&mut store, &text, key, now()).map_err(|e| match e {
+        SchedulerError::InvalidToken(_) => {
+            config("--key must be 1-128 characters of [A-Za-z0-9._:-]")
+        }
+        e => failed(format!("cannot create the run: {e}")),
+    })?;
+    let run_id = created.run_id().to_owned();
+    println!("run {run_id}");
+    let mut runner = Runner::new(RunnerConfig {
+        worker_id: format!("cli-{}", std::process::id()),
+        parallel: parallel.unwrap_or_else(default_parallel),
+        only_run: Some(run_id.clone()),
+        launcher: launcher(),
+        ..RunnerConfig::default()
+    });
+    let mut interrupted = false;
+    let mut failures = 0u32;
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            interrupted = true;
+            let stopped = runner
+                .shutdown(&mut store, now())
+                .map_err(|e| failed(format!("stopping tasks: {e}")))?;
+            eprintln!("interrupted; stopped {}", plural(stopped, "task"));
+            tick(&mut store, now()).map_err(|e| failed(format!("recording the stop: {e}")))?;
+            break;
+        }
+        match runner.step(&mut store, now()) {
+            Ok(report) => {
+                failures = 0;
+                print_step(&report);
+            }
+            Err(e) => {
+                failures += 1;
+                eprintln!("step failed, retrying: {e}");
+                if failures >= MAX_STEP_FAILURES {
+                    let _ = runner.shutdown(&mut store, now());
+                    return Err(failed(format!(
+                        "giving up after {failures} failed steps in a row: {e}"
+                    )));
+                }
+            }
+        }
+        // A failed read counts like a failed step, so the same limit applies
+        // and running tasks are stopped before giving up.
+        let state = match store.run(&run_id) {
+            Ok(state) => state.map(|r| r.state),
+            Err(e) => {
+                failures += 1;
+                eprintln!("reading run {run_id} failed, retrying: {e}");
+                if failures >= MAX_STEP_FAILURES {
+                    let _ = runner.shutdown(&mut store, now());
+                    return Err(failed(format!(
+                        "giving up after {failures} failed steps in a row: {e}"
+                    )));
+                }
+                std::thread::sleep(RUN_STEP);
+                continue;
+            }
+        };
+        match state {
+            Some(s) if s.is_terminal() || s == RunState::NeedsReview => {
+                if runner.active() == 0 {
+                    break;
+                }
+            }
+            Some(_) => {}
+            None => {
+                let _ = runner.shutdown(&mut store, now());
+                return Err(failed(format!("run {run_id} disappeared")));
+            }
+        }
+        std::thread::sleep(RUN_STEP);
+    }
+    let run = store
+        .run(&run_id)
+        .map_err(|e| failed(format!("reading run {run_id}: {e}")))?
+        .ok_or_else(|| failed(format!("run {run_id} disappeared")))?;
+    println!("run {run_id} {}", run.state.as_str());
+    Ok(if run.state == RunState::Succeeded && !interrupted {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(FAILED)
+    })
+}
+
+// ---- status, cancel, logs ----
+
+pub(crate) fn status(
+    run_id: Option<&str>,
+    workflow: Option<&str>,
+    limit: Option<u32>,
+    state_flag: Option<PathBuf>,
+) -> Outcome {
+    let store = open_existing_store(state_flag)?;
+    let err = |e: rustflow_storage::StoreError| failed(format!("reading the store: {e}"));
+    let mut out = io::stdout().lock();
+    if let Some(id) = run_id {
+        let run = store
+            .run(id)
+            .map_err(err)?
+            .ok_or_else(|| failed(format!("run {id} not found")))?;
+        let _ = writeln!(
+            out,
+            "run {} {} {}{} key={} created={}",
+            run.run_id,
+            run.workflow,
+            run.state.as_str(),
+            if run.cancel_requested {
+                " (cancel requested)"
+            } else {
+                ""
+            },
+            run.run_key,
+            run.created_at.to_rfc3339()
+        );
+        for t in store.tasks(id).map_err(err)? {
+            let _ = writeln!(
+                out,
+                "  {} {} attempts {}/{}",
+                t.task_id,
+                t.state.as_str(),
+                t.attempts,
+                t.max_attempts
+            );
+        }
+    } else {
+        let runs = store.runs(workflow, limit.unwrap_or(20)).map_err(err)?;
+        for r in runs {
+            let _ = writeln!(
+                out,
+                "{} {} {} {}",
+                r.run_id,
+                r.workflow,
+                r.state.as_str(),
+                r.created_at.to_rfc3339()
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn cancel(run_id: &str, state_flag: Option<PathBuf>) -> Outcome {
+    let mut store = open_existing_store(state_flag)?;
+    if store
+        .run(run_id)
+        .map_err(|e| failed(format!("reading the store: {e}")))?
+        .is_none()
+    {
+        return Err(failed(format!("run {run_id} not found")));
+    }
+    let changed = store
+        .request_cancel(run_id, now())
+        .map_err(|e| failed(format!("cannot cancel run {run_id}: {e}")))?;
+    if changed {
+        println!("cancel requested for run {run_id}");
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Err(failed(format!("run {run_id} has already finished")))
+    }
+}
+
+pub(crate) fn logs(
+    run_id: &str,
+    task: Option<&str>,
+    attempt: Option<u32>,
+    state_flag: Option<PathBuf>,
+) -> Outcome {
+    let store = open_existing_store(state_flag)?;
+    let err = |e: rustflow_storage::StoreError| failed(format!("reading the store: {e}"));
+    if store.run(run_id).map_err(err)?.is_none() {
+        return Err(failed(format!("run {run_id} not found")));
+    }
+    let attempts = store.attempts(run_id).map_err(err)?;
+    // The attempts to print: the latest of each task, or the one asked for.
+    let mut chosen: Vec<&AttemptRecord> = Vec::new();
+    if let Some(task) = task {
+        if store.task(run_id, task).map_err(err)?.is_none() {
+            return Err(failed(format!("task {task} not found in run {run_id}")));
+        }
+        let of_task = attempts.iter().filter(|a| a.task_id == task);
+        match attempt {
+            Some(n) => chosen.push(
+                of_task
+                    .clone()
+                    .find(|a| a.number == n)
+                    .ok_or_else(|| failed(format!("task {task} has no attempt {n}")))?,
+            ),
+            None => chosen.push(
+                of_task
+                    .max_by_key(|a| a.number)
+                    .ok_or_else(|| failed(format!("task {task} has no attempts yet")))?,
+            ),
+        }
+    } else {
+        let mut latest: BTreeMap<&str, &AttemptRecord> = BTreeMap::new();
+        for a in &attempts {
+            let slot = latest.entry(a.task_id.as_str()).or_insert(a);
+            if a.number > slot.number {
+                *slot = a;
+            }
+        }
+        chosen.extend(latest.into_values());
+        chosen.sort_by_key(|a| a.attempt_id);
+    }
+    let mut out = io::stdout().lock();
+    for a in chosen {
+        let _ = writeln!(out, "== {} attempt {} ==", a.task_id, a.number);
+        let mut after = None;
+        loop {
+            let page = store.logs(a.attempt_id, after, 1000).map_err(err)?;
+            for c in &page {
+                let _ = out.write_all(&c.data);
+            }
+            match page.last() {
+                Some(last) if page.len() == 1000 => after = Some(last.seq),
+                _ => break,
+            }
+        }
+    }
+    let _ = out.flush();
+    Ok(ExitCode::SUCCESS)
+}
+
+// ---- serve ----
+
+/// Load every `*.yaml` / `*.yml` file directly in `dir`, sorted by file
+/// name. Invalid files and duplicate names are reported and skipped.
+fn load_dir(dir: &Path) -> Result<BTreeMap<String, String>, Failure> {
+    let entries = fs::read_dir(dir)
+        .map_err(|e| config(format!("cannot read --pipelines {}: {e}", dir.display())))?;
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension()
+                .and_then(|x| x.to_str())
+                .is_some_and(|x| x == "yaml" || x == "yml")
+        })
+        .collect();
+    files.sort();
+    let mut loaded: BTreeMap<String, String> = BTreeMap::new();
+    let mut origin: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for f in files {
+        match load_file(&f) {
+            Ok((text, spec)) => {
+                if let Some(first) = origin.get(&spec.name) {
+                    eprintln!(
+                        "skipping {}: pipeline `{}` is already loaded from {}",
+                        f.display(),
+                        spec.name,
+                        first.display()
+                    );
+                    continue;
+                }
+                eprintln!("loaded {}: {}", f.display(), spec.name);
+                origin.insert(spec.name.clone(), f);
+                loaded.insert(spec.name, text);
+            }
+            Err(msg) => eprintln!("skipping {msg}"),
+        }
+    }
+    Ok(loaded)
+}
+
+/// Where the token came from, for the message printed at start.
+/// Longest token file read; a token is far shorter.
+const MAX_TOKEN_FILE_BYTES: u64 = 4096;
+
+/// Read a token file (at most [`MAX_TOKEN_FILE_BYTES`]) and warn when
+/// other users may read it. Never prints the content.
+fn read_token_file(path: &Path) -> io::Result<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fs::File::open(path)?;
+    let meta = f.metadata()?;
+    if meta.len() > MAX_TOKEN_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("larger than {MAX_TOKEN_FILE_BYTES} bytes"),
+        ));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        eprintln!(
+            "warning: {} can be read by other users; chmod 600 it",
+            path.display()
+        );
+    }
+    let mut raw = String::new();
+    f.take(MAX_TOKEN_FILE_BYTES).read_to_string(&mut raw)?;
+    Ok(raw)
+}
+
+fn load_token(token_file: Option<&Path>, dir: &Path) -> Result<(Token, String), Failure> {
+    let weak = |e: rustflow_api::TokenError, src: &str| {
+        config(format!("refusing the API token from {src}: {e}"))
+    };
+    if let Some(path) = token_file {
+        let raw = read_token_file(path)
+            .map_err(|e| config(format!("cannot read --token-file {}: {e}", path.display())))?;
+        let src = format!("--token-file {}", path.display());
+        let token = Token::new(raw.trim()).map_err(|e| weak(e, &src))?;
+        return Ok((token, src));
+    }
+    if let Some(value) = std::env::var_os("RUSTFLOW_API_TOKEN") {
+        let src = "RUSTFLOW_API_TOKEN".to_owned();
+        let value = value.into_string().map_err(|_| {
+            config("refusing the API token from RUSTFLOW_API_TOKEN: it is not valid text")
+        })?;
+        let token = Token::new(&value).map_err(|e| weak(e, &src))?;
+        return Ok((token, src));
+    }
+    let path = dir.join(TOKEN_FILE);
+    match read_token_file(&path) {
+        Ok(raw) => {
+            let src = path.display().to_string();
+            let token = Token::new(raw.trim()).map_err(|e| weak(e, &src))?;
+            Ok((token, src))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let token = Token::generate()
+                .map_err(|e| failed(format!("cannot generate an API token: {e}")))?;
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .map_err(|e| failed(format!("cannot create {}: {e}", path.display())))?;
+            f.write_all(format!("{}\n", token.expose()).as_bytes())
+                .and_then(|()| f.sync_all())
+                .map_err(|e| failed(format!("cannot write {}: {e}", path.display())))?;
+            Ok((token, format!("{} (generated)", path.display())))
+        }
+        Err(e) => Err(config(format!("cannot read {}: {e}", path.display()))),
+    }
+}
+
+pub(crate) fn serve(
+    pipelines: &Path,
+    bind: SocketAddr,
+    allow_remote: bool,
+    token_file: Option<&Path>,
+    parallel: Option<usize>,
+    state_flag: Option<PathBuf>,
+) -> Outcome {
+    check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
+    let stop = shutdown_on_signal()?;
+    let (dir, mut store) = open_store(state_flag, "scheduler")?;
+    let (token, source) = load_token(token_file, &dir)?;
+    let workflows = load_dir(pipelines)?;
+    for (name, text) in &workflows {
+        if let Err(e) = register_schedule(&mut store, text, now()) {
+            eprintln!("cannot register the schedule of {name}: {e}");
+        }
+    }
+    let (_, api_store) = open_store(Some(dir.clone()), "api")?;
+    let state = Arc::new(ApiState::new(api_store, token));
+    state.set_workflows(workflows);
+    let server = Server::bind(bind, allow_remote, Arc::clone(&state)).map_err(|e| {
+        if e.kind() == io::ErrorKind::PermissionDenied {
+            config(e.to_string())
+        } else {
+            failed(format!("cannot listen on {bind}: {e}"))
+        }
+    })?;
+    let addr = server.local_addr();
+    eprintln!("API token: {source}");
+    println!("listening on {addr}");
+    let _ = io::stdout().flush();
+
+    let stop_api = Arc::new(AtomicBool::new(false));
+    let api_flag = Arc::clone(&stop_api);
+    let api = std::thread::Builder::new()
+        .name("rustflow-api".to_owned())
+        .spawn(move || server.run(&api_flag))
+        .map_err(|e| failed(format!("cannot start the API thread: {e}")))?;
+
+    let mut runner = Runner::new(RunnerConfig {
+        worker_id: format!("serve-{}", std::process::id()),
+        parallel: parallel.unwrap_or_else(default_parallel),
+        launcher: launcher(),
+        ..RunnerConfig::default()
+    });
+    while !stop.load(Ordering::SeqCst) {
+        let t = now();
+        if let Err(e) = evaluate_schedules(&mut store, t) {
+            eprintln!("schedule evaluation failed: {e}");
+        }
+        if let Err(e) = runner.step(&mut store, t) {
+            eprintln!("step failed, retrying: {e}");
+        }
+        std::thread::sleep(SERVE_STEP);
+    }
+    eprintln!("shutting down");
+    // Stop accepting first, then stop the tasks; the accept loop notices
+    // the flag within its poll interval and no client can delay it.
+    stop_api.store(true, Ordering::SeqCst);
+    match runner.shutdown(&mut store, now()) {
+        Ok(n) => eprintln!("stopped {}", plural(n, "task")),
+        Err(e) => eprintln!("recording stopped tasks failed: {e}"),
+    }
+    // Let runs follow their stopped tasks now rather than at the next start.
+    if let Err(e) = tick(&mut store, now()) {
+        eprintln!("recording the stop failed: {e}");
+    }
+    let _ = api.join();
+    Ok(ExitCode::SUCCESS)
+}

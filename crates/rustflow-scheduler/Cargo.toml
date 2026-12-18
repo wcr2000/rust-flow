@@ -17,3 +17,6 @@ rustflow-core.workspace = true
 rustflow-dag.workspace = true
 rustflow-storage.workspace = true
 rustflow-executor.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true

@@ -1,9 +1,11 @@
 //! A cap on how many processes run at once.
 
+use std::ffi::OsString;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
-use crate::{CancelToken, OutputChunk, ProcessEnd, ProcessOutcome, ProcessSpec, run};
+use crate::process::run_via;
+use crate::{CancelToken, OutputChunk, ProcessEnd, ProcessOutcome, ProcessSpec};
 
 /// Output sink for a task run on its own thread.
 pub type Sink = Box<dyn FnMut(OutputChunk) + Send>;
@@ -42,6 +44,7 @@ impl Drop for SlotGuard {
 #[derive(Debug, Clone)]
 pub struct Executor {
     slots: Arc<Slots>,
+    launcher: Option<Arc<[OsString]>>,
 }
 
 impl Executor {
@@ -54,7 +57,18 @@ impl Executor {
                 used: Mutex::new(0),
                 freed: Condvar::new(),
             }),
+            launcher: None,
         }
+    }
+
+    /// Start every process through `launcher` (a program and its leading
+    /// arguments; the task's argv is appended). The launcher must give the
+    /// process a clean state and `exec` the task's program, keeping its PID;
+    /// see [`exec_task`](crate::exec_task). An empty `launcher` means none.
+    #[must_use]
+    pub fn with_launcher(mut self, launcher: Vec<OsString>) -> Self {
+        self.launcher = (!launcher.is_empty()).then(|| Arc::from(launcher));
+        self
     }
 
     /// Number of slots.
@@ -101,10 +115,11 @@ impl Executor {
     /// Run on a new thread; the slot is already taken.
     fn start(&self, spec: ProcessSpec, cancel: CancelToken, mut sink: Sink) -> TaskHandle {
         let guard = SlotGuard(Arc::clone(&self.slots));
+        let launcher = self.launcher.clone();
         let started = thread::Builder::new()
             .name("rustflow-task".to_owned())
             .spawn(move || {
-                let outcome = run(&spec, &cancel, &mut *sink);
+                let outcome = run_via(&spec, &cancel, &mut *sink, launcher.as_deref());
                 // Free the slot before the result is visible to `join`.
                 drop(guard);
                 outcome

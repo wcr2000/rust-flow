@@ -6,14 +6,18 @@
 //! and reaps the group if supervision unwinds, for example when the caller's
 //! sink panics.
 
-use std::io::Read;
+use std::ffi::OsString;
+use std::io::{self, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{Signal, kill, killpg};
+use nix::errno::Errno;
+use nix::sys::signal::{SigSet, Signal, kill, killpg};
 use nix::unistd::Pid;
 use rustflow_core::{Clock, SystemClock};
 
@@ -114,6 +118,19 @@ pub fn run(
     cancel: &CancelToken,
     sink: &mut dyn FnMut(OutputChunk),
 ) -> ProcessOutcome {
+    run_via(spec, cancel, sink, None)
+}
+
+/// [`run`], starting the process through `launcher` when one is given (see
+/// [`Executor::with_launcher`](crate::Executor::with_launcher)). The program
+/// is looked up first, so a missing or non-executable program is still a
+/// spawn failure.
+pub(crate) fn run_via(
+    spec: &ProcessSpec,
+    cancel: &CancelToken,
+    sink: &mut dyn FnMut(OutputChunk),
+    launcher: Option<&[OsString]>,
+) -> ProcessOutcome {
     let Some((program, args)) = spec.argv.split_first() else {
         return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(
             "empty argv: a task needs a program to run".to_owned(),
@@ -122,7 +139,24 @@ pub fn run(
     if cancel.is_canceled() {
         return ProcessOutcome::not_started(ProcessEnd::Canceled);
     }
-    let mut cmd = Command::new(program);
+    let (mut cmd, via) = match launcher.and_then(<[OsString]>::split_first) {
+        Some((launcher, leading)) => {
+            let path = spec
+                .env
+                .get("PATH")
+                .map(OsString::from)
+                .or_else(|| std::env::var_os("PATH"));
+            if let Err(e) = find_program(program, path.as_deref(), spec.cwd.as_deref()) {
+                return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(format!(
+                    "{program}: {e}"
+                )));
+            }
+            let mut c = Command::new(launcher);
+            c.args(leading).arg(program);
+            (c, Some(launcher))
+        }
+        None => (Command::new(program), None),
+    };
     cmd.args(args).env_clear();
     for key in INHERITED_ENV {
         if let Some(value) = std::env::var_os(key) {
@@ -142,7 +176,16 @@ pub fn run(
     let child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
-            return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(format!("{program}: {e}")));
+            // The program itself was found above, so a failure here is the
+            // launcher's: say so, or the message would blame the task.
+            let message = match via {
+                Some(l) => format!(
+                    "{program}: could not start the task launcher {}: {e}",
+                    l.to_string_lossy()
+                ),
+                None => format!("{program}: {e}"),
+            };
+            return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(message));
         }
     };
     // The child leads its own group, so its PID is the group ID.
@@ -373,4 +416,64 @@ fn end_from_status(status: ExitStatus) -> ProcessEnd {
     } else {
         ProcessEnd::WaitFailed(format!("unrecognised exit status {status}"))
     }
+}
+
+/// Default search path when `PATH` is unset, as glibc's `execvp` uses.
+const DEFAULT_PATH: &str = "/bin:/usr/bin";
+
+/// Find `program` the way `execvp` would: as a path if it contains `/`
+/// (relative to `cwd`), otherwise in each directory of `path`. The error is
+/// the one a direct spawn would report.
+fn find_program(
+    program: &str,
+    path: Option<&std::ffi::OsStr>,
+    cwd: Option<&Path>,
+) -> io::Result<()> {
+    let executable = |p: &Path| -> io::Result<()> {
+        let meta = std::fs::metadata(p)?;
+        if meta.is_dir() || meta.permissions().mode() & 0o111 == 0 {
+            return Err(io::Error::from_raw_os_error(Errno::EACCES as i32));
+        }
+        Ok(())
+    };
+    if program.contains('/') {
+        let p = Path::new(program);
+        return match cwd {
+            Some(dir) if p.is_relative() => executable(&dir.join(p)),
+            _ => executable(p),
+        };
+    }
+    let dirs = path.map_or_else(|| DEFAULT_PATH.into(), std::ffi::OsStr::to_os_string);
+    let mut denied = None;
+    for dir in std::env::split_paths(&dirs) {
+        // An empty or relative entry is resolved where the task runs, as
+        // `execvp` in the launcher resolves it after changing directory.
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".").to_path_buf()
+        } else {
+            dir
+        };
+        let dir = match cwd {
+            Some(base) if dir.is_relative() => base.join(dir),
+            _ => dir,
+        };
+        match executable(&dir.join(program)) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.raw_os_error() == Some(Errno::EACCES as i32) => denied = Some(e),
+            Err(_) => {}
+        }
+    }
+    Err(denied.unwrap_or_else(|| io::Error::from_raw_os_error(Errno::ENOENT as i32)))
+}
+
+/// The launcher side of [`Executor::with_launcher`](crate::Executor::with_launcher):
+/// clear the signal mask inherited from the parent (a process that waits for
+/// `SIGINT`/`SIGTERM` with `sigwait` blocks them, and a blocked mask survives
+/// `exec`), then replace this process with `program`. Returns only on
+/// failure. Call it while the process has a single thread.
+pub fn exec_task(program: &str, args: &[String]) -> io::Error {
+    if let Err(e) = SigSet::empty().thread_set_mask() {
+        return io::Error::from(e);
+    }
+    Command::new(program).args(args).exec()
 }

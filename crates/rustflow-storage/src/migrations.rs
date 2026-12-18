@@ -122,10 +122,26 @@ CREATE TABLE schedule (
 );
 "#,
     },
+    Migration {
+        version: 3,
+        name: "log_chunk",
+        sql: r#"
+-- Captured task output (RF-007): chunks of at most 8 KiB per attempt, in
+-- capture order. Retention and redaction are RF-008.
+CREATE TABLE log_chunk (
+    attempt_id INTEGER NOT NULL REFERENCES attempt (attempt_id),
+    seq        INTEGER NOT NULL CHECK (seq >= 0),
+    stream     TEXT NOT NULL CHECK (stream IN ('stdout', 'stderr', 'system')),
+    at         INTEGER NOT NULL,
+    data       BLOB NOT NULL CHECK (length(data) BETWEEN 1 AND 8192),
+    PRIMARY KEY (attempt_id, seq)
+) WITHOUT ROWID;
+"#,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 2;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 #[cfg(test)]
 mod tests {
