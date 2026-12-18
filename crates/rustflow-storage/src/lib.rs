@@ -524,11 +524,45 @@ impl Store {
     /// only through [`Store::finish_attempt`], so either side being `running`
     /// is an [`StoreError::InvalidTransition`] here.
     pub fn transition_task(&mut self, t: &TaskTransition<'_>, now: UnixMillis) -> Result<()> {
+        self.transition_task_checked(t, now, false)
+    }
+
+    /// Like [`Store::transition_task`], and also fail with
+    /// [`StoreError::AttemptsExhausted`] unless the task has an attempt
+    /// left, checked in the same transaction (an operator retry, RF-007).
+    pub fn transition_task_with_attempt_left(
+        &mut self,
+        t: &TaskTransition<'_>,
+        now: UnixMillis,
+    ) -> Result<()> {
+        self.transition_task_checked(t, now, true)
+    }
+
+    fn transition_task_checked(
+        &mut self,
+        t: &TaskTransition<'_>,
+        now: UnixMillis,
+        need_attempt_left: bool,
+    ) -> Result<()> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = current_task_state(&tx, t.run_id, t.task_id)?;
         check_task_change(t.run_id, t.task_id, current, t.from, t.to)?;
+        if need_attempt_left {
+            let (attempts, max_attempts): (u32, u32) = tx.query_row(
+                "SELECT attempts, max_attempts FROM task_instance
+                 WHERE run_id = ?1 AND task_id = ?2",
+                [t.run_id, t.task_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if attempts >= max_attempts {
+                return Err(StoreError::AttemptsExhausted {
+                    task_id: t.task_id.to_owned(),
+                    max_attempts,
+                });
+            }
+        }
         if t.from == TaskState::Running || t.to == TaskState::Running {
             return Err(StoreError::InvalidTransition {
                 subject: format!(

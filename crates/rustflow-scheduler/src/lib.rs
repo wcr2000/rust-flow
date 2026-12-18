@@ -23,7 +23,7 @@ pub use error::{Result, SchedulerError};
 pub use evaluate::{
     MAX_CATCHUP_RUNS, MAX_MISSED_COUNT, MAX_TOKEN_LEN, MissedReport, ResumeOutcome, ScheduleReport,
     ScheduledRun, create_manual_run, evaluate_schedules, pause_schedule, register_schedule,
-    resume_schedule,
+    resume_schedule, valid_token,
 };
 pub use policy::{
     AttemptEnd, DEFAULT_LEASE, DEFAULT_RETRY_DELAY, MAX_RETRY_DELAY, TaskPolicy, decide,

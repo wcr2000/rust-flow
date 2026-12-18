@@ -145,6 +145,7 @@ dependencies = [
  "rustflow-api",
  "rustflow-core",
  "rustflow-dag",
+ "rustflow-executor",
  "rustflow-scheduler",
  "rustflow-storage",
 ]
@@ -176,6 +177,7 @@ version = "0.0.0"
 name = "rustflow-scheduler"
 version = "0.0.0"
 dependencies = [
+ "rusqlite",
  "rustflow-core",
  "rustflow-dag",
  "rustflow-executor",

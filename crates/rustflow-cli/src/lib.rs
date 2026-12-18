@@ -12,6 +12,24 @@ pub use args::{
     Command, DEFAULT_BIND, HELP, MAX_LIMIT, MAX_PARALLEL, UsageError, parse_args, resolve_state_dir,
 };
 
+/// Hidden first argument that makes `rustflow` the task launcher: `rustflow
+/// __exec-task PROGRAM [ARGS...]` clears the signal mask and `exec`s
+/// `PROGRAM`, so task processes do not inherit the `SIGINT`/`SIGTERM` block
+/// that `run` and `serve` use to wait for signals.
+pub const EXEC_TASK: &str = "__exec-task";
+
+/// The task launcher (see [`EXEC_TASK`]); `args` is `PROGRAM [ARGS...]`.
+/// Returns only if the program could not be started, with exit code 127.
+pub fn exec_task(args: &[String]) -> ExitCode {
+    let Some((program, rest)) = args.split_first() else {
+        eprintln!("rustflow: {EXEC_TASK} needs a program");
+        return ExitCode::from(127);
+    };
+    let e = rustflow_executor::exec_task(program, rest);
+    eprintln!("{program}: {e}");
+    ExitCode::from(127)
+}
+
 /// Run the command line `args` (without the program name) and return the
 /// process exit code. Messages go to standard error, results to standard
 /// output.

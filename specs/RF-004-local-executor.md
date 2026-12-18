@@ -65,6 +65,25 @@ returns `None` when full; `spawn` waits for a free slot. Each returns a handle
 whose `join()` gives the outcome; the slot is released when the process and
 its output are finished.
 
+## Launcher (added in RF-007)
+
+`Executor::with_launcher(argv)` starts every process as `argv` followed by
+the task's argv. The launcher must clear the signal mask and `exec` the
+task's program, so the process keeps the launcher's PID and process group
+and everything above (stopping, timeouts, output) applies unchanged.
+`exec_task` is that step for a launcher written in Rust. The reason: a
+program that waits for signals with `sigwait` blocks them in every thread,
+the Rust standard library does not reset the mask when spawning, and a
+blocked mask survives `exec`, so without a launcher such a program's tasks
+would ignore `SIGTERM` and be stopped only by `SIGKILL`.
+
+With a launcher the program is looked up first (as a path when it contains
+`/`, relative to `cwd`; otherwise in the task's `PATH`, or the default
+`/usr/local/bin:/usr/bin:/bin`), so a missing or non-executable program is
+still a spawn failure with the same message as a direct spawn. If `exec`
+fails later anyway, the launcher prints the error on standard error and
+exits with status 127.
+
 ## Acceptance (from the PRD and issue #4)
 
 - Direct subprocess, no implicit shell.

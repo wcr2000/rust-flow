@@ -11,6 +11,7 @@ source:
     - RFC 9112, HTTP/1.1 (public specification)
     - RFC 6750, Bearer Token Usage (public specification)
     - RFC 8259, The JSON Data Interchange Format (public specification)
+    - POSIX exec, sigwait and sigprocmask semantics (public specification)
   license_evidence: []
   spdx: null
   copyright_notices: []
@@ -26,6 +27,7 @@ destination_paths:
   - crates/rustflow-api/src/server.rs
   - crates/rustflow-api/src/token.rs
   - crates/rustflow-api/tests/rf007_api.rs
+  - crates/rustflow-api/tests/rf007_server_limits.rs
   - crates/rustflow-cli/Cargo.toml
   - crates/rustflow-cli/src/lib.rs
   - crates/rustflow-cli/src/main.rs
@@ -33,20 +35,30 @@ destination_paths:
   - crates/rustflow-cli/src/commands.rs
   - crates/rustflow-cli/tests/rf007_args.rs
   - crates/rustflow-cli/tests/rf007_cli.rs
+  - crates/rustflow-cli/tests/rf007_cli_signals.rs
+  - crates/rustflow-executor/src/lib.rs
+  - crates/rustflow-executor/src/process.rs
+  - crates/rustflow-executor/src/slots.rs
+  - crates/rustflow-executor/tests/rf007_launcher.rs
+  - crates/rustflow-scheduler/Cargo.toml
+  - crates/rustflow-scheduler/src/evaluate.rs
   - crates/rustflow-scheduler/src/lib.rs
   - crates/rustflow-scheduler/src/resolve.rs
   - crates/rustflow-scheduler/src/runner.rs
   - crates/rustflow-scheduler/tests/rf007_resolve.rs
   - crates/rustflow-scheduler/tests/rf007_runner.rs
+  - crates/rustflow-scheduler/tests/rf007_runner_store_failures.rs
+  - crates/rustflow-scheduler/tests/rf007_retry_bound.rs
   - crates/rustflow-storage/src/lib.rs
   - crates/rustflow-storage/src/logs.rs
   - crates/rustflow-storage/src/migrations.rs
   - crates/rustflow-storage/tests/rf007_logs.rs
   - crates/rustflow-storage/tests/rf006_schedule_store.rs
   - specs/RF-007-cli-and-api.md
+  - specs/RF-004-local-executor.md
   - docs/adr/ADR-006-api-and-auth.md
   - Cargo.lock
-dependencies: [] # internal workspace crates only; nix (already a dependency since RF-004) is now also used by rustflow-cli; rusqlite (already used) is a dev-dependency of rustflow-api
+dependencies: [] # internal workspace crates only; nix (already a dependency since RF-004) is now also used by rustflow-cli; rusqlite (already used) is a dev-dependency of rustflow-api and rustflow-scheduler; rustflow-cli now depends on rustflow-executor for the task launcher
 obligations:
   license_copy: not_applicable
   change_notices: not_applicable

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::SocketAddr;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -52,8 +52,24 @@ fn config(message: impl Into<String>) -> Failure {
 
 /// How often `run` steps.
 const RUN_STEP: Duration = Duration::from_millis(50);
+/// Failed steps in a row after which `run` gives up (about 30 s).
+const MAX_STEP_FAILURES: u32 = 600;
 /// How often `serve` steps.
 const SERVE_STEP: Duration = Duration::from_millis(200);
+/// The launcher for task processes: this binary with [`crate::EXEC_TASK`].
+fn launcher() -> Vec<std::ffi::OsString> {
+    match std::env::current_exe() {
+        Ok(exe) => vec![exe.into_os_string(), crate::EXEC_TASK.into()],
+        Err(e) => {
+            eprintln!(
+                "warning: cannot locate the rustflow binary ({e}); tasks start with \
+                 SIGINT and SIGTERM blocked and are stopped only by SIGKILL"
+            );
+            Vec::new()
+        }
+    }
+}
+
 /// Name of the database in the state directory.
 const DB_FILE: &str = "rustflow.db";
 /// Name of the generated token file in the state directory.
@@ -137,10 +153,14 @@ fn shutdown_on_signal() -> Result<Arc<AtomicBool>, Failure> {
     std::thread::Builder::new()
         .name("rustflow-signals".to_owned())
         .spawn(move || {
+            // The first signal asks for an orderly stop; a second one,
+            // while stopping takes too long, exits at once (128 + signal).
             loop {
-                if set.wait().is_ok() {
-                    raised.store(true, Ordering::SeqCst);
-                    break;
+                if let Ok(sig) = set.wait()
+                    && raised.swap(true, Ordering::SeqCst)
+                {
+                    eprintln!("second signal: exiting without waiting for tasks");
+                    std::process::exit(128 + sig as i32);
                 }
             }
         })
@@ -202,6 +222,9 @@ pub(crate) fn run(
     state_flag: Option<PathBuf>,
 ) -> Outcome {
     let (text, _) = load_file(file).map_err(failed)?;
+    if key.is_some_and(|k| !rustflow_scheduler::valid_token(k)) {
+        return Err(config("--key must be 1-128 characters of [A-Za-z0-9._:-]"));
+    }
     let stop = shutdown_on_signal()?;
     let (_, mut store) = open_store(state_flag, "cli")?;
     let created = create_manual_run(&mut store, &text, key, now()).map_err(|e| match e {
@@ -216,9 +239,11 @@ pub(crate) fn run(
         worker_id: format!("cli-{}", std::process::id()),
         parallel: parallel.unwrap_or_else(default_parallel),
         only_run: Some(run_id.clone()),
+        launcher: launcher(),
         ..RunnerConfig::default()
     });
     let mut interrupted = false;
+    let mut failures = 0u32;
     loop {
         if stop.load(Ordering::SeqCst) {
             interrupted = true;
@@ -230,8 +255,20 @@ pub(crate) fn run(
             break;
         }
         match runner.step(&mut store, now()) {
-            Ok(report) => print_step(&report),
-            Err(e) => eprintln!("step failed, retrying: {e}"),
+            Ok(report) => {
+                failures = 0;
+                print_step(&report);
+            }
+            Err(e) => {
+                failures += 1;
+                eprintln!("step failed, retrying: {e}");
+                if failures >= MAX_STEP_FAILURES {
+                    let _ = runner.shutdown(&mut store, now());
+                    return Err(failed(format!(
+                        "giving up after {failures} failed steps in a row: {e}"
+                    )));
+                }
+            }
         }
         let state = store
             .run(&run_id)
@@ -362,7 +399,11 @@ pub(crate) fn logs(
                     .find(|a| a.number == n)
                     .ok_or_else(|| failed(format!("task {task} has no attempt {n}")))?,
             ),
-            None => chosen.extend(of_task.max_by_key(|a| a.number)),
+            None => chosen.push(
+                of_task
+                    .max_by_key(|a| a.number)
+                    .ok_or_else(|| failed(format!("task {task} has no attempts yet")))?,
+            ),
         }
     } else {
         let mut latest: BTreeMap<&str, &AttemptRecord> = BTreeMap::new();
@@ -437,12 +478,38 @@ fn load_dir(dir: &Path) -> Result<BTreeMap<String, String>, Failure> {
 }
 
 /// Where the token came from, for the message printed at start.
+/// Longest token file read; a token is far shorter.
+const MAX_TOKEN_FILE_BYTES: u64 = 4096;
+
+/// Read a token file (at most [`MAX_TOKEN_FILE_BYTES`]) and warn when
+/// other users may read it. Never prints the content.
+fn read_token_file(path: &Path) -> io::Result<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fs::File::open(path)?;
+    let meta = f.metadata()?;
+    if meta.len() > MAX_TOKEN_FILE_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("larger than {MAX_TOKEN_FILE_BYTES} bytes"),
+        ));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        eprintln!(
+            "warning: {} can be read by other users; chmod 600 it",
+            path.display()
+        );
+    }
+    let mut raw = String::new();
+    f.take(MAX_TOKEN_FILE_BYTES).read_to_string(&mut raw)?;
+    Ok(raw)
+}
+
 fn load_token(token_file: Option<&Path>, dir: &Path) -> Result<(Token, String), Failure> {
     let weak = |e: rustflow_api::TokenError, src: &str| {
         config(format!("refusing the API token from {src}: {e}"))
     };
     if let Some(path) = token_file {
-        let raw = fs::read_to_string(path)
+        let raw = read_token_file(path)
             .map_err(|e| config(format!("cannot read --token-file {}: {e}", path.display())))?;
         let src = format!("--token-file {}", path.display());
         let token = Token::new(raw.trim()).map_err(|e| weak(e, &src))?;
@@ -457,7 +524,7 @@ fn load_token(token_file: Option<&Path>, dir: &Path) -> Result<(Token, String), 
         return Ok((token, src));
     }
     let path = dir.join(TOKEN_FILE);
-    match fs::read_to_string(&path) {
+    match read_token_file(&path) {
         Ok(raw) => {
             let src = path.display().to_string();
             let token = Token::new(raw.trim()).map_err(|e| weak(e, &src))?;
@@ -524,6 +591,7 @@ pub(crate) fn serve(
     let mut runner = Runner::new(RunnerConfig {
         worker_id: format!("serve-{}", std::process::id()),
         parallel: parallel.unwrap_or_else(default_parallel),
+        launcher: launcher(),
         ..RunnerConfig::default()
     });
     while !stop.load(Ordering::SeqCst) {
@@ -537,11 +605,17 @@ pub(crate) fn serve(
         std::thread::sleep(SERVE_STEP);
     }
     eprintln!("shutting down");
+    // Stop accepting first, then stop the tasks; the accept loop notices
+    // the flag within its poll interval and no client can delay it.
     stop_api.store(true, Ordering::SeqCst);
-    let _ = api.join();
     match runner.shutdown(&mut store, now()) {
         Ok(n) => eprintln!("stopped {}", plural(n, "task")),
         Err(e) => eprintln!("recording stopped tasks failed: {e}"),
     }
+    // Let runs follow their stopped tasks now rather than at the next start.
+    if let Err(e) = tick(&mut store, now()) {
+        eprintln!("recording the stop failed: {e}");
+    }
+    let _ = api.join();
     Ok(ExitCode::SUCCESS)
 }

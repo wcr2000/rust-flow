@@ -78,26 +78,21 @@ pub fn resolve_task(
         ))
         .into());
     }
-    // Attempts only change through a claim, which needs `ready`, so this
-    // count cannot move before the compare-and-set below.
-    if resolution == Resolution::Retry && task.attempts >= task.max_attempts {
-        return Err(StoreError::AttemptsExhausted {
-            task_id: task_id.to_owned(),
-            max_attempts: task.max_attempts,
-        }
-        .into());
+    let transition = TaskTransition {
+        run_id,
+        task_id,
+        from: TaskState::NeedsReview,
+        to: resolution.target(),
+        eligible_at: None,
+        reason: resolution.reason(),
+    };
+    // For a retry the attempt bound is checked inside the compare-and-set,
+    // so a concurrent retry, claim and new review cannot slip past it.
+    if resolution == Resolution::Retry {
+        store.transition_task_with_attempt_left(&transition, now)?;
+    } else {
+        store.transition_task(&transition, now)?;
     }
-    store.transition_task(
-        &TaskTransition {
-            run_id,
-            task_id,
-            from: TaskState::NeedsReview,
-            to: resolution.target(),
-            eligible_at: None,
-            reason: resolution.reason(),
-        },
-        now,
-    )?;
     store
         .task(run_id, task_id)?
         .ok_or_else(|| StoreError::NotFound(format!("task {run_id}/{task_id}")).into())

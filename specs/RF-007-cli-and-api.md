@@ -65,6 +65,14 @@ as ended with an unknown outcome, so the RF-005 policy decides: retry if the
 task is `idempotent`, otherwise `needs_review`. Then the process exits with
 code 1 (`run`) or 0 (`serve`). A process killed without a chance to do this
 leaves leases that expire and are recovered by the next tick (RF-005).
+A second `SIGINT` or `SIGTERM` while stopping exits at once with status 130
+or 143, without waiting for task processes; their attempts are recovered in
+the same way.
+
+`run` and `serve` wait for these signals with `sigwait`, which needs them
+blocked; task processes are therefore started through the binary itself
+(`rustflow __exec-task PROGRAM ARGS...`, RF-004 "Launcher"), which clears
+the mask before `exec`, so tasks receive the `SIGTERM` that stops them.
 
 ## Runner
 
@@ -86,13 +94,22 @@ The runner executes runs stored by RF-003. One step, at time `now`:
 `serve` evaluates schedules (RF-006) before each step and steps every 200 ms;
 `run` steps every 50 ms. The lease is 30 s (`DEFAULT_LEASE`).
 
+A store failure during a step is reported as the step's error and loses
+nothing: output and results that could not be written are kept in memory, in
+order, and written by the next step that can (a result only after its
+output). Running processes are still supervised (step 3) when writing output
+failed. `run` gives up after 600 failed steps in a row (about 30 s), stopping
+its tasks. A process stopped because its run was canceled is recorded as
+canceled, also when the runner shuts down before collecting it.
+
 Starting a task: the process spec is built from the task in the run's stored
 snapshot: argv as written, timeout from `timeout_seconds`, environment from
 `env` (literal values as written; `from_env` values read from the runner's
 own environment at start). A `from_env` variable that is not set makes the
 attempt fail without starting a process (spawn failure, message names the
 variable, never a value); the retry policy then applies. The working
-directory is the runner's own.
+directory is the runner's own. Any spawn failure is also written to the
+attempt's log as a `system` chunk.
 
 ## Logs
 
@@ -100,8 +117,10 @@ Captured output is stored per attempt in table `log_chunk` (migration 3) as
 chunks of at most 8 KiB in capture order, with `seq` counting from 0 per
 attempt, the stream (`stdout`, `stderr` or `system`) and the capture time.
 When a stream passes the RF-004 cap (1 MiB), a `system` chunk records it. A
-`system` chunk also records why an attempt failed to start. Retention and
-redaction are RF-008.
+`system` chunk also records why an attempt failed to start. Chunks split on
+byte counts, not characters: a multi-byte character split across two chunks
+shows as replacement characters in the API's `text`, while `logs` on the CLI
+writes the stored bytes and is unaffected. Retention and redaction are RF-008.
 
 ## HTTP API
 
@@ -113,8 +132,12 @@ RFC 3339 UTC strings with milliseconds.
 
 Request head at most 16 KiB; request body at most 1 MiB (`Content-Length`
 only; `Transfer-Encoding` is refused with 400). No endpoint uses a request
-body; one that is sent is read and discarded. Reading a request times out
-after 10 s. At most 64 connections are handled at once; more get 503.
+body; one that is sent is read and discarded. Reading a request (head and
+body) must finish within 10 s of accepting the connection, however slowly
+the bytes arrive; otherwise the connection is closed without a response. At
+most 64 connections are handled at once; more get 503, written without
+blocking the accept loop. After a response the server waits at most 1 s
+for the client to close. No client can delay the server's stop.
 
 ### Authentication
 
@@ -198,7 +221,8 @@ as a task state event with the API as actor.
 RF-005 bound on attempts holds for operator actions too. `mark-succeeded`
 and `mark-failed` record the outcome the operator verified outside RustFlow.
 The run then follows from its tasks on the next tick. Decisions are a
-compare-and-set on the task state, so two operators cannot both apply one.
+compare-and-set on the task state, so two operators cannot both apply one;
+for `retry` the attempt count is checked in the same transaction.
 
 ## Not in scope
 

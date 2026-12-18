@@ -20,6 +20,7 @@ workspace = true
 rustflow-api.workspace = true
 rustflow-core.workspace = true
 rustflow-dag.workspace = true
+rustflow-executor.workspace = true
 rustflow-scheduler.workspace = true
 rustflow-storage.workspace = true
 nix.workspace = true

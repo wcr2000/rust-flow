@@ -7,7 +7,7 @@
 //! compare-and-set, so it can share a database with other runners, the API
 //! and the CLI.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
@@ -33,6 +33,10 @@ pub struct RunnerConfig {
     pub only_run: Option<String>,
     /// Reads a variable of the runner's environment, for `from_env` values.
     pub env_lookup: fn(&str) -> Option<String>,
+    /// Start task processes through this launcher (RF-004
+    /// `Executor::with_launcher`); empty for none. The CLI uses itself, so
+    /// that tasks do not inherit its blocked signals.
+    pub launcher: Vec<std::ffi::OsString>,
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -47,6 +51,7 @@ impl Default for RunnerConfig {
             lease: DEFAULT_LEASE,
             only_run: None,
             env_lookup: process_env,
+            launcher: Vec::new(),
         }
     }
 }
@@ -101,6 +106,25 @@ struct Active {
     handle: Option<TaskHandle>,
     last_beat: UnixMillis,
     fenced_out: bool,
+    /// The run was canceled (or ended) and the runner stopped the process.
+    run_canceled: bool,
+}
+
+/// Output waiting to be written to the store.
+struct PendingLog {
+    attempt_id: i64,
+    stream: LogStream,
+    bytes: Vec<u8>,
+    at: UnixMillis,
+}
+
+/// A finished attempt whose result is not yet recorded.
+struct PendingResult {
+    run_id: String,
+    task_id: String,
+    attempt_id: i64,
+    fence: i64,
+    end: AttemptEnd,
 }
 
 /// Executes stored runs. See the module documentation.
@@ -111,6 +135,10 @@ pub struct Runner {
     tx: Sender<(i64, OutputChunk)>,
     rx: Receiver<(i64, OutputChunk)>,
     specs: HashMap<String, std::result::Result<PipelineSpec, String>>,
+    /// Kept until written, so a failing store loses no output.
+    pending_logs: VecDeque<PendingLog>,
+    /// Kept until recorded, so a failing store loses no result.
+    pending_results: VecDeque<PendingResult>,
 }
 
 impl std::fmt::Debug for Runner {
@@ -132,35 +160,54 @@ impl Runner {
         config.parallel = config.parallel.max(1);
         let (tx, rx) = channel();
         Self {
-            executor: Executor::new(config.parallel),
+            executor: Executor::new(config.parallel).with_launcher(config.launcher.clone()),
             config,
             active: Vec::new(),
             tx,
             rx,
             specs: HashMap::new(),
+            pending_logs: VecDeque::new(),
+            pending_results: VecDeque::new(),
         }
     }
 
-    /// Processes running now (started and not yet recorded).
+    /// Attempts started and not yet recorded: running processes and
+    /// finished attempts whose result could not be written yet.
     pub fn active(&self) -> usize {
-        self.active.len()
+        self.active.len() + self.pending_results.len()
     }
 
     /// One pass at time `now`: store output, record finished attempts,
     /// cancel or renew running ones, tick, and start ready tasks. Only a
     /// store failure is an error; the runner can be stepped again after one.
+    /// Output and results that could not be written are kept and written
+    /// by a later step, and running processes are supervised (canceled,
+    /// renewed, fenced out) even when writing output failed.
     pub fn step(&mut self, store: &mut Store, now: UnixMillis) -> Result<StepReport> {
         let mut report = StepReport::default();
-        self.store_output(store)?;
-        self.collect_finished(store, now, &mut report)?;
-        self.supervise(store, now)?;
-        report.tick = tick(store, now)?;
-        self.start_ready(store, now, &mut report)?;
-        // Drop parsed snapshots of runs that are no longer open.
-        if self.active.is_empty() && self.specs.len() > 256 {
-            self.specs.clear();
+        let mut first_error = None;
+        let mut keep = |r: Result<()>| {
+            if let Err(e) = r {
+                first_error.get_or_insert(e);
+            }
+        };
+        keep(self.collect_finished(store, now, &mut report));
+        keep(self.supervise(store, now));
+        if first_error.is_none() {
+            match tick(store, now) {
+                Ok(t) => report.tick = t,
+                Err(e) => first_error = Some(e),
+            }
         }
-        Ok(report)
+        if first_error.is_none()
+            && let Err(e) = self.start_ready(store, now, &mut report)
+        {
+            first_error = Some(e);
+        }
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(report),
+        }
     }
 
     /// Stop every running process, wait for it, and record each attempt
@@ -178,18 +225,25 @@ impl Runner {
                 continue;
             };
             let outcome = handle.join();
-            let end = if outcome.end == ProcessEnd::Canceled {
+            // A process stopped because its run was canceled ended as
+            // canceled; one stopped only by this shutdown has an unknown
+            // outcome.
+            let end = if outcome.end == ProcessEnd::Canceled && !a.run_canceled {
                 stopped += 1;
                 AttemptEnd::Unknown("the runner shut down and stopped the process".to_owned())
             } else {
                 AttemptEnd::from(&outcome.end)
             };
-            let result = self
-                .store_output(store)
-                .and_then(|()| record_result(store, a.attempt_id, a.fence, &end, now).map(|_| ()));
-            if let Err(e) = result {
-                first_error.get_or_insert(e);
-            }
+            self.pending_results.push_back(PendingResult {
+                run_id: a.run_id,
+                task_id: a.task_id,
+                attempt_id: a.attempt_id,
+                fence: a.fence,
+                end,
+            });
+        }
+        if let Err(e) = self.record_pending(store, now, None) {
+            first_error.get_or_insert(e);
         }
         match first_error {
             Some(e) => Err(e),
@@ -197,24 +251,85 @@ impl Runner {
         }
     }
 
-    /// Write output received from running processes to the store.
+    fn queue_chunk(&mut self, attempt_id: i64, chunk: OutputChunk) {
+        let (stream, bytes) = match chunk.data {
+            ChunkData::Bytes(bytes) => (
+                match chunk.stream {
+                    rustflow_executor::Stream::Stdout => LogStream::Stdout,
+                    rustflow_executor::Stream::Stderr => LogStream::Stderr,
+                },
+                bytes,
+            ),
+            ChunkData::Truncated => (
+                LogStream::System,
+                format!(
+                    "{} passed the output limit; later bytes were not kept",
+                    chunk.stream.as_str()
+                )
+                .into_bytes(),
+            ),
+        };
+        self.pending_logs.push_back(PendingLog {
+            attempt_id,
+            stream,
+            bytes,
+            at: chunk.at,
+        });
+    }
+
+    /// Move output received from processes to the pending queue, then write
+    /// the queue to the store in order. On a store failure the unwritten
+    /// output stays queued for the next call.
     fn store_output(&mut self, store: &mut Store) -> Result<()> {
         while let Ok((attempt_id, chunk)) = self.rx.try_recv() {
-            match chunk.data {
-                ChunkData::Bytes(bytes) => {
-                    let stream = match chunk.stream {
-                        rustflow_executor::Stream::Stdout => LogStream::Stdout,
-                        rustflow_executor::Stream::Stderr => LogStream::Stderr,
-                    };
-                    store.append_log(attempt_id, stream, &bytes, chunk.at)?;
-                }
-                ChunkData::Truncated => {
-                    let note = format!(
-                        "{} passed the output limit; later bytes were not kept",
-                        chunk.stream.as_str()
-                    );
-                    store.append_log(attempt_id, LogStream::System, note.as_bytes(), chunk.at)?;
-                }
+            self.queue_chunk(attempt_id, chunk);
+        }
+        while let Some(log) = self.pending_logs.front() {
+            store.append_log(log.attempt_id, log.stream, &log.bytes, log.at)?;
+            self.pending_logs.pop_front();
+        }
+        Ok(())
+    }
+
+    /// Queue a `system` log line for `attempt_id`, after the output already
+    /// received from its process.
+    fn store_output_later(&mut self, attempt_id: i64, message: &[u8], at: UnixMillis) {
+        while let Ok((id, chunk)) = self.rx.try_recv() {
+            self.queue_chunk(id, chunk);
+        }
+        self.pending_logs.push_back(PendingLog {
+            attempt_id,
+            stream: LogStream::System,
+            bytes: message.to_vec(),
+            at,
+        });
+    }
+
+    /// Write pending output, then record pending results in order. On a
+    /// store failure the rest stays pending for the next call.
+    fn record_pending(
+        &mut self,
+        store: &mut Store,
+        now: UnixMillis,
+        mut report: Option<&mut StepReport>,
+    ) -> Result<()> {
+        // Results are recorded only once their output is stored, so a
+        // finished attempt's log is complete when its outcome is visible.
+        self.store_output(store)?;
+        while let Some(p) = self.pending_results.front() {
+            let recorded = record_result(store, p.attempt_id, p.fence, &p.end, now)?;
+            let task_state = store.task(&p.run_id, &p.task_id)?.map(|t| t.state);
+            if let Some(p) = self.pending_results.pop_front()
+                && let Some(report) = report.as_deref_mut()
+            {
+                report.finished.push(FinishedAttempt {
+                    run_id: p.run_id,
+                    task_id: p.task_id,
+                    attempt_id: p.attempt_id,
+                    end: p.end,
+                    outcome: recorded,
+                    task_state,
+                });
             }
         }
         Ok(())
@@ -240,21 +355,21 @@ impl Runner {
             let Some(handle) = a.handle.take() else {
                 continue;
             };
-            let outcome = handle.join();
             // Every chunk was sent before the process thread returned.
-            self.store_output(store)?;
-            let end = AttemptEnd::from(&outcome.end);
-            let recorded = record_result(store, a.attempt_id, a.fence, &end, now)?;
-            report.finished.push(FinishedAttempt {
-                task_state: store.task(&a.run_id, &a.task_id)?.map(|t| t.state),
+            let outcome = handle.join();
+            if let ProcessEnd::SpawnFailed(message) = &outcome.end {
+                // Why it did not start goes to the attempt's log too.
+                self.store_output_later(a.attempt_id, message.as_bytes(), now);
+            }
+            self.pending_results.push_back(PendingResult {
                 run_id: a.run_id,
                 task_id: a.task_id,
                 attempt_id: a.attempt_id,
-                end,
-                outcome: recorded,
+                fence: a.fence,
+                end: AttemptEnd::from(&outcome.end),
             });
         }
-        Ok(())
+        self.record_pending(store, now, Some(report))
     }
 
     /// Cancel processes of canceled runs, renew leases, and stop processes
@@ -276,6 +391,7 @@ impl Runner {
                     }
                 };
                 if stop {
+                    a.run_canceled = true;
                     a.cancel.cancel();
                 }
             }
@@ -309,10 +425,14 @@ impl Runner {
         now: UnixMillis,
         report: &mut StepReport,
     ) -> Result<()> {
+        let open = store.open_runs()?;
+        // Forget parsed snapshots of runs that are no longer open.
+        let open_ids: BTreeSet<&str> = open.iter().map(|r| r.run_id.as_str()).collect();
+        self.specs.retain(|id, _| open_ids.contains(id.as_str()));
         if self.active.len() >= self.config.parallel {
             return Ok(());
         }
-        for run in store.open_runs()? {
+        for run in open {
             if self
                 .config
                 .only_run
@@ -371,18 +491,17 @@ impl Runner {
         let spec = match self.process_spec(task) {
             Ok(spec) => spec,
             Err(message) => {
-                store.append_log(claim.attempt_id, LogStream::System, message.as_bytes(), now)?;
-                let end = AttemptEnd::SpawnFailed(message);
-                let outcome = record_result(store, claim.attempt_id, claim.fence, &end, now)?;
-                report.finished.push(FinishedAttempt {
+                // Queued first, so a store failure here loses neither the
+                // message nor the result; a later step writes them.
+                self.store_output_later(claim.attempt_id, message.as_bytes(), now);
+                self.pending_results.push_back(PendingResult {
                     run_id: run_id.to_owned(),
                     task_id: task_id.to_owned(),
                     attempt_id: claim.attempt_id,
-                    end,
-                    outcome,
-                    task_state: store.task(run_id, task_id)?.map(|t| t.state),
+                    fence: claim.fence,
+                    end: AttemptEnd::SpawnFailed(message),
                 });
-                return Ok(());
+                return self.record_pending(store, now, Some(report));
             }
         };
         let cancel = CancelToken::new();
@@ -405,6 +524,7 @@ impl Runner {
             handle: Some(handle),
             last_beat: now,
             fenced_out: false,
+            run_canceled: false,
         });
         Ok(())
     }
