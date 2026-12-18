@@ -1,0 +1,19 @@
+version: 1
+name: daily_etl
+schedule: "0 8 * * *"
+timezone: Asia/Bangkok
+tasks:
+  extract:
+    command: ["python", "extract.py"]
+    timeout_seconds: 300
+    max_attempts: 3
+    env:
+      LOG_LEVEL: info
+      DB_PASSWORD:
+        from_env: ETL_DB_PASSWORD
+  transform:
+    command: ["python", "transform.py"]
+    depends_on: [extract]
+  load:
+    command: ["python", "load.py"]
+    depends_on: [transform]

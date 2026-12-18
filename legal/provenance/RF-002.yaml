@@ -1,0 +1,26 @@
+id: RF-002
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs and tests were not consulted for this feature
+derived_code: none
+destination_paths:
+  - crates/rustflow-dag/src/plan.rs
+  - crates/rustflow-dag/tests/rf002_plan.rs
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

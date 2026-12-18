@@ -1,0 +1,35 @@
+id: RF-001
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs and tests were not consulted for this feature
+derived_code: none
+destination_paths:
+  - crates/rustflow-dag/src/value.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/src/diagnostic.rs
+  - crates/rustflow-dag/src/yaml.rs
+  - crates/rustflow-dag/tests/rf001_schema.rs
+  - crates/rustflow-dag/tests/rf001_yaml.rs
+dependencies:
+  - name: yaml-rust2
+    version: "0.13"
+    spdx: MIT OR Apache-2.0
+    use: unmodified crates.io dependency, event parser only; no code copied
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

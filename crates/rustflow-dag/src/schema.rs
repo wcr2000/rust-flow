@@ -1,0 +1,567 @@
+//! RF-001: the v1 pipeline schema and its decoder.
+
+use std::borrow::Borrow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use crate::diagnostic::{Diagnostic, DiagnosticKind as K, Diagnostics};
+use crate::value::Value;
+
+/// The only schema version this crate understands.
+pub const SCHEMA_VERSION: i64 = 1;
+/// Maximum length of a pipeline name or task ID.
+pub const MAX_ID_LEN: usize = 128;
+/// Upper bound for `max_attempts`.
+pub const MAX_ATTEMPTS_LIMIT: u32 = 100;
+
+/// A validated task identifier.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TaskId(String);
+
+impl TaskId {
+    /// Parse an identifier, returning `None` if it breaks the identifier rules.
+    pub fn parse(s: &str) -> Option<Self> {
+        is_identifier(s).then(|| Self(s.to_owned()))
+    }
+
+    /// The identifier as a string slice.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for TaskId {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for TaskId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// An environment variable value for a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EnvValue {
+    /// A literal, non-secret value written in the pipeline.
+    Literal(String),
+    /// Read from the named variable of the runner's environment at execution time.
+    FromEnv(String),
+}
+
+/// One task of a pipeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSpec {
+    /// Program and arguments (argv). Never interpreted by a shell.
+    pub command: Vec<String>,
+    /// Tasks that must succeed before this one is eligible.
+    pub depends_on: Vec<TaskId>,
+    /// Per-attempt timeout in seconds.
+    pub timeout_seconds: Option<u64>,
+    /// Maximum number of attempts, including the first.
+    pub max_attempts: Option<u32>,
+    /// Environment variables to set for the task.
+    pub env: BTreeMap<String, EnvValue>,
+}
+
+/// A decoded, schema-valid pipeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipelineSpec {
+    /// Schema version (always 1).
+    pub version: u32,
+    /// Pipeline name.
+    pub name: String,
+    /// Cron expression, not yet interpreted (RF-006).
+    pub schedule: Option<String>,
+    /// IANA timezone name, not yet interpreted (RF-006).
+    pub timezone: Option<String>,
+    /// Tasks keyed by ID, ordered by ID.
+    pub tasks: BTreeMap<TaskId, TaskSpec>,
+}
+
+/// Decode a document tree into a [`PipelineSpec`], collecting every problem.
+pub fn decode(value: &Value) -> Result<PipelineSpec, Diagnostics> {
+    let mut d = Decoder::default();
+    let spec = d.pipeline(value);
+    match spec {
+        Some(spec) if d.diags.is_empty() => Ok(spec),
+        _ => Err(Diagnostics::from_vec(d.diags)),
+    }
+}
+
+const TOP_FIELDS: &[&str] = &["version", "name", "schedule", "timezone", "tasks"];
+const TASK_FIELDS: &[&str] = &[
+    "command",
+    "depends_on",
+    "timeout_seconds",
+    "max_attempts",
+    "env",
+];
+const ENV_REF_FIELDS: &[&str] = &["from_env"];
+
+fn is_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    s.len() <= MAX_ID_LEN
+        && (first.is_ascii_alphanumeric() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn is_env_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn join(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{path}.{key}")
+    }
+}
+
+fn index(path: &str, i: usize) -> String {
+    format!("{path}[{i}]")
+}
+
+#[derive(Default)]
+struct Decoder {
+    diags: Vec<Diagnostic>,
+}
+
+impl Decoder {
+    fn push(&mut self, kind: K, path: impl Into<String>, message: String) {
+        self.diags.push(Diagnostic::new(kind, path, message));
+    }
+
+    fn wrong_type(&mut self, path: &str, expected: &str, got: &Value) {
+        let hint = match got {
+            Value::Int(_) | Value::Float(_) | Value::Bool(_) if expected.contains("string") => {
+                " (quote the value to make it a string)"
+            }
+            _ => "",
+        };
+        self.push(
+            K::InvalidType,
+            path,
+            format!("expected {expected}, found {}{hint}", got.type_name()),
+        );
+    }
+
+    /// Check a mapping's keys: report unknown and duplicate keys, keep the first
+    /// occurrence of each allowed key.
+    fn fields<'v>(
+        &mut self,
+        entries: &'v [(String, Value)],
+        path: &str,
+        allowed: &[&str],
+    ) -> BTreeMap<&'v str, &'v Value> {
+        let mut out = BTreeMap::new();
+        for (key, value) in entries {
+            let p = join(path, key);
+            if !allowed.contains(&key.as_str()) {
+                self.push(
+                    K::UnknownField,
+                    p,
+                    format!(
+                        "unknown field `{key}`; expected one of: {}",
+                        allowed.join(", ")
+                    ),
+                );
+            } else if out.contains_key(key.as_str()) {
+                self.push(
+                    K::DuplicateKey,
+                    p,
+                    format!("`{key}` is given more than once"),
+                );
+            } else {
+                out.insert(key.as_str(), value);
+            }
+        }
+        out
+    }
+
+    fn required<'v>(
+        &mut self,
+        fields: &BTreeMap<&str, &'v Value>,
+        path: &str,
+        key: &str,
+    ) -> Option<&'v Value> {
+        let v = fields.get(key).copied();
+        if v.is_none() {
+            self.push(
+                K::MissingField,
+                join(path, key),
+                format!("missing required field `{key}`"),
+            );
+        }
+        v
+    }
+
+    fn non_blank_string(&mut self, v: &Value, path: &str) -> Option<String> {
+        match v {
+            Value::Str(s) if s.trim().is_empty() => {
+                self.push(K::InvalidValue, path, "must not be blank".into());
+                None
+            }
+            Value::Str(s) => Some(s.clone()),
+            other => {
+                self.wrong_type(path, "a string", other);
+                None
+            }
+        }
+    }
+
+    fn int_in_range(&mut self, v: &Value, path: &str, min: i64, max: i64) -> Option<i64> {
+        match v {
+            Value::Int(n) if (min..=max).contains(n) => Some(*n),
+            Value::Int(n) => {
+                let range = if max == i64::MAX {
+                    format!("at least {min}")
+                } else {
+                    format!("between {min} and {max}")
+                };
+                self.push(K::InvalidValue, path, format!("must be {range}, found {n}"));
+                None
+            }
+            other => {
+                self.wrong_type(path, "an integer", other);
+                None
+            }
+        }
+    }
+
+    fn pipeline(&mut self, root: &Value) -> Option<PipelineSpec> {
+        let Value::Map(entries) = root else {
+            self.wrong_type("", "a mapping", root);
+            return None;
+        };
+        let f = self.fields(entries, "", TOP_FIELDS);
+
+        let version = match self.required(&f, "", "version") {
+            Some(Value::Int(SCHEMA_VERSION)) => Some(1u32),
+            Some(Value::Int(n)) => {
+                self.push(
+                    K::UnsupportedVersion,
+                    "version",
+                    format!("schema version {n} is not supported; this build supports version {SCHEMA_VERSION}"),
+                );
+                None
+            }
+            Some(other) => {
+                self.wrong_type("version", "an integer", other);
+                None
+            }
+            None => None,
+        };
+
+        let name = self.required(&f, "", "name").and_then(|v| {
+            let s = self.non_blank_string(v, "name")?;
+            if is_identifier(&s) {
+                Some(s)
+            } else {
+                self.push(K::InvalidValue, "name", identifier_rule(&s));
+                None
+            }
+        });
+
+        let schedule = f
+            .get("schedule")
+            .map(|v| self.non_blank_string(v, "schedule"));
+        let timezone = f
+            .get("timezone")
+            .map(|v| self.non_blank_string(v, "timezone"));
+
+        let tasks = self.required(&f, "", "tasks").and_then(|v| self.tasks(v));
+
+        Some(PipelineSpec {
+            version: version?,
+            name: name?,
+            schedule: schedule.flatten(),
+            timezone: timezone.flatten(),
+            tasks: tasks?,
+        })
+    }
+
+    fn tasks(&mut self, v: &Value) -> Option<BTreeMap<TaskId, TaskSpec>> {
+        let Value::Map(entries) = v else {
+            self.wrong_type("tasks", "a mapping of task IDs to tasks", v);
+            return None;
+        };
+        if entries.is_empty() {
+            self.push(
+                K::InvalidValue,
+                "tasks",
+                "must define at least one task".into(),
+            );
+            return None;
+        }
+
+        // Task IDs that were declared with a valid name, even if the body is
+        // invalid. Dependencies on these are not reported as dangling.
+        let mut declared: BTreeSet<&str> = BTreeSet::new();
+        let mut decoded: BTreeMap<TaskId, TaskSpec> = BTreeMap::new();
+        // The first `depends_on` of every task with a valid ID, decoded or not,
+        // so a dangling dependency is reported even when other fields fail.
+        let mut raw_deps: Vec<(String, &Value)> = Vec::new();
+        let mut ok = true;
+
+        for (key, body) in entries {
+            let path = join("tasks", key);
+            if declared.contains(key.as_str()) {
+                self.push(
+                    K::DuplicateTaskId,
+                    path,
+                    format!("task ID `{key}` is defined more than once"),
+                );
+                ok = false;
+                continue;
+            }
+            let Some(id) = TaskId::parse(key) else {
+                self.push(K::InvalidValue, path, identifier_rule(key));
+                ok = false;
+                continue;
+            };
+            declared.insert(key.as_str());
+            let first_deps = match body {
+                Value::Map(fields) => fields.iter().find(|(k, _)| k == "depends_on"),
+                _ => None,
+            };
+            if let Some((_, deps)) = first_deps {
+                raw_deps.push((join(&path, "depends_on"), deps));
+            }
+            match self.task(body, &path) {
+                Some(spec) => {
+                    decoded.insert(id, spec);
+                }
+                None => ok = false,
+            }
+        }
+
+        for (path, deps) in raw_deps {
+            let Value::Seq(items) = deps else { continue };
+            for (i, item) in items.iter().enumerate() {
+                let Value::Str(dep) = item else { continue };
+                if TaskId::parse(dep).is_some() && !declared.contains(dep.as_str()) {
+                    self.push(
+                        K::DanglingDependency,
+                        index(&path, i),
+                        format!("depends on `{dep}`, which is not a task in this pipeline"),
+                    );
+                    ok = false;
+                }
+            }
+        }
+
+        ok.then_some(decoded)
+    }
+
+    fn task(&mut self, v: &Value, path: &str) -> Option<TaskSpec> {
+        let Value::Map(entries) = v else {
+            self.wrong_type(path, "a mapping", v);
+            return None;
+        };
+        let errors_before = self.diags.len();
+        let f = self.fields(entries, path, TASK_FIELDS);
+
+        let command = self
+            .required(&f, path, "command")
+            .and_then(|v| self.command(v, &join(path, "command")));
+        let depends_on = f
+            .get("depends_on")
+            .map(|v| self.depends_on(v, &join(path, "depends_on")))
+            .unwrap_or(Some(Vec::new()));
+        let timeout_seconds = f.get("timeout_seconds").map(|v| {
+            self.int_in_range(v, &join(path, "timeout_seconds"), 1, i64::MAX)
+                .map(|n| n as u64)
+        });
+        let max_attempts = f.get("max_attempts").map(|v| {
+            self.int_in_range(
+                v,
+                &join(path, "max_attempts"),
+                1,
+                i64::from(MAX_ATTEMPTS_LIMIT),
+            )
+            .map(|n| n as u32)
+        });
+        let env = f
+            .get("env")
+            .map(|v| self.env(v, &join(path, "env")))
+            .unwrap_or(Some(BTreeMap::new()));
+
+        if self.diags.len() != errors_before {
+            return None;
+        }
+        Some(TaskSpec {
+            command: command?,
+            depends_on: depends_on?,
+            timeout_seconds: timeout_seconds.flatten(),
+            max_attempts: max_attempts.flatten(),
+            env: env?,
+        })
+    }
+
+    fn command(&mut self, v: &Value, path: &str) -> Option<Vec<String>> {
+        let Value::Seq(items) = v else {
+            self.wrong_type(
+                path,
+                "a sequence of strings (argv), e.g. [\"python\", \"etl.py\"]",
+                v,
+            );
+            return None;
+        };
+        if items.is_empty() {
+            self.push(
+                K::InvalidValue,
+                path,
+                "must contain at least the program to run".into(),
+            );
+            return None;
+        }
+        let mut argv = Vec::with_capacity(items.len());
+        let mut ok = true;
+        for (i, item) in items.iter().enumerate() {
+            let p = index(path, i);
+            match item {
+                Value::Str(s) if i == 0 && s.is_empty() => {
+                    self.push(K::InvalidValue, p, "program must not be empty".into());
+                    ok = false;
+                }
+                Value::Str(s) if s.contains('\0') => {
+                    self.push(K::InvalidValue, p, "must not contain NUL bytes".into());
+                    ok = false;
+                }
+                Value::Str(s) => argv.push(s.clone()),
+                other => {
+                    self.wrong_type(&p, "a string", other);
+                    ok = false;
+                }
+            }
+        }
+        ok.then_some(argv)
+    }
+
+    fn depends_on(&mut self, v: &Value, path: &str) -> Option<Vec<TaskId>> {
+        let Value::Seq(items) = v else {
+            self.wrong_type(path, "a sequence of task IDs", v);
+            return None;
+        };
+        let mut out: Vec<TaskId> = Vec::with_capacity(items.len());
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        let mut ok = true;
+        for (i, item) in items.iter().enumerate() {
+            let p = index(path, i);
+            match item {
+                Value::Str(s) => match TaskId::parse(s) {
+                    Some(_) if !seen.insert(s.as_str()) => {
+                        self.push(
+                            K::DuplicateDependency,
+                            p,
+                            format!("`{s}` is listed more than once"),
+                        );
+                        ok = false;
+                    }
+                    Some(id) => out.push(id),
+                    None => {
+                        self.push(K::InvalidValue, p, identifier_rule(s));
+                        ok = false;
+                    }
+                },
+                other => {
+                    self.wrong_type(&p, "a task ID string", other);
+                    ok = false;
+                }
+            }
+        }
+        ok.then_some(out)
+    }
+
+    fn env(&mut self, v: &Value, path: &str) -> Option<BTreeMap<String, EnvValue>> {
+        let Value::Map(entries) = v else {
+            self.wrong_type(path, "a mapping of variable names to values", v);
+            return None;
+        };
+        let mut out = BTreeMap::new();
+        let mut ok = true;
+        for (name, value) in entries {
+            let p = join(path, name);
+            if out.contains_key(name) {
+                self.push(
+                    K::DuplicateKey,
+                    p,
+                    format!("`{name}` is given more than once"),
+                );
+                ok = false;
+                continue;
+            }
+            if !is_env_name(name) {
+                self.push(
+                    K::InvalidValue,
+                    p,
+                    format!(
+                        "`{name}` is not a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)"
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+            let parsed = match value {
+                Value::Str(s) if s.contains('\0') => {
+                    self.push(K::InvalidValue, p, "must not contain NUL bytes".into());
+                    None
+                }
+                Value::Str(s) => Some(EnvValue::Literal(s.clone())),
+                Value::Map(fields) => self.env_ref(fields, &p),
+                other => {
+                    self.wrong_type(&p, "a string or a `from_env` reference", other);
+                    None
+                }
+            };
+            match parsed {
+                Some(e) => {
+                    out.insert(name.clone(), e);
+                }
+                None => ok = false,
+            }
+        }
+        ok.then_some(out)
+    }
+
+    fn env_ref(&mut self, entries: &[(String, Value)], path: &str) -> Option<EnvValue> {
+        let errors_before = self.diags.len();
+        let f = self.fields(entries, path, ENV_REF_FIELDS);
+        let source = self.required(&f, path, "from_env").and_then(|v| {
+            let p = join(path, "from_env");
+            match v {
+                Value::Str(s) if is_env_name(s) => Some(s.clone()),
+                Value::Str(s) => {
+                    self.push(
+                        K::InvalidValue,
+                        p,
+                        format!("`{s}` is not a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)"),
+                    );
+                    None
+                }
+                other => {
+                    self.wrong_type(&p, "a string", other);
+                    None
+                }
+            }
+        });
+        if self.diags.len() != errors_before {
+            return None;
+        }
+        source.map(EnvValue::FromEnv)
+    }
+}
+
+fn identifier_rule(s: &str) -> String {
+    format!(
+        "`{s}` is not a valid identifier: use 1-{MAX_ID_LEN} characters of A-Z, a-z, 0-9, `_`, `-` or `.`, starting with a letter, digit or `_`"
+    )
+}
