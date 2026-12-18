@@ -1,0 +1,14 @@
+RustFlow
+Copyright 2026 The RustFlow Authors
+
+This product includes software developed by the RustFlow project contributors
+and is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+RustFlow is an independent project. It is not affiliated with or endorsed by
+the Apache Software Foundation. "Apache", "Apache Airflow" and "Airflow" are
+trademarks of the Apache Software Foundation and are used here only to refer
+factually to that project.
+
+At this time no source code from Apache Airflow is included in this
+repository. Any upstream material added later will be recorded under
+legal/provenance/ and attributed here as its license requires.

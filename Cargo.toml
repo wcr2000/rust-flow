@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/rustflow-core",
+    "crates/rustflow-dag",
+    "crates/rustflow-storage",
+    "crates/rustflow-scheduler",
+    "crates/rustflow-executor",
+    "crates/rustflow-api",
+    "crates/rustflow-cli",
+    "crates/rustflow-observability",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/ferrunox/rustflow"
+authors = ["The RustFlow Authors"]
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
