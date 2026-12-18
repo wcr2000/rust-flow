@@ -47,7 +47,11 @@ fn req(method: &str, target: &str, headers: &[(&str, &str)]) -> Request {
 }
 
 fn authed(method: &str, target: &str) -> Request {
-    req(method, target, &[("Authorization", &format!("Bearer {TOKEN}"))])
+    req(
+        method,
+        target,
+        &[("Authorization", &format!("Bearer {TOKEN}"))],
+    )
 }
 
 fn call(s: &ApiState, r: &Request) -> Response {
@@ -64,7 +68,10 @@ fn header<'a>(r: &'a Response, name: &str) -> Option<&'a str> {
 fn error_code(r: &Response) -> String {
     // {"error":{"code":"…","message":"…","request_id":"…"}}
     let body = &r.body;
-    assert!(body.starts_with("{\"error\":{\"code\":\""), "not a typed error: {body}");
+    assert!(
+        body.starts_with("{\"error\":{\"code\":\""),
+        "not a typed error: {body}"
+    );
     assert!(body.contains("\"message\":\""), "{body}");
     assert!(body.contains("\"request_id\":\""), "{body}");
     let rest = &body["{\"error\":{\"code\":\"".len()..];
@@ -85,7 +92,10 @@ fn create_run(s: &ApiState, workflow: &str, key: Option<&str>) -> Response {
     if let Some(k) = key {
         h.push(("Idempotency-Key", k));
     }
-    call(s, &req("POST", &format!("/api/v1/workflows/{workflow}/runs"), &h))
+    call(
+        s,
+        &req("POST", &format!("/api/v1/workflows/{workflow}/runs"), &h),
+    )
 }
 
 // ---- A2: versioned paths and typed errors ----
@@ -104,7 +114,13 @@ fn health_endpoints_need_no_token() {
 #[test]
 fn unknown_paths_and_versions_are_typed_404s() {
     let s = state();
-    for path in ["/api/v2/workflows", "/api/v1/nothing", "/", "/api/v1", "/api/v1/runs/x/y/z"] {
+    for path in [
+        "/api/v2/workflows",
+        "/api/v1/nothing",
+        "/",
+        "/api/v1",
+        "/api/v1/runs/x/y/z",
+    ] {
         let r = call(&s, &authed("GET", path));
         assert_eq!(r.status, 404, "{path}");
         assert_eq!(error_code(&r), "not_found");
@@ -115,7 +131,10 @@ fn unknown_paths_and_versions_are_typed_404s() {
 fn wrong_method_is_405_with_allow() {
     let s = state();
     let r = call(&s, &authed("DELETE", "/api/v1/workflows"));
-    assert_eq!((r.status, error_code(&r).as_str()), (405, "method_not_allowed"));
+    assert_eq!(
+        (r.status, error_code(&r).as_str()),
+        (405, "method_not_allowed")
+    );
     assert_eq!(header(&r, "Allow"), Some("GET"));
     let r = call(&s, &authed("GET", "/api/v1/workflows/etl/runs"));
     assert_eq!(r.status, 405);
@@ -137,7 +156,11 @@ fn unsafe_characters_in_paths_and_queries_are_400() {
         "/api/v1/runs?bogus=1",
     ] {
         let r = call(&s, &authed("GET", target));
-        assert_eq!((r.status, error_code(&r).as_str()), (400, "invalid_request"), "{target}");
+        assert_eq!(
+            (r.status, error_code(&r).as_str()),
+            (400, "invalid_request"),
+            "{target}"
+        );
     }
 }
 
@@ -147,13 +170,21 @@ fn request_ids_are_echoed_when_safe_and_generated_otherwise() {
     let auth = format!("Bearer {TOKEN}");
     let r = call(
         &s,
-        &req("GET", "/api/v1/runs/missing", &[("Authorization", &auth), ("X-Request-Id", "abc-123")]),
+        &req(
+            "GET",
+            "/api/v1/runs/missing",
+            &[("Authorization", &auth), ("X-Request-Id", "abc-123")],
+        ),
     );
     assert_eq!(header(&r, "X-Request-Id"), Some("abc-123"));
     assert_eq!(field(&r.body, "request_id").as_deref(), Some("abc-123"));
     let r = call(
         &s,
-        &req("GET", "/api/v1/runs/missing", &[("Authorization", &auth), ("X-Request-Id", "bad id\"x")]),
+        &req(
+            "GET",
+            "/api/v1/runs/missing",
+            &[("Authorization", &auth), ("X-Request-Id", "bad id\"x")],
+        ),
     );
     let id = header(&r, "X-Request-Id").unwrap();
     assert!(!id.is_empty() && id != "bad id\"x");
@@ -177,7 +208,11 @@ fn not_found_resources_are_typed() {
         ("POST", "/api/v1/runs/missing/tasks/a/retry"),
     ] {
         let r = call(&s, &authed(m, p));
-        assert_eq!((r.status, error_code(&r).as_str()), (404, "not_found"), "{m} {p}");
+        assert_eq!(
+            (r.status, error_code(&r).as_str()),
+            (404, "not_found"),
+            "{m} {p}"
+        );
     }
 }
 
@@ -202,7 +237,10 @@ fn internal_errors_do_not_leak_details_and_ready_reports_a_broken_store() {
     assert!(!r.body.to_lowercase().contains("sqlite"), "{}", r.body);
     assert!(!r.body.contains("no such table"), "{}", r.body);
     // Liveness does not depend on the store.
-    assert_eq!(call(&s, &req("GET", "/api/v1/health/live", &[])).status, 200);
+    assert_eq!(
+        call(&s, &req("GET", "/api/v1/health/live", &[])).status,
+        200
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -267,10 +305,16 @@ fn auth_is_checked_before_routing() {
 fn bearer_scheme_is_case_insensitive_and_token_is_exact() {
     let s = state();
     let lower = format!("bearer {TOKEN}");
-    let r = call(&s, &req("GET", "/api/v1/workflows", &[("authorization", &lower)]));
+    let r = call(
+        &s,
+        &req("GET", "/api/v1/workflows", &[("authorization", &lower)]),
+    );
     assert_eq!(r.status, 200);
     let padded = format!("Bearer  {TOKEN} ");
-    let r = call(&s, &req("GET", "/api/v1/workflows", &[("Authorization", &padded)]));
+    let r = call(
+        &s,
+        &req("GET", "/api/v1/workflows", &[("Authorization", &padded)]),
+    );
     assert_eq!(r.status, 401, "extra spaces are not the token");
 }
 
@@ -317,7 +361,10 @@ fn manual_runs_are_idempotent_by_key() {
     let r = create_run(&s, "etl", Some("nightly-fix-1"));
     assert_eq!(r.status, 201, "{}", r.body);
     let id = field(&r.body, "run_id").unwrap();
-    assert_eq!(field(&r.body, "run_key").as_deref(), Some("manual:nightly-fix-1"));
+    assert_eq!(
+        field(&r.body, "run_key").as_deref(),
+        Some("manual:nightly-fix-1")
+    );
     assert_eq!(field(&r.body, "trigger").as_deref(), Some("manual"));
     assert_eq!(field(&r.body, "state").as_deref(), Some("queued"));
     let again = create_run(&s, "etl", Some("nightly-fix-1"));
@@ -327,7 +374,10 @@ fn manual_runs_are_idempotent_by_key() {
     assert_eq!(other.status, 201);
     assert_ne!(field(&other.body, "run_id"), Some(id));
     let bad = create_run(&s, "etl", Some("has space"));
-    assert_eq!((bad.status, error_code(&bad).as_str()), (400, "invalid_request"));
+    assert_eq!(
+        (bad.status, error_code(&bad).as_str()),
+        (400, "invalid_request")
+    );
     let long = "k".repeat(200);
     let bad = create_run(&s, "etl", Some(&long));
     assert_eq!(bad.status, 400);
@@ -353,11 +403,15 @@ fn an_invalid_loaded_pipeline_is_422() {
     let mut w = BTreeMap::new();
     w.insert(
         "broken".to_owned(),
-        "version: 1\nname: broken\ntasks:\n  a:\n    command: [x]\n    depends_on: [a]\n".to_owned(),
+        "version: 1\nname: broken\ntasks:\n  a:\n    command: [x]\n    depends_on: [a]\n"
+            .to_owned(),
     );
     s.set_workflows(w);
     let r = create_run(&s, "broken", None);
-    assert_eq!((r.status, error_code(&r).as_str()), (422, "invalid_pipeline"));
+    assert_eq!(
+        (r.status, error_code(&r).as_str()),
+        (422, "invalid_pipeline")
+    );
 }
 
 #[test]
@@ -370,7 +424,10 @@ fn runs_can_be_read_listed_and_canceled() {
     assert_eq!(field(&r.body, "workflow").as_deref(), Some("etl"));
     assert!(r.body.contains("\"cancel_requested\":false"));
     assert!(r.body.contains("\"started_at\":null"));
-    assert!(r.body.contains(&format!("\"created_at\":\"{}\"", T0.to_rfc3339())));
+    assert!(
+        r.body
+            .contains(&format!("\"created_at\":\"{}\"", T0.to_rfc3339()))
+    );
 
     let all = call(&s, &authed("GET", "/api/v1/runs"));
     assert_eq!(all.body.matches("\"run_id\"").count(), 2);
@@ -414,11 +471,23 @@ fn review_run(s: &ApiState) -> (String, i64) {
     let id = field(&create_run(s, "adhoc", Some("rv")).body, "run_id").unwrap();
     s.with_store(|st| {
         tick(st, T0).unwrap();
-        let c = st.claim(&id, "only", "w1", UnixMillis(T0.0 + 30_000), T0).unwrap();
-        st.append_log(c.attempt_id, LogStream::Stdout, b"line one\n", T0).unwrap();
-        st.append_log(c.attempt_id, LogStream::Stderr, b"bad \xff byte\n", T0).unwrap();
-        st.append_log(c.attempt_id, LogStream::Stdout, b"line \"three\"\n", T0).unwrap();
-        record_result(st, c.attempt_id, c.fence, &AttemptEnd::Unknown("lost".into()), T0).unwrap();
+        let c = st
+            .claim(&id, "only", "w1", UnixMillis(T0.0 + 30_000), T0)
+            .unwrap();
+        st.append_log(c.attempt_id, LogStream::Stdout, b"line one\n", T0)
+            .unwrap();
+        st.append_log(c.attempt_id, LogStream::Stderr, b"bad \xff byte\n", T0)
+            .unwrap();
+        st.append_log(c.attempt_id, LogStream::Stdout, b"line \"three\"\n", T0)
+            .unwrap();
+        record_result(
+            st,
+            c.attempt_id,
+            c.fence,
+            &AttemptEnd::Unknown("lost".into()),
+            T0,
+        )
+        .unwrap();
         tick(st, T0).unwrap();
         (id.clone(), c.attempt_id)
     })
@@ -429,19 +498,34 @@ fn operator_decisions_on_review_tasks() {
     let s = state();
     let (id, _) = review_run(&s);
     // max_attempts is 1, so retry is refused.
-    let r = call(&s, &authed("POST", &format!("/api/v1/runs/{id}/tasks/only/retry")));
+    let r = call(
+        &s,
+        &authed("POST", &format!("/api/v1/runs/{id}/tasks/only/retry")),
+    );
     assert_eq!((r.status, error_code(&r).as_str()), (409, "conflict"));
     assert!(r.body.contains("attempt"), "{}", r.body);
-    let r = call(&s, &authed("POST", &format!("/api/v1/runs/{id}/tasks/only/mark-succeeded")));
+    let r = call(
+        &s,
+        &authed(
+            "POST",
+            &format!("/api/v1/runs/{id}/tasks/only/mark-succeeded"),
+        ),
+    );
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(field(&r.body, "state").as_deref(), Some("succeeded"));
     assert_eq!(
         s.with_store(|st| st.task(&id, "only").unwrap().unwrap().state),
         TaskState::Succeeded
     );
-    let r = call(&s, &authed("POST", &format!("/api/v1/runs/{id}/tasks/only/mark-failed")));
+    let r = call(
+        &s,
+        &authed("POST", &format!("/api/v1/runs/{id}/tasks/only/mark-failed")),
+    );
     assert_eq!(r.status, 409);
-    let r = call(&s, &authed("POST", &format!("/api/v1/runs/{id}/tasks/nope/mark-failed")));
+    let r = call(
+        &s,
+        &authed("POST", &format!("/api/v1/runs/{id}/tasks/nope/mark-failed")),
+    );
     assert_eq!(r.status, 404);
 }
 
@@ -449,7 +533,10 @@ fn operator_decisions_on_review_tasks() {
 fn logs_page_by_sequence_and_escape_text() {
     let s = state();
     let (_, attempt) = review_run(&s);
-    let r = call(&s, &authed("GET", &format!("/api/v1/attempts/{attempt}/logs")));
+    let r = call(
+        &s,
+        &authed("GET", &format!("/api/v1/attempts/{attempt}/logs")),
+    );
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(r.body.contains(&format!("\"attempt_id\":{attempt}")));
     assert!(r.body.contains("{\"seq\":0,\"stream\":\"stdout\""));
@@ -457,11 +544,20 @@ fn logs_page_by_sequence_and_escape_text() {
     assert!(r.body.contains("\"text\":\"bad \u{fffd} byte\\n\""));
     assert!(r.body.contains("\"text\":\"line \\\"three\\\"\\n\""));
     assert!(r.body.ends_with("\"next\":2}"));
-    let r = call(&s, &authed("GET", &format!("/api/v1/attempts/{attempt}/logs?after=0&limit=1")));
+    let r = call(
+        &s,
+        &authed(
+            "GET",
+            &format!("/api/v1/attempts/{attempt}/logs?after=0&limit=1"),
+        ),
+    );
     assert_eq!(r.body.matches("\"seq\"").count(), 1);
     assert!(r.body.contains("{\"seq\":1,"));
     assert!(r.body.ends_with("\"next\":1}"));
-    let r = call(&s, &authed("GET", &format!("/api/v1/attempts/{attempt}/logs?after=2")));
+    let r = call(
+        &s,
+        &authed("GET", &format!("/api/v1/attempts/{attempt}/logs?after=2")),
+    );
     assert!(r.body.contains("\"chunks\":[]"));
     assert!(r.body.ends_with("\"next\":null}"));
 }
@@ -474,7 +570,14 @@ fn loopback_addresses_are_allowed_by_default_and_others_refused() {
         let addr: SocketAddr = a.parse().unwrap();
         assert!(check_bind(addr, false).is_ok(), "{a}");
     }
-    for a in ["0.0.0.0:8080", "192.168.1.10:8080", "10.0.0.1:1", "[::]:8080", "[fe80::1]:80", "[::ffff:127.0.0.1]:80"] {
+    for a in [
+        "0.0.0.0:8080",
+        "192.168.1.10:8080",
+        "10.0.0.1:1",
+        "[::]:8080",
+        "[fe80::1]:80",
+        "[::ffff:127.0.0.1]:80",
+    ] {
         let addr: SocketAddr = a.parse().unwrap();
         match check_bind(addr, false) {
             Err(BindError::NotLoopback(got)) => assert_eq!(got, addr),
@@ -528,27 +631,41 @@ fn the_server_answers_over_tcp_and_enforces_limits() {
         format!("POST /api/v1/workflows/etl/runs HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: 0\r\n\r\n").as_bytes(),
     );
     assert!(auth.starts_with("HTTP/1.1 201 Created\r\n"), "{auth}");
-    let noauth = raw(addr, b"POST /api/v1/workflows/etl/runs HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
-    assert!(noauth.starts_with("HTTP/1.1 401 Unauthorized\r\n"), "{noauth}");
+    let noauth = raw(
+        addr,
+        b"POST /api/v1/workflows/etl/runs HTTP/1.1\r\nContent-Length: 0\r\n\r\n",
+    );
+    assert!(
+        noauth.starts_with("HTTP/1.1 401 Unauthorized\r\n"),
+        "{noauth}"
+    );
 
-    let big_head = format!("GET /api/v1/health/live HTTP/1.1\r\nX-Big: {}\r\n\r\n", "a".repeat(20_000));
+    let big_head = format!(
+        "GET /api/v1/health/live HTTP/1.1\r\nX-Big: {}\r\n\r\n",
+        "a".repeat(20_000)
+    );
     assert!(raw(addr, big_head.as_bytes()).starts_with("HTTP/1.1 413 "));
     let big_body = format!(
         "POST /api/v1/runs/x/cancel HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: {}\r\n\r\n",
         2 * 1024 * 1024
     );
     assert!(raw(addr, big_body.as_bytes()).starts_with("HTTP/1.1 413 "));
-    let chunked = raw(addr, b"POST /api/v1/runs/x/cancel HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n");
+    let chunked = raw(
+        addr,
+        b"POST /api/v1/runs/x/cancel HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    );
     assert!(chunked.starts_with("HTTP/1.1 400 "), "{chunked}");
     let garbage = raw(addr, b"HELLO\r\n\r\n");
     assert!(garbage.starts_with("HTTP/1.1 400 "), "{garbage}");
 
     stop.store(true, Ordering::SeqCst);
     handle.join().unwrap();
-    assert!(TcpStream::connect(addr).is_err() || {
-        // The listener may linger briefly on some systems; a request must not be served.
-        raw(addr, b"GET /api/v1/health/live HTTP/1.1\r\n\r\n").is_empty()
-    });
+    assert!(
+        TcpStream::connect(addr).is_err() || {
+            // The listener may linger briefly on some systems; a request must not be served.
+            raw(addr, b"GET /api/v1/health/live HTTP/1.1\r\n\r\n").is_empty()
+        }
+    );
 }
 
 #[test]
@@ -558,7 +675,11 @@ fn request_parsing_reads_method_target_headers_and_discards_the_body() {
     let r = parse_request(&mut input).unwrap();
     assert_eq!(r.method, "POST");
     assert_eq!(r.target, "/api/v1/runs/a/cancel?x=1");
-    assert!(r.headers.iter().any(|(k, v)| k == "X-Two" && v == "spaced value"));
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k == "X-Two" && v == "spaced value")
+    );
     assert_eq!(input, b"EXTRA", "exactly the body was consumed");
     for bad in [
         &b"GET /x HTTP/1.0\r\n\r\n"[..],
@@ -569,6 +690,10 @@ fn request_parsing_reads_method_target_headers_and_discards_the_body() {
         b"GET /x HTTP/1.1\r\n",
     ] {
         let mut b = bad;
-        assert!(parse_request(&mut b).is_err(), "{}", String::from_utf8_lossy(bad));
+        assert!(
+            parse_request(&mut b).is_err(),
+            "{}",
+            String::from_utf8_lossy(bad)
+        );
     }
 }

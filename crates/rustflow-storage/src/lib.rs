@@ -1,4 +1,5 @@
-//! SQLite run persistence (RF-003) and schedule state (RF-006).
+//! SQLite run persistence (RF-003), schedule state (RF-006) and captured
+//! task output (RF-007).
 //!
 //! A [`Store`] wraps one SQLite connection. Open one per thread; SQLite
 //! serialises writers across connections and processes. Every write that must
@@ -6,6 +7,7 @@
 //! `specs/RF-003-run-persistence.md` and `docs/adr/ADR-002-sqlite-state-and-claims.md`.
 
 mod error;
+mod logs;
 mod migrations;
 mod schedule;
 
@@ -17,6 +19,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis, new_run_id};
 
 pub use error::StoreError;
+pub use logs::{LOG_CHUNK_BYTES, LogChunk, LogStream};
 pub use migrations::LATEST_SCHEMA_VERSION;
 pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 

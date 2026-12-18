@@ -36,7 +36,8 @@ is; RustFlow does not change its permissions.
 Exit codes: `0` success, `1` the operation ran but did not succeed (invalid
 pipeline, failed or canceled run, run not found, refused change), `2` usage
 error or refused configuration (unknown command or option, missing or
-malformed argument, unsafe bind address, missing or weak API token). Messages go to standard error; results go to standard output.
+malformed argument, unsafe bind address, missing or weak API token).
+Messages go to standard error; results go to standard output.
 `rustflow --version` and `rustflow help` / `--help` print and exit `0`.
 
 | Command | Behavior |
@@ -126,8 +127,10 @@ Authentication is checked before routing, so an unknown path without a
 token is 401, not 404.
 
 The token comes from, in order: `--token-file FILE` (contents, surrounding
-whitespace removed), the `RUSTFLOW_API_TOKEN` environment variable, or
-`STATE_DIR/api-token`, which is created with 32 random bytes from
+whitespace removed), the `RUSTFLOW_API_TOKEN` environment variable (when
+set, even to an empty value, which is then refused), or
+`STATE_DIR/api-token` (surrounding whitespace removed), which is created
+with 32 random bytes from
 `/dev/urandom` (hex) and mode `0600` when missing. A token shorter than 32
 characters, or one with characters outside printable ASCII, is refused and
 the server does not start. The server prints where the token came from,

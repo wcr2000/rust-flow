@@ -50,7 +50,9 @@ impl Drop for TempDir {
 
 fn cmd(args: &[&str]) -> Command {
     let mut c = Command::new(BIN);
-    c.args(args).env_remove("RUSTFLOW_HOME").env_remove("RUSTFLOW_API_TOKEN");
+    c.args(args)
+        .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_API_TOKEN");
     c
 }
 
@@ -116,7 +118,8 @@ fn signal(child: &Child, sig: &str) {
 }
 
 const OK: &str = "version: 1\nname: hello\ntasks:\n  greet:\n    command: [sh, -c, 'echo hello from greet']\n  after:\n    command: [sh, -c, 'echo done >&2']\n    depends_on: [greet]\n";
-const FAIL: &str = "version: 1\nname: broken_run\ntasks:\n  bad:\n    command: [sh, -c, 'exit 7']\n";
+const FAIL: &str =
+    "version: 1\nname: broken_run\ntasks:\n  bad:\n    command: [sh, -c, 'exit 7']\n";
 const SLOW: &str = "version: 1\nname: slow\ntasks:\n  wait:\n    command: [sleep, '30']\n";
 const INVALID: &str = "version: 1\nname: cyc\ntasks:\n  a:\n    command: [x]\n    depends_on: [b]\n  b:\n    command: [x]\n    depends_on: [a]\n";
 
@@ -145,13 +148,27 @@ fn validate_reports_ok_and_diagnostics() {
     let bad = d.write("bad.yaml", INVALID);
     let o = rustflow(&["validate", good.to_str().unwrap()]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
-    assert_eq!(text(&o.stdout), format!("ok: {}: hello (2 tasks)\n", good.display()));
-    let o = rustflow(&["validate", good.to_str().unwrap(), bad.to_str().unwrap(), "/nonexistent/x.yaml"]);
+    assert_eq!(
+        text(&o.stdout),
+        format!("ok: {}: hello (2 tasks)\n", good.display())
+    );
+    let o = rustflow(&[
+        "validate",
+        good.to_str().unwrap(),
+        bad.to_str().unwrap(),
+        "/nonexistent/x.yaml",
+    ]);
     assert_eq!(o.status.code(), Some(1));
     let err = text(&o.stderr);
-    assert!(err.contains(&bad.display().to_string()) && err.contains("cycle"), "{err}");
+    assert!(
+        err.contains(&bad.display().to_string()) && err.contains("cycle"),
+        "{err}"
+    );
     assert!(err.contains("/nonexistent/x.yaml"), "{err}");
-    assert!(text(&o.stdout).contains("ok: "), "valid file still reported");
+    assert!(
+        text(&o.stdout).contains("ok: "),
+        "valid file still reported"
+    );
     assert!(!d.path("state").exists() && !Path::new(".rustflow").join("never").exists());
 }
 
@@ -162,10 +179,22 @@ fn run_executes_in_the_foreground_and_status_and_logs_read_the_result() {
     let d = TempDir::new("cli-run");
     let p = d.write("hello.yaml", OK);
     let state = d.state();
-    let o = rustflow(&["run", p.to_str().unwrap(), "--state-dir", &state, "--key", "first"]);
+    let o = rustflow(&[
+        "run",
+        p.to_str().unwrap(),
+        "--state-dir",
+        &state,
+        "--key",
+        "first",
+    ]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let out = text(&o.stdout);
-    let run_id = out.lines().next().unwrap().trim_start_matches("run ").to_owned();
+    let run_id = out
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("run ")
+        .to_owned();
     assert!(out.contains("succeeded"), "{out}");
     let mode = std::fs::metadata(&state).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700, "state dir mode");
@@ -186,10 +215,20 @@ fn run_executes_in_the_foreground_and_status_and_logs_read_the_result() {
     assert!(logs.contains("hello from greet"), "{logs}");
     assert!(logs.contains("done"), "{logs}");
     let only = text(&rustflow(&["logs", &run_id, "--task", "after", "--state-dir", &state]).stdout);
-    assert!(!only.contains("hello from greet") && only.contains("done"), "{only}");
+    assert!(
+        !only.contains("hello from greet") && only.contains("done"),
+        "{only}"
+    );
 
     // Running the same key again does not start a second run.
-    let again = rustflow(&["run", p.to_str().unwrap(), "--state-dir", &state, "--key", "first"]);
+    let again = rustflow(&[
+        "run",
+        p.to_str().unwrap(),
+        "--state-dir",
+        &state,
+        "--key",
+        "first",
+    ]);
     assert_eq!(again.status.code(), Some(0));
     assert!(text(&again.stdout).starts_with(&format!("run {run_id}")));
 
@@ -197,7 +236,10 @@ fn run_executes_in_the_foreground_and_status_and_logs_read_the_result() {
         (vec!["status", "missing"], 1),
         (vec!["logs", "missing"], 1),
         (vec!["logs", run_id.as_str(), "--task", "nope"], 1),
-        (vec!["logs", run_id.as_str(), "--task", "greet", "--attempt", "9"], 1),
+        (
+            vec!["logs", run_id.as_str(), "--task", "greet", "--attempt", "9"],
+            1,
+        ),
         (vec!["cancel", run_id.as_str()], 1),
     ] {
         let mut a = args.clone();
@@ -232,7 +274,11 @@ fn cancel_from_another_process_stops_a_foreground_run() {
     let rx = lines(&mut child);
     let first = wait_line(&rx, |l| l.starts_with("run "), "run id");
     let run_id = first.trim_start_matches("run ").to_owned();
-    wait_line(&rx, |l| l.contains("wait") && l.contains("running"), "task started");
+    wait_line(
+        &rx,
+        |l| l.contains("wait") && l.contains("running"),
+        "task started",
+    );
     let started = Instant::now();
     let c = rustflow(&["cancel", &run_id, "--state-dir", &state]);
     assert_eq!(c.status.code(), Some(0), "{}", text(&c.stderr));
@@ -268,12 +314,21 @@ fn sigterm_stops_a_foreground_run_and_records_an_unknown_outcome() {
 fn http(addr: SocketAddr, method: &str, path: &str, token: Option<&str>) -> (u16, String) {
     let mut c = TcpStream::connect(addr).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let auth = token.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
-    write!(c, "{method} {path} HTTP/1.1\r\nHost: test\r\n{auth}Content-Length: 0\r\n\r\n").unwrap();
+    let auth = token
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    write!(
+        c,
+        "{method} {path} HTTP/1.1\r\nHost: test\r\n{auth}Content-Length: 0\r\n\r\n"
+    )
+    .unwrap();
     let mut out = String::new();
     c.read_to_string(&mut out).unwrap();
     let status: u16 = out[9..12].parse().unwrap();
-    let body = out.split_once("\r\n\r\n").map(|(_, b)| b.to_owned()).unwrap_or_default();
+    let body = out
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
     (status, body)
 }
 
@@ -294,8 +349,15 @@ fn serve_exposes_an_authenticated_api_on_loopback_and_runs_work() {
     d.write("dags/sub/deep.yaml", SLOW);
     let state = d.state();
     let mut child = cmd(&[
-        "serve", "--pipelines", d.path("dags").to_str().unwrap(), "--bind", "127.0.0.1:0",
-        "--state-dir", &state, "--parallel", "2",
+        "serve",
+        "--pipelines",
+        d.path("dags").to_str().unwrap(),
+        "--bind",
+        "127.0.0.1:0",
+        "--state-dir",
+        &state,
+        "--parallel",
+        "2",
     ])
     .stdout(Stdio::piped())
     .stderr(Stdio::piped())
@@ -303,13 +365,19 @@ fn serve_exposes_an_authenticated_api_on_loopback_and_runs_work() {
     .unwrap();
     let rx = lines(&mut child);
     let listening = wait_line(&rx, |l| l.starts_with("listening on "), "listening");
-    let addr: SocketAddr = listening.trim_start_matches("listening on ").parse().unwrap();
+    let addr: SocketAddr = listening
+        .trim_start_matches("listening on ")
+        .parse()
+        .unwrap();
     assert!(addr.ip().is_loopback());
 
     let token_path = d.path("state/api-token");
     let mode = std::fs::metadata(&token_path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600, "token file mode");
-    let token = std::fs::read_to_string(&token_path).unwrap().trim().to_owned();
+    let token = std::fs::read_to_string(&token_path)
+        .unwrap()
+        .trim()
+        .to_owned();
     assert_eq!(token.len(), 64);
 
     assert_eq!(http(addr, "GET", "/api/v1/health/live", None).0, 200);
@@ -317,12 +385,24 @@ fn serve_exposes_an_authenticated_api_on_loopback_and_runs_work() {
     let (code, body) = http(addr, "POST", "/api/v1/workflows/hello/runs", None);
     assert_eq!(code, 401, "{body}");
     assert_eq!(http(addr, "GET", "/api/v1/runs", None).0, 401);
-    assert_eq!(http(addr, "GET", "/api/v1/runs", Some("wrong-token-wrong-token-wrong-token")).0, 401);
+    assert_eq!(
+        http(
+            addr,
+            "GET",
+            "/api/v1/runs",
+            Some("wrong-token-wrong-token-wrong-token")
+        )
+        .0,
+        401
+    );
 
     let (code, list) = http(addr, "GET", "/api/v1/workflows", Some(&token));
     assert_eq!(code, 200);
     assert!(list.contains("\"name\":\"hello\""), "{list}");
-    assert!(!list.contains("\"name\":\"cyc\"") && !list.contains("\"name\":\"slow\""), "{list}");
+    assert!(
+        !list.contains("\"name\":\"cyc\"") && !list.contains("\"name\":\"slow\""),
+        "{list}"
+    );
 
     let (code, created) = http(addr, "POST", "/api/v1/workflows/hello/runs", Some(&token));
     assert_eq!(code, 201, "{created}");
@@ -336,13 +416,31 @@ fn serve_exposes_an_authenticated_api_on_loopback_and_runs_work() {
         assert!(Instant::now() < deadline, "run did not finish: {run}");
         std::thread::sleep(Duration::from_millis(100));
     }
-    let (_, tasks) = http(addr, "GET", &format!("/api/v1/runs/{run_id}/tasks"), Some(&token));
+    let (_, tasks) = http(
+        addr,
+        "GET",
+        &format!("/api/v1/runs/{run_id}/tasks"),
+        Some(&token),
+    );
     let marker = "\"attempt_history\":[{\"attempt_id\":";
     let start = tasks.find(marker).unwrap() + marker.len();
-    let attempt: i64 = tasks[start..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
-    let (code, logs) = http(addr, "GET", &format!("/api/v1/attempts/{attempt}/logs"), Some(&token));
+    let attempt: i64 = tasks[start..]
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let (code, logs) = http(
+        addr,
+        "GET",
+        &format!("/api/v1/attempts/{attempt}/logs"),
+        Some(&token),
+    );
     assert_eq!(code, 200);
-    assert!(logs.contains("hello from greet") || logs.contains("done"), "{logs}");
+    assert!(
+        logs.contains("hello from greet") || logs.contains("done"),
+        "{logs}"
+    );
 
     // The CLI sees the same store while the server runs.
     let s = text(&rustflow(&["status", &run_id, "--state-dir", &state]).stdout);
@@ -351,10 +449,21 @@ fn serve_exposes_an_authenticated_api_on_loopback_and_runs_work() {
     signal(&child, "-TERM");
     assert_eq!(wait_exit(&mut child, Duration::from_secs(20)), 0);
     let mut err = String::new();
-    child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    child
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut err)
+        .unwrap();
     assert!(err.contains("broken.yml"), "invalid file reported: {err}");
-    assert!(err.contains("dup.yaml") && err.contains("hello"), "duplicate reported: {err}");
-    assert!(!err.contains(&token) && !listening.contains(&token), "token never printed");
+    assert!(
+        err.contains("dup.yaml") && err.contains("hello"),
+        "duplicate reported: {err}"
+    );
+    assert!(
+        !err.contains(&token) && !listening.contains(&token),
+        "token never printed"
+    );
     assert!(err.contains("api-token"), "token location printed: {err}");
 }
 
@@ -363,16 +472,27 @@ fn serve_refuses_a_public_address_unless_allowed() {
     let d = TempDir::new("cli-bind");
     d.write("dags/hello.yaml", OK);
     let o = rustflow(&[
-        "serve", "--pipelines", d.path("dags").to_str().unwrap(), "--bind", "0.0.0.0:0",
-        "--state-dir", &d.state(),
+        "serve",
+        "--pipelines",
+        d.path("dags").to_str().unwrap(),
+        "--bind",
+        "0.0.0.0:0",
+        "--state-dir",
+        &d.state(),
     ]);
     assert_eq!(o.status.code(), Some(2));
     assert!(text(&o.stderr).contains("loopback"), "{}", text(&o.stderr));
     assert!(text(&o.stderr).contains("--allow-remote"));
 
     let mut child = cmd(&[
-        "serve", "--pipelines", d.path("dags").to_str().unwrap(), "--bind", "0.0.0.0:0",
-        "--allow-remote", "--state-dir", &d.state(),
+        "serve",
+        "--pipelines",
+        d.path("dags").to_str().unwrap(),
+        "--bind",
+        "0.0.0.0:0",
+        "--allow-remote",
+        "--state-dir",
+        &d.state(),
     ])
     .stdout(Stdio::piped())
     .stderr(Stdio::null())
@@ -391,14 +511,26 @@ fn serve_uses_a_token_file_and_refuses_a_weak_one() {
     d.write("dags/hello.yaml", OK);
     let weak = d.write("weak", "short\n");
     let o = rustflow(&[
-        "serve", "--pipelines", d.path("dags").to_str().unwrap(), "--bind", "127.0.0.1:0",
-        "--state-dir", &d.state(), "--token-file", weak.to_str().unwrap(),
+        "serve",
+        "--pipelines",
+        d.path("dags").to_str().unwrap(),
+        "--bind",
+        "127.0.0.1:0",
+        "--state-dir",
+        &d.state(),
+        "--token-file",
+        weak.to_str().unwrap(),
     ]);
     assert_eq!(o.status.code(), Some(2));
     assert!(!text(&o.stderr).contains("short"), "token not echoed");
     let o = cmd(&[
-        "serve", "--pipelines", d.path("dags").to_str().unwrap(), "--bind", "127.0.0.1:0",
-        "--state-dir", &d.state(),
+        "serve",
+        "--pipelines",
+        d.path("dags").to_str().unwrap(),
+        "--bind",
+        "127.0.0.1:0",
+        "--state-dir",
+        &d.state(),
     ])
     .env("RUSTFLOW_API_TOKEN", "")
     .output()
@@ -408,8 +540,15 @@ fn serve_uses_a_token_file_and_refuses_a_weak_one() {
     let strong = "s".repeat(40);
     let file = d.write("strong", &format!("  {strong}\n"));
     let mut child = cmd(&[
-        "serve", "--pipelines", d.path("dags").to_str().unwrap(), "--bind", "127.0.0.1:0",
-        "--state-dir", &d.state(), "--token-file", file.to_str().unwrap(),
+        "serve",
+        "--pipelines",
+        d.path("dags").to_str().unwrap(),
+        "--bind",
+        "127.0.0.1:0",
+        "--state-dir",
+        &d.state(),
+        "--token-file",
+        file.to_str().unwrap(),
     ])
     .stdout(Stdio::piped())
     .stderr(Stdio::null())
@@ -421,7 +560,10 @@ fn serve_uses_a_token_file_and_refuses_a_weak_one() {
         .parse()
         .unwrap();
     assert_eq!(http(addr, "GET", "/api/v1/workflows", Some(&strong)).0, 200);
-    assert!(!d.path("state/api-token").exists(), "no token generated when one is given");
+    assert!(
+        !d.path("state/api-token").exists(),
+        "no token generated when one is given"
+    );
     signal(&child, "-TERM");
     assert_eq!(wait_exit(&mut child, Duration::from_secs(20)), 0);
 }

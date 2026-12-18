@@ -5,12 +5,12 @@
 
 use std::path::PathBuf;
 
+use rustflow_core::TaskState;
 use rustflow_core::UnixMillis;
 use rustflow_storage::{
     LATEST_SCHEMA_VERSION, LOG_CHUNK_BYTES, LogStream, NewRun, NewTask, Store, StoreError,
     TaskTransition, Trigger,
 };
-use rustflow_core::TaskState;
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
 
@@ -75,12 +75,19 @@ fn attempt(store: &mut Store) -> i64 {
 fn chunks_keep_capture_order_and_streams() {
     let mut store = Store::open_in_memory().unwrap();
     let id = attempt(&mut store);
-    store.append_log(id, LogStream::Stdout, b"hello\n", T0).unwrap();
+    store
+        .append_log(id, LogStream::Stdout, b"hello\n", T0)
+        .unwrap();
     store
         .append_log(id, LogStream::Stderr, b"warn\n", UnixMillis(T0.0 + 1))
         .unwrap();
     store
-        .append_log(id, LogStream::System, b"output truncated", UnixMillis(T0.0 + 2))
+        .append_log(
+            id,
+            LogStream::System,
+            b"output truncated",
+            UnixMillis(T0.0 + 2),
+        )
         .unwrap();
     let chunks = store.logs(id, None, 100).unwrap();
     let got: Vec<(u32, LogStream, &[u8], i64)> = chunks
@@ -106,7 +113,14 @@ fn sequence_numbers_are_per_attempt() {
     store.append_log(a, LogStream::Stdout, b"a0", T0).unwrap();
     store.append_log(b, LogStream::Stdout, b"b0", T0).unwrap();
     store.append_log(a, LogStream::Stdout, b"a1", T0).unwrap();
-    let seqs = |id| -> Vec<u32> { store.logs(id, None, 10).unwrap().iter().map(|c| c.seq).collect() };
+    let seqs = |id| -> Vec<u32> {
+        store
+            .logs(id, None, 10)
+            .unwrap()
+            .iter()
+            .map(|c| c.seq)
+            .collect()
+    };
     assert_eq!(seqs(a), vec![0, 1]);
     assert_eq!(seqs(b), vec![0]);
 }
@@ -116,10 +130,17 @@ fn paging_with_after_and_limit() {
     let mut store = Store::open_in_memory().unwrap();
     let id = attempt(&mut store);
     for i in 0..10u8 {
-        store.append_log(id, LogStream::Stdout, &[b'0' + i], T0).unwrap();
+        store
+            .append_log(id, LogStream::Stdout, &[b'0' + i], T0)
+            .unwrap();
     }
     let page = |after, limit| -> Vec<u32> {
-        store.logs(id, after, limit).unwrap().iter().map(|c| c.seq).collect()
+        store
+            .logs(id, after, limit)
+            .unwrap()
+            .iter()
+            .map(|c| c.seq)
+            .collect()
     };
     assert_eq!(page(None, 3), vec![0, 1, 2]);
     assert_eq!(page(Some(2), 3), vec![3, 4, 5]);
@@ -132,7 +153,9 @@ fn paging_with_after_and_limit() {
 fn long_writes_are_split_and_empty_writes_store_nothing() {
     let mut store = Store::open_in_memory().unwrap();
     let id = attempt(&mut store);
-    let big: Vec<u8> = (0..(LOG_CHUNK_BYTES * 2 + 5)).map(|i| (i % 251) as u8).collect();
+    let big: Vec<u8> = (0..(LOG_CHUNK_BYTES * 2 + 5))
+        .map(|i| (i % 251) as u8)
+        .collect();
     store.append_log(id, LogStream::Stdout, &big, T0).unwrap();
     store.append_log(id, LogStream::Stdout, b"", T0).unwrap();
     let chunks = store.logs(id, None, 100).unwrap();
@@ -169,13 +192,17 @@ fn migration_3_adds_log_storage_to_an_existing_database() {
     };
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
-        conn.execute_batch("DROP TABLE log_chunk; DELETE FROM schema_migrations WHERE version = 3;")
-            .unwrap();
+        conn.execute_batch(
+            "DROP TABLE log_chunk; DELETE FROM schema_migrations WHERE version = 3;",
+        )
+        .unwrap();
     }
     let mut store = Store::open(dir.db()).unwrap();
     assert_eq!(LATEST_SCHEMA_VERSION, 3);
     assert_eq!(store.applied_migrations().unwrap(), vec![1, 2, 3]);
-    store.append_log(id, LogStream::Stdout, b"after upgrade", T0).unwrap();
+    store
+        .append_log(id, LogStream::Stdout, b"after upgrade", T0)
+        .unwrap();
     assert_eq!(store.logs(id, None, 10).unwrap().len(), 1);
 }
 

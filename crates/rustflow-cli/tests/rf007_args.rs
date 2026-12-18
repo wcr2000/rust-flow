@@ -59,8 +59,17 @@ fn run_options() {
         }
     );
     assert_eq!(
-        parse(&["run", "--key", "fix-1", "p.yaml", "--parallel", "3", "--state-dir", "/tmp/s"])
-            .unwrap(),
+        parse(&[
+            "run",
+            "--key",
+            "fix-1",
+            "p.yaml",
+            "--parallel",
+            "3",
+            "--state-dir",
+            "/tmp/s"
+        ])
+        .unwrap(),
         Command::Run {
             file: "p.yaml".into(),
             key: Some("fix-1".into()),
@@ -92,8 +101,18 @@ fn serve_options_and_defaults() {
     );
     assert_eq!(
         parse(&[
-            "serve", "--pipelines", "d", "--bind", "[::1]:9000", "--allow-remote", "--token-file",
-            "t", "--parallel", "2", "--state-dir", "s",
+            "serve",
+            "--pipelines",
+            "d",
+            "--bind",
+            "[::1]:9000",
+            "--allow-remote",
+            "--token-file",
+            "t",
+            "--parallel",
+            "2",
+            "--state-dir",
+            "s",
         ])
         .unwrap(),
         Command::Serve {
@@ -170,6 +189,9 @@ fn state_dir_resolution_order() {
         PathBuf::from("/x")
     );
     assert_eq!(resolve_state_dir(None, Some("/env")), PathBuf::from("/env"));
-    assert_eq!(resolve_state_dir(None, Some("")), PathBuf::from(".rustflow"));
+    assert_eq!(
+        resolve_state_dir(None, Some("")),
+        PathBuf::from(".rustflow")
+    );
     assert_eq!(resolve_state_dir(None, None), PathBuf::from(".rustflow"));
 }

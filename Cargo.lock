@@ -129,10 +129,25 @@ dependencies = [
 [[package]]
 name = "rustflow-api"
 version = "0.0.0"
+dependencies = [
+ "rusqlite",
+ "rustflow-core",
+ "rustflow-dag",
+ "rustflow-scheduler",
+ "rustflow-storage",
+]
 
 [[package]]
 name = "rustflow-cli"
 version = "0.0.0"
+dependencies = [
+ "nix",
+ "rustflow-api",
+ "rustflow-core",
+ "rustflow-dag",
+ "rustflow-scheduler",
+ "rustflow-storage",
+]
 
 [[package]]
 name = "rustflow-core"

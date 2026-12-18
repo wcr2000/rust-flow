@@ -1,16 +1,20 @@
 //! Scheduling for RustFlow: retries, failure propagation and lease recovery
-//! (RF-005), and cron schedules, timezones and manual runs (RF-006).
+//! (RF-005), cron schedules, timezones and manual runs (RF-006), and the
+//! runner loop and operator decisions (RF-007).
 //!
 //! The crate has no threads of its own. A runner calls [`tick`] regularly and
 //! [`record_result`] when an attempt ends; both are safe to repeat and to run
 //! next to other writers, because every change is a compare-and-set in the
 //! store. [`evaluate_schedules`] creates the runs that schedules make due.
 //! See `specs/RF-005-retry-and-recovery.md` and
-//! `specs/RF-006-cron-and-manual-runs.md`.
+//! `specs/RF-006-cron-and-manual-runs.md`. [`Runner`] is the loop that
+//! executes runs with the RF-004 executor (`specs/RF-007-cli-and-api.md`).
 
 mod error;
 mod evaluate;
 mod policy;
+mod resolve;
+mod runner;
 pub mod schedule;
 mod tick;
 pub mod tz;
@@ -25,6 +29,8 @@ pub use policy::{
     AttemptEnd, DEFAULT_LEASE, DEFAULT_RETRY_DELAY, MAX_RETRY_DELAY, TaskPolicy, decide,
     retry_delay,
 };
+pub use resolve::{Resolution, resolve_task};
+pub use runner::{FinishedAttempt, Runner, RunnerConfig, StartedAttempt, StepReport};
 pub use rustflow_storage::{MissedBatch, MissedReason, ScheduleRecord};
 pub use schedule::schedule_run_key;
 pub use tick::{RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result, tick};

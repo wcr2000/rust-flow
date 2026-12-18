@@ -5,8 +5,8 @@
 
 use rustflow_core::{RunState, TaskState, UnixMillis};
 use rustflow_scheduler::{
-    AttemptEnd, Resolution, SchedulerError, create_run_from_pipeline, record_result,
-    resolve_task, tick,
+    AttemptEnd, Resolution, SchedulerError, create_run_from_pipeline, record_result, resolve_task,
+    tick,
 };
 use rustflow_storage::{Store, StoreError, Trigger};
 
@@ -36,7 +36,9 @@ fn in_review(store: &mut Store, max_attempts: u32) -> String {
     .run_id()
     .to_owned();
     tick(store, at(0)).unwrap();
-    let c = store.claim(&run_id, "load", "w1", at(30_000), at(1)).unwrap();
+    let c = store
+        .claim(&run_id, "load", "w1", at(30_000), at(1))
+        .unwrap();
     record_result(
         store,
         c.attempt_id,
@@ -50,7 +52,10 @@ fn in_review(store: &mut Store, max_attempts: u32) -> String {
         store.task(&run_id, "load").unwrap().unwrap().state,
         TaskState::NeedsReview
     );
-    assert_eq!(store.run(&run_id).unwrap().unwrap().state, RunState::NeedsReview);
+    assert_eq!(
+        store.run(&run_id).unwrap().unwrap().state,
+        RunState::NeedsReview
+    );
     run_id
 }
 
@@ -65,7 +70,10 @@ fn retry_returns_the_task_to_ready_while_attempts_remain() {
     let t = resolve_task(&mut store, &run_id, "load", Resolution::Retry, at(10)).unwrap();
     assert_eq!((t.state, t.attempts), (TaskState::Ready, 1));
     tick(&mut store, at(11)).unwrap();
-    assert_eq!(store.run(&run_id).unwrap().unwrap().state, RunState::Running);
+    assert_eq!(
+        store.run(&run_id).unwrap().unwrap().state,
+        RunState::Running
+    );
     let ev = store.events(&run_id).unwrap();
     let last = ev
         .iter()
@@ -84,7 +92,10 @@ fn retry_is_refused_when_no_attempts_are_left() {
     let mut store = Store::open_in_memory().unwrap();
     let run_id = in_review(&mut store, 1);
     match resolve_task(&mut store, &run_id, "load", Resolution::Retry, at(10)) {
-        Err(SchedulerError::Store(StoreError::AttemptsExhausted { task_id, max_attempts })) => {
+        Err(SchedulerError::Store(StoreError::AttemptsExhausted {
+            task_id,
+            max_attempts,
+        })) => {
             assert_eq!((task_id.as_str(), max_attempts), ("load", 1));
         }
         other => panic!("expected AttemptsExhausted, got {other:?}"),
@@ -107,7 +118,10 @@ fn mark_succeeded_lets_downstream_run() {
         store.task(&run_id, "report").unwrap().unwrap().state,
         TaskState::Ready
     );
-    assert_eq!(store.run(&run_id).unwrap().unwrap().state, RunState::Running);
+    assert_eq!(
+        store.run(&run_id).unwrap().unwrap().state,
+        RunState::Running
+    );
 }
 
 #[test]
@@ -130,7 +144,13 @@ fn decisions_apply_only_to_needs_review_and_only_once() {
     let run_id = in_review(&mut store, 3);
     // `report` is pending, not under review.
     for r in [Resolution::Retry, Resolution::Succeeded, Resolution::Failed] {
-        assert!(is_conflict(&resolve_task(&mut store, &run_id, "report", r, at(10))));
+        assert!(is_conflict(&resolve_task(
+            &mut store,
+            &run_id,
+            "report",
+            r,
+            at(10)
+        )));
     }
     resolve_task(&mut store, &run_id, "load", Resolution::Succeeded, at(10)).unwrap();
     // A second operator's decision on the same task finds it already decided.
@@ -161,7 +181,10 @@ fn resolution_names_round_trip() {
         assert_eq!(Resolution::parse(r.as_str()), Some(r));
     }
     assert_eq!(Resolution::parse("retry"), Some(Resolution::Retry));
-    assert_eq!(Resolution::parse("mark-succeeded"), Some(Resolution::Succeeded));
+    assert_eq!(
+        Resolution::parse("mark-succeeded"),
+        Some(Resolution::Succeeded)
+    );
     assert_eq!(Resolution::parse("mark-failed"), Some(Resolution::Failed));
     assert_eq!(Resolution::parse("ready"), None);
 }

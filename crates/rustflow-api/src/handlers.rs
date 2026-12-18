@@ -1,0 +1,618 @@
+//! Routing, authentication and the endpoint handlers.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard};
+
+use rustflow_core::{UnixMillis, random_hex};
+use rustflow_dag::load_pipeline;
+use rustflow_scheduler::{
+    Resolution, ResumeOutcome, SchedulerError, create_manual_run, pause_schedule, resolve_task,
+    resume_schedule,
+};
+use rustflow_storage::{
+    AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, RunRecord, Store, StoreError,
+    TaskRecord,
+};
+
+use crate::http::{Request, Response};
+use crate::json::{Obj, array};
+use crate::token::Token;
+
+/// Default and largest page size for `GET /runs`.
+const RUNS_DEFAULT_LIMIT: u32 = 50;
+/// Default page size for logs.
+const LOGS_DEFAULT_LIMIT: u32 = 200;
+/// Largest page size for any list.
+const MAX_LIMIT: u32 = 1000;
+/// Longest accepted `Idempotency-Key`.
+const MAX_KEY_LEN: usize = 128;
+
+/// Everything the API serves from: the store, the token and the loaded
+/// pipelines (name → pipeline text). Shared between connection threads.
+#[derive(Debug)]
+pub struct ApiState {
+    store: Mutex<Store>,
+    token: Token,
+    workflows: Mutex<BTreeMap<String, String>>,
+}
+
+impl ApiState {
+    /// Serve from `store`, accepting `token`. Changes are recorded with the
+    /// actor `api`.
+    pub fn new(mut store: Store, token: Token) -> Self {
+        store.set_actor("api");
+        Self {
+            store: Mutex::new(store),
+            token,
+            workflows: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Replace the loaded pipelines (name → pipeline text).
+    pub fn set_workflows(&self, workflows: BTreeMap<String, String>) {
+        *lock(&self.workflows) = workflows;
+    }
+
+    /// Run `f` with the store locked.
+    pub fn with_store<R>(&self, f: impl FnOnce(&mut Store) -> R) -> R {
+        f(&mut lock(&self.store))
+    }
+
+    fn workflow_text(&self, name: &str) -> Option<String> {
+        lock(&self.workflows).get(name).cloned()
+    }
+}
+
+/// Lock a mutex, using the data even if another thread panicked while
+/// holding it: every change to the store is a transaction, so its state is
+/// consistent either way.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An error answer: status, stable code and a message without internal
+/// details.
+struct ApiError {
+    status: u16,
+    code: &'static str,
+    message: String,
+    extra_headers: Vec<(String, String)>,
+}
+
+impl ApiError {
+    fn new(status: u16, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+            extra_headers: Vec::new(),
+        }
+    }
+    fn bad(message: impl Into<String>) -> Self {
+        Self::new(400, "invalid_request", message)
+    }
+    fn not_found(what: impl Into<String>) -> Self {
+        Self::new(404, "not_found", format!("not found: {}", what.into()))
+    }
+    fn conflict(message: impl Into<String>) -> Self {
+        Self::new(409, "conflict", message)
+    }
+}
+
+impl From<StoreError> for ApiError {
+    fn from(e: StoreError) -> Self {
+        match e {
+            StoreError::NotFound(what) => Self::not_found(what),
+            e @ (StoreError::Conflict(_)
+            | StoreError::InvalidTransition { .. }
+            | StoreError::AttemptsExhausted { .. }) => Self::conflict(e.to_string()),
+            e if e.is_database_failure() => {
+                Self::new(503, "unavailable", "the store is not available")
+            }
+            _ => Self::new(500, "internal", "internal error"),
+        }
+    }
+}
+
+impl From<SchedulerError> for ApiError {
+    fn from(e: SchedulerError) -> Self {
+        match e {
+            SchedulerError::Store(s) => s.into(),
+            SchedulerError::Pipeline(d) => Self::new(422, "invalid_pipeline", d.to_string()),
+            SchedulerError::InvalidToken(_) => {
+                Self::bad("Idempotency-Key must be 1-128 characters of [A-Za-z0-9._:-]")
+            }
+            _ => Self::new(500, "internal", "internal error"),
+        }
+    }
+}
+
+type ApiResult = Result<(u16, String), ApiError>;
+
+fn safe_request_id(s: &str) -> bool {
+    (1..=64).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+}
+
+/// Characters allowed in path segments and query values.
+fn safe_value(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_:".contains(&b))
+}
+
+/// Answer one request. Pure apart from the store: the server and the tests
+/// both call this.
+pub fn handle(state: &ApiState, req: &Request, now: UnixMillis) -> Response {
+    let request_id = match req.header("X-Request-Id") {
+        Ok(Some(id)) if safe_request_id(id) => id.to_owned(),
+        _ => random_hex(8),
+    };
+    let (path, query) = match req.target.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (req.target.as_str(), None),
+    };
+    let result = dispatch(state, req, path, query, now);
+    let mut headers = vec![
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+        ("X-Request-Id".to_owned(), request_id.clone()),
+        ("Cache-Control".to_owned(), "no-store".to_owned()),
+    ];
+    match result {
+        Ok((status, body)) => Response {
+            status,
+            headers,
+            body,
+        },
+        Err(e) => {
+            headers.extend(e.extra_headers);
+            let body = Obj::new()
+                .raw(
+                    "error",
+                    &Obj::new()
+                        .str("code", e.code)
+                        .str("message", &e.message)
+                        .str("request_id", &request_id)
+                        .finish(),
+                )
+                .finish();
+            Response {
+                status: e.status,
+                headers,
+                body,
+            }
+        }
+    }
+}
+
+fn dispatch(
+    state: &ApiState,
+    req: &Request,
+    path: &str,
+    query: Option<&str>,
+    now: UnixMillis,
+) -> ApiResult {
+    // Health checks are the only endpoints without a token.
+    match path {
+        "/api/v1/health/live" => {
+            only(req, "GET")?;
+            no_query(query)?;
+            return Ok((200, "{\"status\":\"ok\"}".to_owned()));
+        }
+        "/api/v1/health/ready" => {
+            only(req, "GET")?;
+            no_query(query)?;
+            // Ready means the schema is the one this build expects and the
+            // run table answers a query.
+            let ready = state.with_store(|st| {
+                matches!(st.schema_version(), Ok(v) if v == LATEST_SCHEMA_VERSION)
+                    && st.runs(None, 1).is_ok()
+            });
+            return if ready {
+                Ok((200, "{\"status\":\"ok\"}".to_owned()))
+            } else {
+                Err(ApiError::new(
+                    503,
+                    "unavailable",
+                    "the store is not available",
+                ))
+            };
+        }
+        _ => {}
+    }
+    authenticate(state, req)?;
+
+    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    for s in &segments {
+        if !s.is_empty() && (!safe_value(s) || *s == "." || *s == "..") {
+            return Err(ApiError::bad(
+                "path segments may contain only [A-Za-z0-9._:-]",
+            ));
+        }
+    }
+    let route = match segments.as_slice() {
+        ["api", "v1", rest @ ..] => rest,
+        _ => return Err(ApiError::not_found("no such endpoint")),
+    };
+    match route {
+        ["workflows"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            list_workflows(state)
+        }
+        ["workflows", name, "runs"] => {
+            only(req, "POST")?;
+            no_query(query)?;
+            create_run(state, req, name, now)
+        }
+        ["workflows", name, action @ ("pause" | "resume")] => {
+            only(req, "POST")?;
+            no_query(query)?;
+            set_paused(state, name, *action == "pause", now)
+        }
+        ["runs"] => {
+            only(req, "GET")?;
+            let q = Query::parse(query, &["workflow", "limit"])?;
+            let limit = q.limit(RUNS_DEFAULT_LIMIT)?;
+            list_runs(state, q.get("workflow"), limit)
+        }
+        ["runs", id] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            let run = get_run(state, id)?;
+            Ok((200, run_json(&run)))
+        }
+        ["runs", id, "tasks"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            list_tasks(state, id)
+        }
+        ["runs", id, "cancel"] => {
+            only(req, "POST")?;
+            no_query(query)?;
+            cancel_run(state, id, now)
+        }
+        ["runs", id, "tasks", task, action] if Resolution::parse(action).is_some() => {
+            only(req, "POST")?;
+            no_query(query)?;
+            let resolution =
+                Resolution::parse(action).ok_or_else(|| ApiError::not_found("action"))?;
+            decide(state, id, task, resolution, now)
+        }
+        ["attempts", id, "logs"] => {
+            only(req, "GET")?;
+            let q = Query::parse(query, &["after", "limit"])?;
+            let attempt: i64 = id
+                .parse()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| ApiError::bad("attempt ID must be a positive integer"))?;
+            let after = match q.get("after") {
+                None => None,
+                Some(v) => Some(
+                    v.parse::<u32>()
+                        .map_err(|_| ApiError::bad("after must be a non-negative integer"))?,
+                ),
+            };
+            let limit = q.limit(LOGS_DEFAULT_LIMIT)?;
+            logs(state, attempt, after, limit)
+        }
+        _ => Err(ApiError::not_found("no such endpoint")),
+    }
+}
+
+fn authenticate(state: &ApiState, req: &Request) -> Result<(), ApiError> {
+    let ok = match req.header("Authorization") {
+        Ok(Some(value)) => match value.split_once(' ') {
+            Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => {
+                state.token.matches(token)
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        let mut e = ApiError::new(401, "unauthorized", "a valid bearer token is required");
+        e.extra_headers
+            .push(("WWW-Authenticate".to_owned(), "Bearer".to_owned()));
+        Err(e)
+    }
+}
+
+fn only(req: &Request, method: &'static str) -> Result<(), ApiError> {
+    if req.method == method {
+        Ok(())
+    } else {
+        let mut e = ApiError::new(
+            405,
+            "method_not_allowed",
+            format!("this endpoint accepts {method} only"),
+        );
+        e.extra_headers
+            .push(("Allow".to_owned(), method.to_owned()));
+        Err(e)
+    }
+}
+
+fn no_query(query: Option<&str>) -> Result<(), ApiError> {
+    Query::parse(query, &[]).map(|_| ())
+}
+
+/// Validated query parameters.
+struct Query<'a>(Vec<(&'a str, &'a str)>);
+
+impl<'a> Query<'a> {
+    fn parse(query: Option<&'a str>, allowed: &[&str]) -> Result<Self, ApiError> {
+        let mut out: Vec<(&str, &str)> = Vec::new();
+        let Some(q) = query else {
+            return Ok(Self(out));
+        };
+        if q.is_empty() {
+            return Ok(Self(out));
+        }
+        for pair in q.split('&') {
+            let (k, v) = pair
+                .split_once('=')
+                .ok_or_else(|| ApiError::bad("query parameters must be NAME=VALUE"))?;
+            if !allowed.contains(&k) {
+                return Err(ApiError::bad("unknown query parameter"));
+            }
+            if out.iter().any(|(seen, _)| *seen == k) {
+                return Err(ApiError::bad("query parameter given more than once"));
+            }
+            if !safe_value(v) {
+                return Err(ApiError::bad(
+                    "query values may contain only [A-Za-z0-9._:-]",
+                ));
+            }
+            out.push((k, v));
+        }
+        Ok(Self(out))
+    }
+
+    fn get(&self, k: &str) -> Option<&'a str> {
+        self.0.iter().find(|(name, _)| *name == k).map(|(_, v)| *v)
+    }
+
+    fn limit(&self, default: u32) -> Result<u32, ApiError> {
+        match self.get("limit") {
+            None => Ok(default),
+            Some(v) => v
+                .parse::<u32>()
+                .ok()
+                .filter(|n| (1..=MAX_LIMIT).contains(n))
+                .ok_or_else(|| ApiError::bad("limit must be an integer from 1 to 1000")),
+        }
+    }
+}
+
+// ---- handlers ----
+
+fn list_workflows(state: &ApiState) -> ApiResult {
+    let loaded = lock(&state.workflows).clone();
+    let mut items = Vec::new();
+    for (name, text) in &loaded {
+        let Ok(spec) = load_pipeline(text) else {
+            continue;
+        };
+        let schedule = spec.schedule.as_deref();
+        let timezone = schedule.map(|_| spec.timezone.as_deref().unwrap_or("UTC"));
+        let paused = state
+            .with_store(|st| st.schedule(name))?
+            .is_some_and(|s| s.paused);
+        items.push(
+            Obj::new()
+                .str("name", name)
+                .int("tasks", i64::try_from(spec.tasks.len()).unwrap_or(i64::MAX))
+                .opt_str("schedule", schedule)
+                .opt_str("timezone", timezone)
+                .bool("paused", paused)
+                .finish(),
+        );
+    }
+    Ok((200, Obj::new().raw("workflows", &array(items)).finish()))
+}
+
+fn create_run(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+    let text = state
+        .workflow_text(name)
+        .ok_or_else(|| ApiError::not_found(format!("workflow `{name}`")))?;
+    let key = match req.header("Idempotency-Key") {
+        Err(()) => return Err(ApiError::bad("Idempotency-Key sent more than once")),
+        Ok(None) => None,
+        Ok(Some(k)) => {
+            if k.len() > MAX_KEY_LEN || !safe_value(k) {
+                return Err(ApiError::bad(
+                    "Idempotency-Key must be 1-128 characters of [A-Za-z0-9._:-]",
+                ));
+            }
+            Some(k)
+        }
+    };
+    let (status, run) = state.with_store(|st| -> Result<_, ApiError> {
+        let created = create_manual_run(st, &text, key, now)?;
+        let status = match created {
+            CreatedRun::Created(_) => 201,
+            CreatedRun::Existing(_) => 200,
+        };
+        let run = st
+            .run(created.run_id())?
+            .ok_or_else(|| ApiError::new(500, "internal", "internal error"))?;
+        Ok((status, run))
+    })?;
+    Ok((status, run_json(&run)))
+}
+
+fn set_paused(state: &ApiState, name: &str, pause: bool, now: UnixMillis) -> ApiResult {
+    let body = state.with_store(|st| -> Result<String, ApiError> {
+        if pause {
+            let changed = pause_schedule(st, name, now)?;
+            Ok(Obj::new()
+                .str("workflow", name)
+                .bool("paused", true)
+                .bool("changed", changed)
+                .finish())
+        } else {
+            let (changed, missed) = match resume_schedule(st, name, now)? {
+                ResumeOutcome::NotPaused => (false, None),
+                ResumeOutcome::Resumed(m) => (true, m),
+            };
+            let missed = missed.map_or_else(|| "null".to_owned(), |m| missed_json(&m));
+            Ok(Obj::new()
+                .str("workflow", name)
+                .bool("paused", false)
+                .bool("changed", changed)
+                .raw("missed", &missed)
+                .finish())
+        }
+    })?;
+    Ok((200, body))
+}
+
+fn list_runs(state: &ApiState, workflow: Option<&str>, limit: u32) -> ApiResult {
+    let runs = state.with_store(|st| st.runs(workflow, limit))?;
+    let items = runs.iter().map(run_json);
+    Ok((200, Obj::new().raw("runs", &array(items)).finish()))
+}
+
+fn get_run(state: &ApiState, id: &str) -> Result<RunRecord, ApiError> {
+    state
+        .with_store(|st| st.run(id))?
+        .ok_or_else(|| ApiError::not_found(format!("run `{id}`")))
+}
+
+fn list_tasks(state: &ApiState, id: &str) -> ApiResult {
+    let (tasks, attempts) = state.with_store(|st| -> Result<_, ApiError> {
+        if st.run(id)?.is_none() {
+            return Err(ApiError::not_found(format!("run `{id}`")));
+        }
+        Ok((st.tasks(id)?, st.attempts(id)?))
+    })?;
+    let items = tasks.iter().map(|t| {
+        let history = attempts
+            .iter()
+            .filter(|a| a.task_id == t.task_id)
+            .map(attempt_json);
+        task_obj(t).raw("attempt_history", &array(history)).finish()
+    });
+    Ok((
+        200,
+        Obj::new()
+            .str("run_id", id)
+            .raw("tasks", &array(items))
+            .finish(),
+    ))
+}
+
+fn cancel_run(state: &ApiState, id: &str, now: UnixMillis) -> ApiResult {
+    let run = state.with_store(|st| -> Result<_, ApiError> {
+        if st.run(id)?.is_none() {
+            return Err(ApiError::not_found(format!("run `{id}`")));
+        }
+        if !st.request_cancel(id, now)? {
+            return Err(ApiError::conflict(format!(
+                "run `{id}` has already finished"
+            )));
+        }
+        st.run(id)?
+            .ok_or_else(|| ApiError::not_found(format!("run `{id}`")))
+    })?;
+    Ok((202, run_json(&run)))
+}
+
+fn decide(
+    state: &ApiState,
+    id: &str,
+    task: &str,
+    resolution: Resolution,
+    now: UnixMillis,
+) -> ApiResult {
+    let record = state.with_store(|st| -> Result<_, ApiError> {
+        if st.run(id)?.is_none() {
+            return Err(ApiError::not_found(format!("run `{id}`")));
+        }
+        Ok(resolve_task(st, id, task, resolution, now)?)
+    })?;
+    Ok((200, task_obj(&record).finish()))
+}
+
+fn logs(state: &ApiState, attempt: i64, after: Option<u32>, limit: u32) -> ApiResult {
+    let chunks = state.with_store(|st| -> Result<_, ApiError> {
+        if st.attempt(attempt)?.is_none() {
+            return Err(ApiError::not_found(format!("attempt {attempt}")));
+        }
+        Ok(st.logs(attempt, after, limit)?)
+    })?;
+    let next = chunks.last().map(|c| i64::from(c.seq));
+    let items = chunks.iter().map(|c| {
+        Obj::new()
+            .int("seq", i64::from(c.seq))
+            .str("stream", c.stream.as_str())
+            .time("at", c.at)
+            .str("text", &String::from_utf8_lossy(&c.data))
+            .finish()
+    });
+    Ok((
+        200,
+        Obj::new()
+            .int("attempt_id", attempt)
+            .raw("chunks", &array(items))
+            .opt_int("next", next)
+            .finish(),
+    ))
+}
+
+// ---- encoders ----
+
+fn run_json(r: &RunRecord) -> String {
+    Obj::new()
+        .str("run_id", &r.run_id)
+        .str("workflow", &r.workflow)
+        .str("run_key", &r.run_key)
+        .str("trigger", r.trigger.as_str())
+        .str("state", r.state.as_str())
+        .bool("cancel_requested", r.cancel_requested)
+        .opt_time("logical_start", r.logical_start)
+        .opt_time("logical_end", r.logical_end)
+        .time("created_at", r.created_at)
+        .opt_time("started_at", r.started_at)
+        .opt_time("ended_at", r.ended_at)
+        .finish()
+}
+
+fn task_obj(t: &TaskRecord) -> Obj {
+    Obj::new()
+        .str("run_id", &t.run_id)
+        .str("task_id", &t.task_id)
+        .str("state", t.state.as_str())
+        .int("attempts", i64::from(t.attempts))
+        .int("max_attempts", i64::from(t.max_attempts))
+        .opt_time("eligible_at", t.eligible_at)
+        .time("updated_at", t.updated_at)
+}
+
+fn attempt_json(a: &AttemptRecord) -> String {
+    Obj::new()
+        .int("attempt_id", a.attempt_id)
+        .int("number", i64::from(a.number))
+        .str("state", a.state.as_str())
+        .str("worker_id", &a.worker_id)
+        .time("started_at", a.started_at)
+        .opt_time("ended_at", a.ended_at)
+        .opt_int("exit_code", a.exit_code.map(i64::from))
+        .opt_str("error", a.error.as_deref())
+        .finish()
+}
+
+fn missed_json(m: &MissedBatch) -> String {
+    Obj::new()
+        .int("count", i64::try_from(m.count).unwrap_or(i64::MAX))
+        .bool("at_least", m.at_least)
+        .time("first", m.first)
+        .time("last", m.last)
+        .str("reason", m.reason.as_str())
+        .finish()
+}
