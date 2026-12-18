@@ -425,7 +425,7 @@ async function route() {
     else if (parts[0] === "runs" && parts.length === 4 && parts[2] === "attempts") await runView(parts[1], parts[3]);
     else showError("There is no such page.");
   } catch (e) {
-    if (!(e instanceof SignedOut)) showError(e.message);
+    if (!(e instanceof SignedOut || e instanceof Stale)) showError(e.message);
   }
 }
 
@@ -439,6 +439,7 @@ $("token-form").addEventListener("submit", (event) => {
 });
 
 $("sign-out").addEventListener("click", () => {
+  routeGen += 1;
   sessionStorage.removeItem(TOKEN_KEY);
   showTokenForm();
 });

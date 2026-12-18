@@ -256,3 +256,64 @@ fn output_without_newlines_pushed_in_small_pieces_stays_fast() {
         started.elapsed()
     );
 }
+
+// Second review pass on PR #21.
+
+#[test]
+fn many_quoted_values_in_one_long_line_stay_fast() {
+    let rules = Redactor::default();
+    let line = "password=\"a\" ".repeat(80_000) + &"token:'a',".repeat(80_000);
+    let started = std::time::Instant::now();
+    let out = rules.redact(line.as_bytes());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(!String::from_utf8_lossy(&out).contains("=\"a\""));
+}
+
+#[test]
+fn overlapping_known_values_across_a_piece_boundary_are_caught() {
+    let rules = Arc::new(Redactor::new(["abcdef", "defghijklm"]));
+    let mut lr = LineRedactor::new(rules);
+    // "defghijklm" crosses the cut that "abcdef" alone would choose.
+    for shift in 0..12 {
+        let mut line = vec![b'x'; MAX_LINE_BYTES - 9 - shift];
+        line.extend_from_slice(b"abcdefghijklm");
+        // No newline yet, so the line is released in pieces.
+        let mut stored = lr.push(&line);
+        stored.extend(lr.push(b" tail\n"));
+        stored.extend(lr.finish());
+        let text = String::from_utf8(stored).unwrap();
+        assert!(!text.contains("ghijklm"), "shift {shift} leaked");
+        assert!(text.ends_with("[REDACTED] tail\n"), "shift {shift}");
+    }
+}
+
+#[test]
+fn an_escaped_quote_inside_escaped_json_does_not_end_the_value() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, r#"{"body":"{\"password\":\"a\\\"leak\",\"u\":1}"}"#),
+        r#"{"body":"{\"password\":\"[REDACTED]\",\"u\":1}"}"#
+    );
+}
+
+#[test]
+fn a_url_password_does_not_reach_past_the_end_of_the_url() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, r#"{"url":"postgres://u:pw@h","mail":"x@y.com"}"#),
+        r#"{"url":"postgres://u:[REDACTED]@h","mail":"x@y.com"}"#
+    );
+}
+
+#[test]
+fn a_carriage_return_does_not_end_a_quoted_value() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, "password=\"ab\rcd\" x"),
+        "password=\"[REDACTED]\" x"
+    );
+}

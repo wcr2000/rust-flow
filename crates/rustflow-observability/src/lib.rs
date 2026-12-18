@@ -107,19 +107,21 @@ impl Redactor {
         }
     }
 
-    /// `cut`, moved forward to the end of a known value that spans it, so
-    /// that redacting `buf[..cut]` and `buf[cut..]` apart misses nothing
-    /// that is complete in `buf`.
+    /// `cut`, moved forward past every known value that spans it (and any
+    /// value overlapping those), so that redacting `buf[..cut]` and
+    /// `buf[cut..]` apart misses nothing that is complete in `buf`.
     fn safe_cut(&self, buf: &[u8], cut: usize) -> usize {
-        let mut i = 0;
-        while i < cut {
-            match self.known_at(buf, i) {
-                Some(len) if i + len > cut => return i + len,
-                Some(len) => i += len,
-                None => i += 1,
+        let mut end = cut;
+        let mut i = cut.saturating_sub(self.longest_secret());
+        while i < end && i < buf.len() {
+            for s in &self.secrets {
+                if i + s.len() > end && buf[i..].starts_with(s) {
+                    end = i + s.len();
+                }
             }
+            i += 1;
         }
-        cut
+        end
     }
 }
 
@@ -246,7 +248,7 @@ fn url_password_ranges(line: &[u8], ranges: &mut Vec<(usize, usize)>) {
         let pass_start = colon + 1;
         let authority_end = line[pass_start..]
             .iter()
-            .position(|&b| b == b'/' || b.is_ascii_whitespace())
+            .position(|&b| b"/?#\"'<>".contains(&b) || b.is_ascii_whitespace())
             .map_or(line.len(), |p| pass_start + p);
         let at = line[pass_start..authority_end]
             .iter()
@@ -358,26 +360,29 @@ fn value_after_key(line: &[u8], i: usize) -> Option<(usize, usize)> {
 }
 
 /// End of a quoted value starting at `j`. A plain-quoted value skips
-/// backslash escapes; an escaped-quoted one ends at the next `\q`. A value
-/// with no closing quote runs to the end of the line.
+/// backslash escapes; an escaped-quoted one ends at the next `\q` that is
+/// not itself escaped (`\\\q`). A value with no closing quote runs to the
+/// end of the line (`\n`).
 fn quoted_end(line: &[u8], j: usize, q: u8, escaped: bool) -> usize {
-    let line_end = line[j..]
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .map_or(line.len(), |p| j + p);
     let mut k = j;
-    while k < line_end {
+    while k < line.len() {
         match line[k] {
+            b'\n' => return k,
             b'\\' if escaped => {
                 if line.get(k + 1) == Some(&q) {
                     return k;
                 }
-                k += 2;
+                // `\\\"` is a quote inside the inner string.
+                if line[k + 1..].starts_with(&[b'\\', b'\\', q]) {
+                    k += 4;
+                } else {
+                    k += 2;
+                }
             }
             b'\\' => k += 2,
             b if b == q && !escaped => return k,
             _ => k += 1,
         }
     }
-    line_end
+    line.len()
 }

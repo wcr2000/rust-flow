@@ -36,8 +36,8 @@ What is replaced by `[REDACTED]`:
    more spaces or tabs, a run of at least 8 characters from `A-Z a-z 0-9 . _ ~ + /
    = -`.
 3. **Passwords in URLs.** In `scheme://user:password@host`, the password:
-   from the `:` after the user to the last `@` before the next `/`,
-   whitespace or the end of the line, as URL parsers read it (so a
+   from the `:` after the user to the last `@` before the next `/`, `?`,
+   `#`, `"`, `'`, `<`, `>`, whitespace or the end of the line, as URL parsers read it (so a
    password may contain `@`).
 4. **Sensitive assignments.** A key that contains, in any case, one of
    `password`, `passwd`, `secret`, `token`, `api_key`, `apikey`,
@@ -47,7 +47,8 @@ What is replaced by `[REDACTED]`:
    string), and with spaces or tabs around the separator. The key runs over
    `A-Z a-z 0-9 _ . -`. A quoted value ends at its closing quote, skipping
    backslash escapes (an escaped-quoted value ends at the next escaped
-   quote); a value whose quote never closes runs to the end of the line. An
+   quote that is not itself escaped, `\\\"`); a value whose quote never
+   closes runs to the end of the line (`\n`; a `\r` does not end it). An
    unquoted value ends at whitespace, `"`, `'`, `,`, `;` or `&`. An empty
    value is left alone.
 
@@ -67,7 +68,8 @@ How it is applied:
 - A line longer than 64 KiB is redacted and stored in pieces. The last
   bytes of each piece (one less than the longest known value) are held back
   and joined to the next piece, so a known value split across the boundary
-  is still caught; the patterns are not, which is a documented gap. The
+  is still caught, as is any known value overlapping it; the patterns are
+  not, which is a documented gap. The
   hold is capped at 32 KiB, so a known value longer than that can be missed
   across a boundary (documented gap).
 - Output that never ends a line (a progress bar that rewrites itself with
@@ -113,6 +115,9 @@ filesystem:
   so an export never overwrites. Directories are `0700`, files `0600`.
 - Prints the path of `run-RUN_ID`. Exit 1 if the run does not exist or the
   directory exists.
+- Every task ID is checked before anything is created. If writing fails
+  part way, the export removes the `run-RUN_ID` directory it created, so a
+  retry can start again (a `DIR` it created stays).
 
 ## HTTP API additions
 
