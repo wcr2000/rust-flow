@@ -105,12 +105,21 @@ async function api(path, method = "GET") {
     showTokenForm();
     throw new SignedOut();
   }
-  const res = await fetch(path, {
-    method,
-    headers: { Authorization: `Bearer ${token}` },
-    cache: "no-store",
-    credentials: "omit",
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      credentials: "omit",
+    });
+  } catch (e) {
+    if (gen !== routeGen) throw new Stale();
+    throw e;
+  }
+  // Checked before anything else, so an old answer (even a 401 for an old
+  // token) never touches the page or the token the user has now.
+  if (gen !== routeGen) throw new Stale();
   if (res.status === 401) {
     sessionStorage.removeItem(TOKEN_KEY);
     showTokenForm("The token was not accepted.");

@@ -112,7 +112,7 @@ impl Redactor {
     /// `buf[cut..]` apart misses nothing that is complete in `buf`.
     fn safe_cut(&self, buf: &[u8], cut: usize) -> usize {
         let mut end = cut;
-        let mut i = cut.saturating_sub(self.longest_secret());
+        let mut i = cut.saturating_sub(self.longest_secret().min(MAX_LINE_BYTES / 2));
         while i < end && i < buf.len() {
             for s in &self.secrets {
                 if i + s.len() > end && buf[i..].starts_with(s) {
@@ -248,7 +248,7 @@ fn url_password_ranges(line: &[u8], ranges: &mut Vec<(usize, usize)>) {
         let pass_start = colon + 1;
         let authority_end = line[pass_start..]
             .iter()
-            .position(|&b| b"/?#\"'<>".contains(&b) || b.is_ascii_whitespace())
+            .position(|&b| b"/?#\\".contains(&b) || b.is_ascii_whitespace())
             .map_or(line.len(), |p| pass_start + p);
         let at = line[pass_start..authority_end]
             .iter()
@@ -366,21 +366,20 @@ fn value_after_key(line: &[u8], i: usize) -> Option<(usize, usize)> {
 fn quoted_end(line: &[u8], j: usize, q: u8, escaped: bool) -> usize {
     let mut k = j;
     while k < line.len() {
-        match line[k] {
-            b'\n' => return k,
-            b'\\' if escaped => {
-                if line.get(k + 1) == Some(&q) {
-                    return k;
-                }
-                // `\\\"` is a quote inside the inner string.
-                if line[k + 1..].starts_with(&[b'\\', b'\\', q]) {
-                    k += 4;
-                } else {
-                    k += 2;
-                }
+        match (line[k], line.get(k + 1).copied()) {
+            (b'\n', _) => return k,
+            // A backslash right before the end of the line ends the value
+            // there, so the newline stays outside the replaced part.
+            (b'\\', Some(b'\n')) => return k + 1,
+            (b'\\', Some(n)) if escaped && n == q => return k,
+            // An inner backslash (`\\`) escapes exactly one inner
+            // character, itself written `\x` or `x`.
+            (b'\\', Some(b'\\')) if escaped => {
+                k += 2;
+                k += if line.get(k) == Some(&b'\\') { 2 } else { 1 };
             }
-            b'\\' => k += 2,
-            b if b == q && !escaped => return k,
+            (b'\\', _) => k += 2,
+            (b, _) if b == q && !escaped => return k,
             _ => k += 1,
         }
     }

@@ -301,12 +301,21 @@ fn an_escaped_quote_inside_escaped_json_does_not_end_the_value() {
 }
 
 #[test]
-fn a_url_password_does_not_reach_past_the_end_of_the_url() {
+fn url_passwords_with_quote_characters_are_replaced() {
     let rules = none();
+    // Quotes and angle brackets are legal in a password, so they do not end
+    // it; when an @ follows in nearby text, more is replaced, never less.
     assert_eq!(
-        red(&rules, r#"{"url":"postgres://u:pw@h","mail":"x@y.com"}"#),
-        r#"{"url":"postgres://u:[REDACTED]@h","mail":"x@y.com"}"#
+        red(&rules, "postgres://u:pa'ss@db/x"),
+        "postgres://u:[REDACTED]@db/x"
     );
+    assert_eq!(
+        red(&rules, "postgres://u:pa<ss@db/x"),
+        "postgres://u:[REDACTED]@db/x"
+    );
+    let out = red(&rules, r#"{"url":"postgres://u:pw@h","mail":"x@y.com"}"#);
+    assert!(!out.contains("pw@"), "{out}");
+    assert!(out.contains("[REDACTED]@y.com"), "{out}");
 }
 
 #[test]
@@ -315,5 +324,29 @@ fn a_carriage_return_does_not_end_a_quoted_value() {
     assert_eq!(
         red(&rules, "password=\"ab\rcd\" x"),
         "password=\"[REDACTED]\" x"
+    );
+}
+
+// Third review pass on PR #21.
+
+#[test]
+fn a_backslash_before_the_newline_keeps_the_lines_apart() {
+    let rules = Arc::new(Redactor::default());
+    let mut lr = LineRedactor::new(rules);
+    assert_eq!(
+        lr.push(b"password=\"abc\\\nnext line\n"),
+        b"password=\"[REDACTED]\nnext line\n"
+    );
+}
+
+#[test]
+fn an_escaped_backslash_before_the_closing_escaped_quote_ends_the_value() {
+    let rules = none();
+    assert_eq!(
+        red(
+            &rules,
+            r#"{"b":"{\"password\":\"a\\\\\",\"user\":\"bob\"}"}"#
+        ),
+        r#"{"b":"{\"password\":\"[REDACTED]\",\"user\":\"bob\"}"}"#
     );
 }
