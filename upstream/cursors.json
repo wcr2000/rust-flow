@@ -1,0 +1,31 @@
+{
+  "classifier_version": "rules-v1",
+  "repo": "apache/airflow",
+  "streams": {
+    "advisories": {
+      "last_success_scan": "2026-12-18T17:50:43Z",
+      "pages": 2,
+      "seen": 146,
+      "watermark": "2026-11-27T15:32:32Z"
+    },
+    "issues": {
+      "last_success_scan": "2026-12-18T17:29:20Z",
+      "pages": 735,
+      "seen": 15843,
+      "watermark": "2026-12-18T17:03:54Z"
+    },
+    "pulls": {
+      "last_success_scan": "2026-12-18T17:50:37Z",
+      "pages": 577,
+      "seen": 57671,
+      "watermark": "2026-12-18T17:26:23Z"
+    },
+    "releases": {
+      "last_success_scan": "2026-12-18T17:50:40Z",
+      "pages": 2,
+      "seen": 132,
+      "watermark": "2026-12-14T12:49:14Z"
+    }
+  },
+  "updated_at": "2026-12-18T17:50:43Z"
+}
