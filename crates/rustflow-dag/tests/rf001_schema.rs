@@ -1,5 +1,7 @@
 //! RF-001: YAML v1 pipeline schema. See specs/RF-001-pipeline-schema.md.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 mod common;
 
 use common::*;
@@ -145,7 +147,11 @@ fn dangling_dependency_rejected() {
         ("a", task(&["true"], &[])),
         ("b", task(&["true"], &["a", "missing"])),
     ]);
-    assert_has(&errors(&doc), K::DanglingDependency, "tasks.b.depends_on[1]");
+    assert_has(
+        &errors(&doc),
+        K::DanglingDependency,
+        "tasks.b.depends_on[1]",
+    );
 }
 
 #[test]
@@ -154,7 +160,11 @@ fn repeated_dependency_rejected() {
         ("a", task(&["true"], &[])),
         ("b", task(&["true"], &["a", "a"])),
     ]);
-    assert_has(&errors(&doc), K::DuplicateDependency, "tasks.b.depends_on[1]");
+    assert_has(
+        &errors(&doc),
+        K::DuplicateDependency,
+        "tasks.b.depends_on[1]",
+    );
 }
 
 #[test]
@@ -209,18 +219,39 @@ fn command_must_be_argv_of_strings() {
     assert_has(&d, K::InvalidValue, "tasks.empty_program.command[0]");
     assert_has(&d, K::InvalidType, "tasks.number_arg.command[1]");
     assert_has(&d, K::InvalidValue, "tasks.nul.command[1]");
-    assert!(!d.iter().any(|x| x.path.starts_with("tasks.empty_arg_ok")), "{d}");
+    assert!(
+        !d.iter().any(|x| x.path.starts_with("tasks.empty_arg_ok")),
+        "{d}"
+    );
 }
 
 #[test]
 fn numeric_limits_enforced() {
     let doc = pipeline(vec![
-        ("t0", map([("command", strs(&["true"])), ("timeout_seconds", i(0))])),
-        ("tneg", map([("command", strs(&["true"])), ("timeout_seconds", i(-5))])),
-        ("tstr", map([("command", strs(&["true"])), ("timeout_seconds", s("300"))])),
-        ("a0", map([("command", strs(&["true"])), ("max_attempts", i(0))])),
-        ("a101", map([("command", strs(&["true"])), ("max_attempts", i(101))])),
-        ("a100", map([("command", strs(&["true"])), ("max_attempts", i(100))])),
+        (
+            "t0",
+            map([("command", strs(&["true"])), ("timeout_seconds", i(0))]),
+        ),
+        (
+            "tneg",
+            map([("command", strs(&["true"])), ("timeout_seconds", i(-5))]),
+        ),
+        (
+            "tstr",
+            map([("command", strs(&["true"])), ("timeout_seconds", s("300"))]),
+        ),
+        (
+            "a0",
+            map([("command", strs(&["true"])), ("max_attempts", i(0))]),
+        ),
+        (
+            "a101",
+            map([("command", strs(&["true"])), ("max_attempts", i(101))]),
+        ),
+        (
+            "a100",
+            map([("command", strs(&["true"])), ("max_attempts", i(100))]),
+        ),
     ]);
     let d = errors(&doc);
     assert_has(&d, K::InvalidValue, "tasks.t0.timeout_seconds");
@@ -242,7 +273,10 @@ fn env_refs_validated() {
                 map([
                     ("1BAD", s("x")),
                     ("REF_BAD_NAME", map([("from_env", s("not-valid"))])),
-                    ("REF_EXTRA", map([("from_env", s("OK")), ("default", s("x"))])),
+                    (
+                        "REF_EXTRA",
+                        map([("from_env", s("OK")), ("default", s("x"))]),
+                    ),
                     ("REF_NUM", i(3)),
                     ("REF_EMPTY", map([])),
                     ("GOOD", map([("from_env", s("HOST_VAR"))])),
@@ -256,7 +290,10 @@ fn env_refs_validated() {
     assert_has(&d, K::UnknownField, "tasks.a.env.REF_EXTRA.default");
     assert_has(&d, K::InvalidType, "tasks.a.env.REF_NUM");
     assert_has(&d, K::MissingField, "tasks.a.env.REF_EMPTY.from_env");
-    assert!(!d.iter().any(|x| x.path.starts_with("tasks.a.env.GOOD")), "{d}");
+    assert!(
+        !d.iter().any(|x| x.path.starts_with("tasks.a.env.GOOD")),
+        "{d}"
+    );
 }
 
 #[test]

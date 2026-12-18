@@ -19,8 +19,8 @@ upstream material is attributed under its applicable license.
 | Area | Status |
 |---|---|
 | Cargo workspace, CI (fmt, clippy, test, cargo-deny) | in place |
-| RF-001 YAML v1 pipeline schema | in progress |
-| RF-002 DAG validation and deterministic plan | in progress |
+| RF-001 YAML v1 pipeline schema | schema decoder and diagnostics implemented and tested; YAML text loader not yet added |
+| RF-002 DAG validation and deterministic plan | implemented and tested |
 | RF-003 to RF-008 (storage, executor, retries, cron, API/CLI, dashboard) | planned |
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and

@@ -1,5 +1,5 @@
 //! Helpers for building document trees in tests without a YAML parser.
-#![allow(dead_code)]
+#![allow(dead_code, missing_docs)]
 
 use rustflow_dag::Value;
 
@@ -20,7 +20,12 @@ pub fn strs(items: &[&str]) -> Value {
 }
 
 pub fn map<const N: usize>(entries: [(&str, Value); N]) -> Value {
-    Value::Map(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    Value::Map(
+        entries
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+    )
 }
 
 /// A task with a command and dependencies.

@@ -1,6 +1,8 @@
 //! RF-002: DAG validation and deterministic planning.
 //! See specs/RF-002-dag-planning.md.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 mod common;
 
 use std::collections::BTreeSet;
@@ -47,7 +49,10 @@ fn two_node_cycle_rejected_with_path() {
         ("c", task(&["true"], &[])),
     ]);
     let d = plan(&s).unwrap_err();
-    let c = d.iter().find(|x| x.kind == K::Cycle).expect("cycle diagnostic");
+    let c = d
+        .iter()
+        .find(|x| x.kind == K::Cycle)
+        .expect("cycle diagnostic");
     assert!(c.message.contains("a -> b -> a"), "{}", c.message);
 }
 
@@ -61,7 +66,10 @@ fn longer_cycle_reported_from_smallest_id_in_run_order() {
         ("after", task(&["true"], &["z"])),
     ]);
     let d = plan(&s).unwrap_err();
-    let c = d.iter().find(|x| x.kind == K::Cycle).expect("cycle diagnostic");
+    let c = d
+        .iter()
+        .find(|x| x.kind == K::Cycle)
+        .expect("cycle diagnostic");
     assert!(c.message.contains("x -> y -> z -> x"), "{}", c.message);
     assert_eq!(d.iter().filter(|x| x.kind == K::Cycle).count(), 1);
 }
