@@ -22,7 +22,8 @@ upstream material is attributed under its applicable license.
 | RF-001 YAML v1 pipeline schema | YAML loader, schema decoder and diagnostics implemented and tested |
 | RF-002 DAG validation and deterministic plan | implemented and tested |
 | RF-003 run persistence (SQLite state, run keys, claims with fences) | implemented and tested |
-| RF-004 to RF-008 (executor, retries, cron, API/CLI, dashboard) | planned |
+| RF-004 local process executor (no shell, clean env, timeout, cancel, group kill, output cap, slots; Linux/macOS) | implemented and tested |
+| RF-005 to RF-008 (retries, cron, API/CLI, dashboard) | planned |
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
 acceptance criteria, and [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md)

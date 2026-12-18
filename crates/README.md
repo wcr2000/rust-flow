@@ -6,7 +6,7 @@
 | rustflow-dag | schema, validation, topological plan | RF-001, RF-002 |
 | rustflow-storage | SQLite store: migrations, runs, tasks, attempts, claims, events | RF-003 |
 | rustflow-scheduler | due intervals, eligibility, claims, reconciliation | RF-005, RF-006 |
-| rustflow-executor | local subprocess lifecycle, resource limits | RF-004 |
+| rustflow-executor | local subprocess lifecycle: spawn, timeout, cancel, group kill, output capture, slots | RF-004 |
 | rustflow-api | versioned HTTP endpoints, auth | RF-007 |
 | rustflow-cli | `rustflow` binary | RF-007 |
 | rustflow-observability | tracing, metrics, redacted logs | RF-008 |
