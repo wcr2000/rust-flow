@@ -1,4 +1,4 @@
-//! SQLite run persistence (RF-003).
+//! SQLite run persistence (RF-003) and schedule state (RF-006).
 //!
 //! A [`Store`] wraps one SQLite connection. Open one per thread; SQLite
 //! serialises writers across connections and processes. Every write that must
@@ -7,6 +7,7 @@
 
 mod error;
 mod migrations;
+mod schedule;
 
 use std::path::Path;
 use std::time::Duration;
@@ -17,6 +18,7 @@ use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis, new_run_id};
 
 pub use error::StoreError;
 pub use migrations::LATEST_SCHEMA_VERSION;
+pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 
 use migrations::MIGRATIONS;
 
@@ -358,119 +360,12 @@ impl Store {
     /// Run keys are unique per workflow. Reusing a key with a different
     /// snapshot, trigger or logical interval is a [`StoreError::Conflict`].
     pub fn create_run(&mut self, new: &NewRun, now: UnixMillis) -> Result<CreatedRun> {
-        if new.tasks.iter().any(|t| t.max_attempts == 0) {
-            return Err(StoreError::Conflict(
-                "max_attempts must be at least 1".to_owned(),
-            ));
-        }
-        let fp = fingerprint(&new.snapshot);
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-        type Existing = (String, String, String, Option<i64>, Option<i64>);
-        let existing: Option<Existing> = tx
-            .query_row(
-                "SELECT r.run_id, v.snapshot, r.trigger_kind, r.logical_start, r.logical_end
-                 FROM run r
-                 JOIN workflow_version v ON v.version_id = r.version_id
-                 WHERE r.workflow = ?1 AND r.run_key = ?2",
-                [&new.workflow, &new.run_key],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-            )
-            .optional()?;
-        if let Some((run_id, snapshot, trigger, start, end)) = existing {
-            let mismatch = if snapshot != new.snapshot {
-                Some("a different pipeline")
-            } else if trigger != new.trigger.as_str() {
-                Some("a different trigger")
-            } else if start != new.logical_start.map(|t| t.0) || end != new.logical_end.map(|t| t.0)
-            {
-                Some("a different logical interval")
-            } else {
-                None
-            };
-            return match mismatch {
-                None => Ok(CreatedRun::Existing(run_id)),
-                Some(what) => Err(StoreError::Conflict(format!(
-                    "run key `{}` of workflow `{}` is already used by run {run_id} with {what}",
-                    new.run_key, new.workflow
-                ))),
-            };
-        }
-
-        let version_id: Option<i64> = {
-            let mut stmt = tx.prepare(
-                "SELECT version_id, snapshot FROM workflow_version
-                 WHERE workflow = ?1 AND fingerprint = ?2 ORDER BY version_id",
-            )?;
-            let rows = stmt.query_map(params![new.workflow, fp], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-            })?;
-            let mut found = None;
-            for row in rows {
-                let (id, snapshot) = row?;
-                if snapshot == new.snapshot {
-                    found = Some(id);
-                    break;
-                }
-            }
-            found
-        };
-        let version_id = match version_id {
-            Some(id) => id,
-            None => {
-                tx.execute(
-                    "INSERT INTO workflow_version (workflow, fingerprint, snapshot, created_at)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![new.workflow, fp, new.snapshot, now.0],
-                )?;
-                tx.last_insert_rowid()
-            }
-        };
-
-        let run_id = new_run_id();
-        tx.execute(
-            "INSERT INTO run (run_id, workflow, version_id, run_key, trigger_kind,
-                              logical_start, logical_end, state, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                run_id,
-                new.workflow,
-                version_id,
-                new.run_key,
-                new.trigger.as_str(),
-                new.logical_start.map(|t| t.0),
-                new.logical_end.map(|t| t.0),
-                RunState::Queued.as_str(),
-                now.0
-            ],
-        )?;
-        for t in &new.tasks {
-            tx.execute(
-                "INSERT INTO task_instance (run_id, task_id, state, max_attempts, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    run_id,
-                    t.task_id,
-                    TaskState::Pending.as_str(),
-                    t.max_attempts,
-                    now.0
-                ],
-            )?;
-        }
-        let detail = format!("trigger={} key={}", new.trigger.as_str(), new.run_key);
-        insert_event(
-            &tx,
-            &EventInput {
-                kind: "run_created",
-                to_state: Some(RunState::Queued.as_str()),
-                detail: Some(&detail),
-                ..EventInput::new(&run_id, &self.actor, now)
-            },
-        )?;
+        let created = create_run_in(&tx, &self.actor, new, now)?;
         tx.commit()?;
-        Ok(CreatedRun::Created(run_id))
+        Ok(created)
     }
 
     /// A run by ID.
@@ -1207,6 +1102,120 @@ fn insert_event(conn: &Connection, e: &EventInput<'_>) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+/// The version row holding exactly `snapshot` for `workflow`, created if
+/// missing.
+/// The body of [`Store::create_run`], inside a transaction the caller owns.
+pub(crate) fn create_run_in(
+    tx: &Connection,
+    actor: &str,
+    new: &NewRun,
+    now: UnixMillis,
+) -> Result<CreatedRun> {
+    if new.tasks.iter().any(|t| t.max_attempts == 0) {
+        return Err(StoreError::Conflict(
+            "max_attempts must be at least 1".to_owned(),
+        ));
+    }
+    type Existing = (String, String, String, Option<i64>, Option<i64>);
+    let existing: Option<Existing> = tx
+        .query_row(
+            "SELECT r.run_id, v.snapshot, r.trigger_kind, r.logical_start, r.logical_end
+             FROM run r
+             JOIN workflow_version v ON v.version_id = r.version_id
+             WHERE r.workflow = ?1 AND r.run_key = ?2",
+            [&new.workflow, &new.run_key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    if let Some((run_id, snapshot, trigger, start, end)) = existing {
+        let mismatch = if snapshot != new.snapshot {
+            Some("a different pipeline")
+        } else if trigger != new.trigger.as_str() {
+            Some("a different trigger")
+        } else if start != new.logical_start.map(|t| t.0) || end != new.logical_end.map(|t| t.0) {
+            Some("a different logical interval")
+        } else {
+            None
+        };
+        return match mismatch {
+            None => Ok(CreatedRun::Existing(run_id)),
+            Some(what) => Err(StoreError::Conflict(format!(
+                "run key `{}` of workflow `{}` is already used by run {run_id} with {what}",
+                new.run_key, new.workflow
+            ))),
+        };
+    }
+
+    let version_id = version_for(tx, &new.workflow, &new.snapshot, now)?;
+
+    let run_id = new_run_id();
+    tx.execute(
+        "INSERT INTO run (run_id, workflow, version_id, run_key, trigger_kind,
+                          logical_start, logical_end, state, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            run_id,
+            new.workflow,
+            version_id,
+            new.run_key,
+            new.trigger.as_str(),
+            new.logical_start.map(|t| t.0),
+            new.logical_end.map(|t| t.0),
+            RunState::Queued.as_str(),
+            now.0
+        ],
+    )?;
+    for t in &new.tasks {
+        tx.execute(
+            "INSERT INTO task_instance (run_id, task_id, state, max_attempts, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                run_id,
+                t.task_id,
+                TaskState::Pending.as_str(),
+                t.max_attempts,
+                now.0
+            ],
+        )?;
+    }
+    let detail = format!("trigger={} key={}", new.trigger.as_str(), new.run_key);
+    insert_event(
+        tx,
+        &EventInput {
+            kind: "run_created",
+            to_state: Some(RunState::Queued.as_str()),
+            detail: Some(&detail),
+            ..EventInput::new(&run_id, actor, now)
+        },
+    )?;
+    Ok(CreatedRun::Created(run_id))
+}
+
+fn version_for(conn: &Connection, workflow: &str, snapshot: &str, now: UnixMillis) -> Result<i64> {
+    let fp = fingerprint(snapshot);
+    {
+        let mut stmt = conn.prepare(
+            "SELECT version_id, snapshot FROM workflow_version
+             WHERE workflow = ?1 AND fingerprint = ?2 ORDER BY version_id",
+        )?;
+        let rows = stmt.query_map(params![workflow, fp], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, text) = row?;
+            if text == snapshot {
+                return Ok(id);
+            }
+        }
+    }
+    conn.execute(
+        "INSERT INTO workflow_version (workflow, fingerprint, snapshot, created_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![workflow, fp, snapshot, now.0],
+    )?;
+    Ok(conn.last_insert_rowid())
 }
 
 /// Non-cryptographic 64-bit FNV-1a fingerprint used only to find candidate

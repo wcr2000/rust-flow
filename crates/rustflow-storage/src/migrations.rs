@@ -8,10 +8,11 @@ pub(crate) struct Migration {
 }
 
 /// All migrations, in order. Versions start at 1 and have no gaps.
-pub(crate) const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "runs, tasks, attempts and events",
-    sql: r#"
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "runs, tasks, attempts and events",
+        sql: r#"
 CREATE TABLE workflow_version (
     version_id  INTEGER PRIMARY KEY,
     workflow    TEXT NOT NULL,
@@ -87,10 +88,44 @@ CREATE TABLE event (
 );
 CREATE INDEX event_by_run ON event (run_id, event_id);
 "#,
-}];
+    },
+    Migration {
+        version: 2,
+        name: "schedules",
+        sql: r#"
+CREATE UNIQUE INDEX workflow_version_owner ON workflow_version (workflow, version_id);
+
+CREATE TABLE schedule (
+    workflow        TEXT PRIMARY KEY,
+    version_id      INTEGER NOT NULL,
+    cron            TEXT NOT NULL,
+    timezone        TEXT NOT NULL,
+    catchup         INTEGER NOT NULL CHECK (catchup IN (0, 1)),
+    paused          INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    cursor          INTEGER NOT NULL,
+    missed_total    INTEGER NOT NULL DEFAULT 0 CHECK (missed_total >= 0),
+    missed_count    INTEGER CHECK (missed_count >= 1),
+    missed_at_least INTEGER CHECK (missed_at_least IN (0, 1)),
+    missed_first    INTEGER,
+    missed_last     INTEGER,
+    missed_reason   TEXT CHECK (missed_reason IN ('catchup_off', 'catchup_limit', 'paused')),
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    -- The last missed batch is either wholly present or wholly absent.
+    CHECK ((missed_count IS NULL) = (missed_reason IS NULL)
+       AND (missed_count IS NULL) = (missed_at_least IS NULL)
+       AND (missed_count IS NULL) = (missed_first IS NULL)
+       AND (missed_count IS NULL) = (missed_last IS NULL)),
+    CHECK (missed_first <= missed_last),
+    -- The version must belong to this schedule's workflow.
+    FOREIGN KEY (workflow, version_id) REFERENCES workflow_version (workflow, version_id)
+);
+"#,
+    },
+];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 1;
+pub const LATEST_SCHEMA_VERSION: u32 = 2;
 
 #[cfg(test)]
 mod tests {

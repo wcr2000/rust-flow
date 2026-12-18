@@ -53,8 +53,9 @@ Top level (mapping, unknown keys rejected):
 |---|---|---|---|
 | `version` | yes | integer | must be `1`; other integers are `unsupported-version` |
 | `name` | yes | string | identifier: 1–128 chars of `A-Z a-z 0-9 _ - .`, starting with a letter, digit or `_` |
-| `schedule` | no | string | non-blank; cron semantics are RF-006 |
-| `timezone` | no | string | non-blank; IANA validation is RF-006 |
+| `schedule` | no | string | non-blank cron expression (RF-006) |
+| `timezone` | no | string | IANA name, needs `schedule`; default UTC (RF-006) |
+| `catchup` | no | boolean | needs `schedule`; default false (RF-006) |
 | `tasks` | yes | mapping | at least one task; keys are task IDs (identifier rules) |
 
 Task (mapping, unknown keys rejected):
