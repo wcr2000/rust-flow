@@ -305,7 +305,10 @@ impl Decoder {
         // Task IDs that were declared with a valid name, even if the body is
         // invalid. Dependencies on these are not reported as dangling.
         let mut declared: BTreeSet<&str> = BTreeSet::new();
-        let mut decoded: BTreeMap<TaskId, (TaskSpec, String)> = BTreeMap::new();
+        let mut decoded: BTreeMap<TaskId, TaskSpec> = BTreeMap::new();
+        // The first `depends_on` of every task with a valid ID, decoded or not,
+        // so a dangling dependency is reported even when other fields fail.
+        let mut raw_deps: Vec<(String, &Value)> = Vec::new();
         let mut ok = true;
 
         for (key, body) in entries {
@@ -325,20 +328,29 @@ impl Decoder {
                 continue;
             };
             declared.insert(key.as_str());
+            let first_deps = match body {
+                Value::Map(fields) => fields.iter().find(|(k, _)| k == "depends_on"),
+                _ => None,
+            };
+            if let Some((_, deps)) = first_deps {
+                raw_deps.push((join(&path, "depends_on"), deps));
+            }
             match self.task(body, &path) {
                 Some(spec) => {
-                    decoded.insert(id, (spec, path));
+                    decoded.insert(id, spec);
                 }
                 None => ok = false,
             }
         }
 
-        for (spec, path) in decoded.values() {
-            for (i, dep) in spec.depends_on.iter().enumerate() {
-                if !declared.contains(dep.as_str()) {
+        for (path, deps) in raw_deps {
+            let Value::Seq(items) = deps else { continue };
+            for (i, item) in items.iter().enumerate() {
+                let Value::Str(dep) = item else { continue };
+                if TaskId::parse(dep).is_some() && !declared.contains(dep.as_str()) {
                     self.push(
                         K::DanglingDependency,
-                        index(&join(path, "depends_on"), i),
+                        index(&path, i),
                         format!("depends on `{dep}`, which is not a task in this pipeline"),
                     );
                     ok = false;
@@ -346,7 +358,7 @@ impl Decoder {
             }
         }
 
-        ok.then(|| decoded.into_iter().map(|(id, (s, _))| (id, s)).collect())
+        ok.then_some(decoded)
     }
 
     fn task(&mut self, v: &Value, path: &str) -> Option<TaskSpec> {
@@ -440,12 +452,13 @@ impl Decoder {
             return None;
         };
         let mut out: Vec<TaskId> = Vec::with_capacity(items.len());
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
         let mut ok = true;
         for (i, item) in items.iter().enumerate() {
             let p = index(path, i);
             match item {
                 Value::Str(s) => match TaskId::parse(s) {
-                    Some(id) if out.contains(&id) => {
+                    Some(_) if !seen.insert(s.as_str()) => {
                         self.push(
                             K::DuplicateDependency,
                             p,

@@ -28,7 +28,7 @@ const CORE_TAG_PREFIX: &str = "tag:yaml.org,2002:";
 pub fn parse_yaml(text: &str) -> Result<Value, Diagnostics> {
     if text.len() > MAX_YAML_BYTES {
         return Err(syntax(format!(
-            "document is {} bytes, larger than the limit of {MAX_YAML_BYTES} bytes",
+            "line 1, column 1: document is {} bytes, larger than the limit of {MAX_YAML_BYTES} bytes",
             text.len()
         )));
     }
@@ -161,9 +161,10 @@ impl Builder {
             key: key @ None, ..
         }) = self.stack.last_mut()
         {
-            // A key keeps its text as written, so `1:` names the key "1".
-            if let Some(t) = tag {
-                core_tag(t, mark)?;
+            // A key keeps its text as written, so `1:` names the key "1",
+            // but a tagged key must still match its tag.
+            if tag.is_some() {
+                resolve_scalar(text.clone(), style, tag, mark)?;
             }
             *key = Some(text);
             return Ok(());
@@ -268,9 +269,9 @@ fn resolve_plain(text: String) -> Value {
         Value::Int(i)
     } else if let Some(f) = parse_float(&text) {
         Value::Float(f)
-    } else if is_decimal_int(&text) {
-        // Too large for i64: still a number, never a string.
-        text.parse::<f64>().map_or(Value::Str(text), Value::Float)
+    } else if let Some(f) = big_int(&text) {
+        // An integer too large for i64 is still a number, never a string.
+        Value::Float(f)
     } else {
         Value::Str(text)
     }
@@ -305,6 +306,26 @@ fn parse_int(s: &str) -> Option<i64> {
     } else {
         None
     }
+}
+
+/// Value of a decimal, `0o` or `0x` integer that does not fit in i64.
+fn big_int(s: &str) -> Option<f64> {
+    let (digits, base) = if let Some(oct) = s.strip_prefix("0o") {
+        (oct, 8)
+    } else if let Some(hex) = s.strip_prefix("0x") {
+        (hex, 16)
+    } else if is_decimal_int(s) {
+        return s.parse().ok();
+    } else {
+        return None;
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    digits.chars().try_fold(0.0_f64, |acc, c| {
+        c.to_digit(base)
+            .map(|d| acc * f64::from(base) + f64::from(d))
+    })
 }
 
 fn radix(digits: &str, base: u32) -> Option<i64> {

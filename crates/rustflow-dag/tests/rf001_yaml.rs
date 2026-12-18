@@ -183,3 +183,83 @@ fn input_size_is_limited() {
         "{d}"
     );
 }
+
+#[test]
+fn dangling_dependency_reported_even_when_task_has_other_errors() {
+    let text = "version: 1\nname: p\ntasks:\n  a:\n    command: []\n    depends_on: [ghost]\n";
+    let d = yaml_errors(text);
+    assert_has(&d, K::InvalidValue, "tasks.a.command");
+    assert_has(&d, K::DanglingDependency, "tasks.a.depends_on[0]");
+}
+
+#[test]
+fn large_integers_stay_numbers() {
+    let Value::Map(m) = parse_yaml("d: 99999999999999999999\nh: 0xFFFFFFFFFFFFFFFFF\n").unwrap()
+    else {
+        panic!("expected mapping")
+    };
+    assert!(matches!(m[0].1, Value::Float(f) if f > 9.0e19));
+    assert!(matches!(m[1].1, Value::Float(f) if f > 2.0e20));
+}
+
+#[test]
+fn special_floats_follow_core_schema() {
+    let Value::Map(m) = parse_yaml("a: .nan\nb: -.inf\nc: +.nan\nd: .NaN\n").unwrap() else {
+        panic!("expected mapping")
+    };
+    assert!(matches!(m[0].1, Value::Float(f) if f.is_nan()));
+    assert_eq!(m[1].1, Value::Float(f64::NEG_INFINITY));
+    assert_eq!(m[2].1, Value::Str("+.nan".into()));
+    assert!(matches!(m[3].1, Value::Float(f) if f.is_nan()));
+}
+
+#[test]
+fn tagged_values_must_match_their_tag() {
+    for text in [
+        "a: !!int abc\n",
+        "a: !!bool yes\n",
+        "a: !!seq x\n",
+        "a: !!map [1, 2]\n",
+        "a: !!seq {b: 1}\n",
+        "!!int abc: 1\n",
+        "!!seq k: 1\n",
+    ] {
+        let d = parse_yaml(text).unwrap_err();
+        assert!(d.iter().any(|x| x.kind == K::Syntax), "{text:?}: {d}");
+    }
+    assert_eq!(
+        parse_yaml("a: !!float 3\n").unwrap(),
+        Value::Map(vec![("a".into(), Value::Float(3.0))])
+    );
+}
+
+#[test]
+fn syntax_errors_name_the_line() {
+    let d = parse_yaml("a: 1\nb: &x 2\n").unwrap_err();
+    let msg = &d.iter().next().unwrap().message;
+    assert!(msg.starts_with("line 2, column "), "{msg}");
+}
+
+#[test]
+fn block_style_depth_is_limited() {
+    let mut deep = String::new();
+    for level in 0..100 {
+        deep.push_str(&"  ".repeat(level));
+        deep.push_str("k:\n");
+    }
+    deep.push_str(&"  ".repeat(100));
+    deep.push_str("leaf\n");
+    let d = parse_yaml(&deep).unwrap_err();
+    assert!(d.iter().any(|x| x.message.contains("nest")), "{d}");
+}
+
+#[test]
+fn document_at_the_size_limit_is_accepted() {
+    let overhead = "a: \"\"\n".len();
+    let text = format!(
+        "a: \"{}\"\n",
+        "x".repeat(rustflow_dag::MAX_YAML_BYTES - overhead)
+    );
+    assert_eq!(text.len(), rustflow_dag::MAX_YAML_BYTES);
+    assert!(parse_yaml(&text).is_ok());
+}
