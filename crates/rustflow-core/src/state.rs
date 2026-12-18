@@ -159,6 +159,27 @@ impl AttemptState {
     pub fn is_final(self) -> bool {
         self != Self::Running
     }
+
+    /// Whether an attempt that ended in this state may move its task (from
+    /// `running`) to `task`:
+    ///
+    /// | Attempt | Task may become |
+    /// |---|---|
+    /// | succeeded | succeeded |
+    /// | failed, timed_out | failed, retry_wait |
+    /// | canceled | canceled |
+    /// | lost | retry_wait, needs_review, failed |
+    /// | running | nothing (not final) |
+    pub fn allows_task_outcome(self, task: TaskState) -> bool {
+        use TaskState as T;
+        match self {
+            Self::Running => false,
+            Self::Succeeded => task == T::Succeeded,
+            Self::Failed | Self::TimedOut => matches!(task, T::Failed | T::RetryWait),
+            Self::Canceled => task == T::Canceled,
+            Self::Lost => matches!(task, T::RetryWait | T::NeedsReview | T::Failed),
+        }
+    }
 }
 
 /// Derive a run's state from its task states, using the order in the RF-003 spec.

@@ -25,15 +25,17 @@ CREATE TABLE run (
     run_id           TEXT PRIMARY KEY,
     workflow         TEXT NOT NULL,
     version_id       INTEGER NOT NULL REFERENCES workflow_version (version_id),
-    run_key          TEXT NOT NULL UNIQUE,
+    run_key          TEXT NOT NULL,
     trigger_kind     TEXT NOT NULL CHECK (trigger_kind IN ('manual', 'schedule')),
     logical_start    INTEGER,
     logical_end      INTEGER,
-    state            TEXT NOT NULL,
-    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    state            TEXT NOT NULL CHECK (state IN
+                         ('queued', 'running', 'succeeded', 'failed', 'canceled', 'needs_review')),
+    cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
     created_at       INTEGER NOT NULL,
     started_at       INTEGER,
-    ended_at         INTEGER
+    ended_at         INTEGER,
+    UNIQUE (workflow, run_key)
 );
 CREATE INDEX run_by_workflow ON run (workflow, created_at);
 CREATE INDEX run_by_state ON run (state);
@@ -41,7 +43,9 @@ CREATE INDEX run_by_state ON run (state);
 CREATE TABLE task_instance (
     run_id       TEXT NOT NULL REFERENCES run (run_id),
     task_id      TEXT NOT NULL,
-    state        TEXT NOT NULL,
+    state        TEXT NOT NULL CHECK (state IN
+                     ('pending', 'ready', 'running', 'retry_wait', 'succeeded', 'failed',
+                      'upstream_failed', 'canceled', 'needs_review')),
     max_attempts INTEGER NOT NULL CHECK (max_attempts >= 1),
     attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0 AND attempts <= max_attempts),
     fence        INTEGER NOT NULL DEFAULT 0 CHECK (fence >= 0),
@@ -57,7 +61,8 @@ CREATE TABLE attempt (
     number           INTEGER NOT NULL CHECK (number >= 1),
     fence            INTEGER NOT NULL,
     worker_id        TEXT NOT NULL,
-    state            TEXT NOT NULL,
+    state            TEXT NOT NULL CHECK (state IN
+                         ('running', 'succeeded', 'failed', 'timed_out', 'canceled', 'lost')),
     lease_expires_at INTEGER NOT NULL,
     started_at       INTEGER NOT NULL,
     ended_at         INTEGER,

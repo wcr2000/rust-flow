@@ -21,14 +21,18 @@ model"). PostgreSQL and separate workers are P1 (RF-101).
   in its own `BEGIN IMMEDIATE` transaction together with the row that records
   it in `schema_migrations`, so a crash leaves the database either before or
   after a migration, never half way. A database whose version is newer than the
-  binary knows is refused, never modified.
+  binary knows is refused before anything, including the journal mode, is
+  written to it.
 - **Writes that must not race** (create run, claim, finish attempt, state
   changes) run in `BEGIN IMMEDIATE` transactions. SQLite allows one writer at a
   time, so check-then-write inside one transaction is serialised across
   connections and processes.
-- **Run key:** `run.run_key` is `UNIQUE`. Creating a run with an existing key
-  returns the existing run instead of a second one; the same key with a
-  different pipeline snapshot is a conflict.
+- **Run key:** `(run.workflow, run.run_key)` is `UNIQUE`. Creating a run with
+  a key the workflow already used returns the existing run instead of a second
+  one; the same key with a different snapshot, trigger or logical interval is
+  a conflict.
+- **State columns** carry `CHECK` constraints listing the known states, so a
+  bad value is refused when written, not found later when read.
 - **Claims and fencing:** each task instance has a monotonically increasing
   `fence`. A claim requires the task to be `ready`, increments `attempts` and
   `fence`, inserts an `attempt` row with a lease expiry and moves the task to

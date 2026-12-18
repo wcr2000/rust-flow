@@ -275,6 +275,9 @@ impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
+        // Refuse a newer file before anything (including the journal mode)
+        // is written to it.
+        check_not_too_new(read_schema_version(&conn)?)?;
         // WAL lets readers proceed while one writer commits; FULL sync makes a
         // committed transaction durable across power loss.
         let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
@@ -309,13 +312,7 @@ impl Store {
 
     fn migrate(&mut self) -> Result<()> {
         // Check before creating anything, so a newer file is left untouched.
-        let current = self.schema_version()?;
-        if current > LATEST_SCHEMA_VERSION {
-            return Err(StoreError::SchemaTooNew {
-                found: current,
-                supported: LATEST_SCHEMA_VERSION,
-            });
-        }
+        let current = check_not_too_new(read_schema_version(&self.conn)?)?;
         for m in MIGRATIONS.iter().filter(|m| m.version > current) {
             let tx = self
                 .conn
@@ -328,17 +325,7 @@ impl Store {
                  );",
             )?;
             // Re-check inside the write lock: another process may have migrated.
-            let now_version: u32 = tx.query_row(
-                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-                [],
-                |r| r.get(0),
-            )?;
-            if now_version > LATEST_SCHEMA_VERSION {
-                return Err(StoreError::SchemaTooNew {
-                    found: now_version,
-                    supported: LATEST_SCHEMA_VERSION,
-                });
-            }
+            let now_version = check_not_too_new(read_schema_version(&tx)?)?;
             if now_version >= m.version {
                 continue;
             }
@@ -354,20 +341,7 @@ impl Store {
 
     /// Highest applied migration version (0 for an empty database).
     pub fn schema_version(&self) -> Result<u32> {
-        let exists: bool = self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master
-                            WHERE type = 'table' AND name = 'schema_migrations')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !exists {
-            return Ok(0);
-        }
-        Ok(self.conn.query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-            [],
-            |r| r.get(0),
-        )?)
+        check_not_too_new(read_schema_version(&self.conn)?)
     }
 
     /// Applied migration versions, ascending.
@@ -379,9 +353,10 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<u32>>>()?)
     }
 
-    /// Create a run, or return the existing run with the same key.
+    /// Create a run, or return the existing run with the same workflow and key.
     ///
-    /// The same key with a different snapshot is a [`StoreError::Conflict`].
+    /// Run keys are unique per workflow. Reusing a key with a different
+    /// snapshot, trigger or logical interval is a [`StoreError::Conflict`].
     pub fn create_run(&mut self, new: &NewRun, now: UnixMillis) -> Result<CreatedRun> {
         if new.tasks.iter().any(|t| t.max_attempts == 0) {
             return Err(StoreError::Conflict(
@@ -393,23 +368,34 @@ impl Store {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
 
-        let existing: Option<(String, String)> = tx
+        type Existing = (String, String, String, Option<i64>, Option<i64>);
+        let existing: Option<Existing> = tx
             .query_row(
-                "SELECT r.run_id, v.snapshot FROM run r
+                "SELECT r.run_id, v.snapshot, r.trigger_kind, r.logical_start, r.logical_end
+                 FROM run r
                  JOIN workflow_version v ON v.version_id = r.version_id
-                 WHERE r.run_key = ?1",
-                [&new.run_key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                 WHERE r.workflow = ?1 AND r.run_key = ?2",
+                [&new.workflow, &new.run_key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        if let Some((run_id, snapshot)) = existing {
-            return if snapshot == new.snapshot {
-                Ok(CreatedRun::Existing(run_id))
+        if let Some((run_id, snapshot, trigger, start, end)) = existing {
+            let mismatch = if snapshot != new.snapshot {
+                Some("a different pipeline")
+            } else if trigger != new.trigger.as_str() {
+                Some("a different trigger")
+            } else if start != new.logical_start.map(|t| t.0) || end != new.logical_end.map(|t| t.0)
+            {
+                Some("a different logical interval")
             } else {
-                Err(StoreError::Conflict(format!(
-                    "run key `{}` is already used by run {run_id} with a different pipeline",
-                    new.run_key
-                )))
+                None
+            };
+            return match mismatch {
+                None => Ok(CreatedRun::Existing(run_id)),
+                Some(what) => Err(StoreError::Conflict(format!(
+                    "run key `{}` of workflow `{}` is already used by run {run_id} with {what}",
+                    new.run_key, new.workflow
+                ))),
             };
         }
 
@@ -499,13 +485,13 @@ impl Store {
             .optional()?)
     }
 
-    /// A run by its unique key.
-    pub fn run_by_key(&self, run_key: &str) -> Result<Option<RunRecord>> {
+    /// A run by workflow and run key.
+    pub fn run_by_key(&self, workflow: &str, run_key: &str) -> Result<Option<RunRecord>> {
         Ok(self
             .conn
             .query_row(
-                &format!("{RUN_SELECT} WHERE run_key = ?1"),
-                [run_key],
+                &format!("{RUN_SELECT} WHERE workflow = ?1 AND run_key = ?2"),
+                [workflow, run_key],
                 run_from_row,
             )
             .optional()?)
@@ -521,7 +507,8 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Runs that are not terminal (`queued`, `running`), oldest first.
+    /// Runs the scheduler still drives (`queued` or `running`), oldest first.
+    /// Runs in `needs_review` wait for an operator and are not included.
     pub fn active_runs(&self) -> Result<Vec<RunRecord>> {
         let mut stmt = self.conn.prepare(&format!(
             "{RUN_SELECT} WHERE state IN ('queued', 'running')
@@ -624,12 +611,25 @@ impl Store {
     ///
     /// Fails with [`StoreError::Conflict`] if the task is not in `from`, and
     /// with [`StoreError::InvalidTransition`] if `from -> to` is not allowed.
+    /// A task enters `running` only through [`Store::claim`] and leaves it
+    /// only through [`Store::finish_attempt`], so either side being `running`
+    /// is an [`StoreError::InvalidTransition`] here.
     pub fn transition_task(&mut self, t: &TaskTransition<'_>, now: UnixMillis) -> Result<()> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let current = current_task_state(&tx, t.run_id, t.task_id)?;
         check_task_change(t.run_id, t.task_id, current, t.from, t.to)?;
+        if t.from == TaskState::Running || t.to == TaskState::Running {
+            return Err(StoreError::InvalidTransition {
+                subject: format!(
+                    "task {}/{} (use claim to start and finish_attempt to end an attempt)",
+                    t.run_id, t.task_id
+                ),
+                from: t.from.to_string(),
+                to: t.to.to_string(),
+            });
+        }
         tx.execute(
             "UPDATE task_instance SET state = ?3, eligible_at = ?4, updated_at = ?5
              WHERE run_id = ?1 AND task_id = ?2",
@@ -795,7 +795,8 @@ impl Store {
             "UPDATE attempt SET lease_expires_at = ?3
              WHERE attempt_id = ?1 AND fence = ?2 AND state = 'running'
                AND fence = (SELECT t.fence FROM task_instance t
-                            WHERE t.run_id = attempt.run_id AND t.task_id = attempt.task_id)",
+                            WHERE t.run_id = attempt.run_id AND t.task_id = attempt.task_id
+                              AND t.state = 'running')",
             params![attempt_id, fence, lease_until.0],
         )?;
         Ok(n == 1)
@@ -814,11 +815,14 @@ impl Store {
         finish: &Finish,
         now: UnixMillis,
     ) -> Result<FinishOutcome> {
-        if !finish.attempt_state.is_final() {
+        if !finish.attempt_state.allows_task_outcome(finish.task_state) {
             return Err(StoreError::InvalidTransition {
-                subject: format!("attempt {attempt_id}"),
-                from: AttemptState::Running.to_string(),
-                to: finish.attempt_state.to_string(),
+                subject: format!(
+                    "attempt {attempt_id} ending {} (task outcome)",
+                    finish.attempt_state
+                ),
+                from: TaskState::Running.to_string(),
+                to: finish.task_state.to_string(),
             });
         }
         let tx = self
@@ -1030,6 +1034,40 @@ fn attempt_from_row(r: &Row<'_>) -> rusqlite::Result<AttemptRecord> {
     })
 }
 
+/// Highest version in `schema_migrations`, or 0 if the table does not exist.
+/// Read as `i64` so an out-of-range value is reported, not a decode error.
+fn read_schema_version(conn: &Connection) -> Result<i64> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master
+                        WHERE type = 'table' AND name = 'schema_migrations')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Ok(0);
+    }
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+fn check_not_too_new(version: i64) -> Result<u32> {
+    if version < 0 {
+        return Err(StoreError::Corrupt(format!(
+            "negative schema version {version}"
+        )));
+    }
+    match u32::try_from(version) {
+        Ok(v) if v <= LATEST_SCHEMA_VERSION => Ok(v),
+        _ => Err(StoreError::SchemaTooNew {
+            found: u32::try_from(version).unwrap_or(u32::MAX),
+            supported: LATEST_SCHEMA_VERSION,
+        }),
+    }
+}
+
 fn current_task_state(conn: &Connection, run_id: &str, task_id: &str) -> Result<TaskState> {
     let state: Option<String> = conn
         .query_row(
@@ -1147,6 +1185,72 @@ mod tests {
         assert_eq!(fingerprint(""), "fnv1a64:cbf29ce484222325");
         assert_eq!(fingerprint("a"), "fnv1a64:af63dc4c8601ec8c");
         assert_ne!(fingerprint("ab"), fingerprint("ba"));
+    }
+
+    #[test]
+    fn state_columns_accept_exactly_the_known_states() -> Result<()> {
+        let mut store = Store::open_in_memory()?;
+        let run = NewRun {
+            workflow: "w".into(),
+            snapshot: "s".into(),
+            run_key: "k".into(),
+            trigger: Trigger::Manual,
+            logical_start: None,
+            logical_end: None,
+            tasks: vec![NewTask {
+                task_id: "t".into(),
+                max_attempts: 1,
+            }],
+        };
+        let run_id = store.create_run(&run, UnixMillis(0))?.run_id().to_owned();
+        store.conn.execute(
+            "INSERT INTO attempt (run_id, task_id, number, fence, worker_id, state,
+                                  lease_expires_at, started_at)
+             VALUES (?1, 't', 1, 1, 'w', 'running', 0, 0)",
+            [&run_id],
+        )?;
+        let set = |store: &Store, sql: &str, value: &str| {
+            store.conn.execute(sql, params![value, run_id]).is_ok()
+        };
+        let run_sql = "UPDATE run SET state = ?1 WHERE run_id = ?2";
+        let task_sql = "UPDATE task_instance SET state = ?1 WHERE run_id = ?2";
+        let attempt_sql = "UPDATE attempt SET state = ?1 WHERE run_id = ?2";
+        for s in RunState::ALL {
+            assert!(set(&store, run_sql, s.as_str()), "{s}");
+        }
+        for s in TaskState::ALL {
+            assert!(set(&store, task_sql, s.as_str()), "{s}");
+        }
+        for s in AttemptState::ALL {
+            assert!(set(&store, attempt_sql, s.as_str()), "{s}");
+        }
+        for sql in [run_sql, task_sql, attempt_sql] {
+            assert!(!set(&store, sql, "bogus"), "{sql}");
+        }
+        assert!(
+            store
+                .conn
+                .execute("UPDATE run SET cancel_requested = 2", [])
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn schema_versions_out_of_range_are_too_new() {
+        assert!(matches!(check_not_too_new(0), Ok(0)));
+        assert!(matches!(
+            check_not_too_new(i64::from(LATEST_SCHEMA_VERSION) + 1),
+            Err(StoreError::SchemaTooNew { .. })
+        ));
+        assert!(matches!(
+            check_not_too_new(5_000_000_000),
+            Err(StoreError::SchemaTooNew {
+                found: u32::MAX,
+                ..
+            })
+        ));
+        assert!(matches!(check_not_too_new(-1), Err(StoreError::Corrupt(_))));
     }
 
     #[test]

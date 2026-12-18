@@ -140,3 +140,26 @@ fn aggregation_follows_spec_order() {
         RunState::Canceled
     );
 }
+
+#[test]
+fn attempt_outcomes_limit_the_task_state() {
+    use AttemptState as A;
+    let allowed = |a: A| -> Vec<TaskState> {
+        T::ALL
+            .into_iter()
+            .filter(|&t| a.allows_task_outcome(t))
+            .collect()
+    };
+    assert_eq!(allowed(A::Running), []);
+    assert_eq!(allowed(A::Succeeded), [T::Succeeded]);
+    assert_eq!(allowed(A::Failed), [T::RetryWait, T::Failed]);
+    assert_eq!(allowed(A::TimedOut), [T::RetryWait, T::Failed]);
+    assert_eq!(allowed(A::Canceled), [T::Canceled]);
+    assert_eq!(allowed(A::Lost), [T::RetryWait, T::Failed, T::NeedsReview]);
+    // Every allowed outcome is also a legal move out of `running`.
+    for a in A::ALL {
+        for t in allowed(a) {
+            assert!(T::Running.can_transition_to(t), "{a} -> {t}");
+        }
+    }
+}

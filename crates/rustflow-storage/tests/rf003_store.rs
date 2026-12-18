@@ -102,16 +102,22 @@ fn migrations_apply_once_and_record_version() {
 #[test]
 fn newer_schema_is_refused_and_left_unchanged() {
     let dir = TempDir::new("toonew");
-    drop(Store::open(dir.db()).expect("open"));
     {
-        // Simulate a database written by a newer RustFlow.
+        // Simulate a database written by a newer RustFlow, in the default
+        // rollback-journal mode, so an accidental switch to WAL would show.
         let conn = rusqlite::Connection::open(dir.db()).expect("raw open");
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,
+                                             applied_at INTEGER NOT NULL);",
+        )
+        .expect("create");
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 0)",
             [i64::from(LATEST_SCHEMA_VERSION + 1)],
         )
         .expect("bump");
     }
+    let before = std::fs::read(dir.db()).expect("read before");
     match Store::open(dir.db()) {
         Err(StoreError::SchemaTooNew { found, supported }) => {
             assert_eq!(found, LATEST_SCHEMA_VERSION + 1);
@@ -120,7 +126,12 @@ fn newer_schema_is_refused_and_left_unchanged() {
         Err(e) => panic!("unexpected error {e}"),
         Ok(_) => panic!("newer schema must be refused"),
     }
-    // Refusing did not modify the database.
+    // Refusing did not modify the database file at all.
+    assert_eq!(std::fs::read(dir.db()).expect("read after"), before);
+    assert!(
+        !dir.0.join("rustflow.db-wal").exists(),
+        "no WAL file created"
+    );
     let conn = rusqlite::Connection::open(dir.db()).expect("raw open");
     let max: i64 = conn
         .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
@@ -187,6 +198,41 @@ fn run_key_is_unique_and_idempotent() {
     assert!(matches!(other, CreatedRun::Created(_)));
     assert_ne!(other.run_id(), first.run_id());
     assert_eq!(store.runs(None, 100).expect("runs").len(), 2);
+
+    // Same key and snapshot but another trigger or interval: a conflict.
+    let mut scheduled = new_run("manual:etl:2", SNAPSHOT);
+    scheduled.trigger = Trigger::Schedule;
+    assert!(matches!(
+        store.create_run(&scheduled, T0),
+        Err(StoreError::Conflict(_))
+    ));
+    let mut interval = new_run("manual:etl:2", SNAPSHOT);
+    interval.logical_start = Some(T0);
+    assert!(matches!(
+        store.create_run(&interval, T0),
+        Err(StoreError::Conflict(_))
+    ));
+
+    // Keys are scoped to the workflow: another workflow may reuse one.
+    let mut elsewhere = new_run("manual:etl:2", SNAPSHOT);
+    elsewhere.workflow = "other".into();
+    let third = store.create_run(&elsewhere, T0).expect("other workflow");
+    assert!(matches!(third, CreatedRun::Created(_)));
+    assert_ne!(third.run_id(), other.run_id());
+    assert_eq!(
+        store
+            .run_by_key("other", "manual:etl:2")
+            .expect("q")
+            .map(|r| r.run_id),
+        Some(third.run_id().to_owned())
+    );
+    assert_eq!(
+        store
+            .run_by_key("etl", "manual:etl:2")
+            .expect("q")
+            .map(|r| r.run_id),
+        Some(other.run_id().to_owned())
+    );
 }
 
 #[test]
@@ -341,25 +387,24 @@ fn claim_requires_ready_and_rejects_a_second_claim() {
 
 #[test]
 fn concurrent_claims_from_two_connections_yield_one_attempt() {
+    const ROUNDS: u32 = 20;
     let dir = TempDir::new("race");
     let run_id = {
         let mut store = Store::open(dir.db()).expect("open");
+        let mut run = new_run("k", SNAPSHOT);
+        run.tasks[0].max_attempts = ROUNDS;
         let id = store
-            .create_run(&new_run("k", SNAPSHOT), T0)
+            .create_run(&run, T0)
             .expect("create")
             .run_id()
             .to_owned();
         to_ready(&mut store, &id, "a");
         id
     };
-    for round in 0..5 {
+    for round in 0..ROUNDS {
         if round > 0 {
             // Reset: finish the attempt, then put the task back to ready via retry_wait.
             let mut store = Store::open(dir.db()).expect("open");
-            let task = store.task(&run_id, "a").expect("q").expect("task");
-            if task.attempts >= task.max_attempts {
-                break;
-            }
             let att = store
                 .running_attempts()
                 .expect("running")
@@ -421,7 +466,11 @@ fn concurrent_claims_from_two_connections_yield_one_attempt() {
     let store = Store::open(dir.db()).expect("open");
     let attempts = store.attempts(&run_id).expect("attempts");
     let numbers: Vec<u32> = attempts.iter().map(|a| a.number).collect();
-    assert_eq!(numbers, [1, 2], "attempt numbers are unique and monotonic");
+    assert_eq!(
+        numbers,
+        (1..=ROUNDS).collect::<Vec<_>>(),
+        "attempt numbers are unique and monotonic"
+    );
 }
 
 #[test]
@@ -745,4 +794,143 @@ fn runs_are_listed_newest_first_and_filtered_by_workflow() {
         .collect();
     assert_eq!(etl, [b.run_id().to_owned(), a.run_id().to_owned()]);
     assert_eq!(store.runs(None, 2).expect("runs").len(), 2);
+}
+
+#[test]
+fn running_is_entered_only_by_claim_and_left_only_by_finish() {
+    let mut store = Store::open_in_memory().expect("open");
+    let run_id = store
+        .create_run(&new_run("k", SNAPSHOT), T0)
+        .expect("create")
+        .run_id()
+        .to_owned();
+    to_ready(&mut store, &run_id, "a");
+    let tr = |from, to| TaskTransition {
+        run_id: &run_id,
+        task_id: "a",
+        from,
+        to,
+        eligible_at: None,
+        reason: "test",
+    };
+    // ready -> running without a claim is refused.
+    let r = store.transition_task(&tr(TaskState::Ready, TaskState::Running), T0);
+    assert!(
+        matches!(r, Err(StoreError::InvalidTransition { .. })),
+        "{r:?}"
+    );
+    assert!(store.attempts(&run_id).expect("attempts").is_empty());
+
+    let c = store
+        .claim(&run_id, "a", "w1", UnixMillis(T0.0 + 1000), T0)
+        .expect("claim");
+    // running -> retry_wait without finishing the attempt is refused, so the
+    // attempt can't be left open and its old fence reused.
+    let r = store.transition_task(&tr(TaskState::Running, TaskState::RetryWait), T0);
+    assert!(
+        matches!(r, Err(StoreError::InvalidTransition { .. })),
+        "{r:?}"
+    );
+    let task = store.task(&run_id, "a").expect("q").expect("a");
+    assert_eq!((task.state, task.fence), (TaskState::Running, c.fence));
+    assert!(
+        store
+            .heartbeat(c.attempt_id, c.fence, UnixMillis(T0.0 + 2000))
+            .expect("hb")
+    );
+}
+
+#[test]
+fn finish_requires_a_task_outcome_that_fits_the_attempt() {
+    let mut store = Store::open_in_memory().expect("open");
+    let run_id = store
+        .create_run(&new_run("k", SNAPSHOT), T0)
+        .expect("create")
+        .run_id()
+        .to_owned();
+    to_ready(&mut store, &run_id, "a");
+    let c = store
+        .claim(&run_id, "a", "w1", UnixMillis(T0.0 + 1000), T0)
+        .expect("claim");
+    for (attempt_state, task_state) in [
+        (AttemptState::Succeeded, TaskState::Failed),
+        (AttemptState::Failed, TaskState::Succeeded),
+        (AttemptState::Lost, TaskState::Succeeded),
+        (AttemptState::Running, TaskState::Succeeded),
+    ] {
+        let r = store.finish_attempt(
+            c.attempt_id,
+            c.fence,
+            &Finish {
+                attempt_state,
+                exit_code: None,
+                error: None,
+                task_state,
+                eligible_at: None,
+            },
+            T0,
+        );
+        assert!(
+            matches!(r, Err(StoreError::InvalidTransition { .. })),
+            "{attempt_state} -> {task_state}: {r:?}"
+        );
+    }
+    let att = store.attempt(c.attempt_id).expect("q").expect("a");
+    assert_eq!(att.state, AttemptState::Running, "nothing applied");
+}
+
+#[test]
+fn attempt_ids_are_not_reused_even_after_the_highest_row_is_deleted() {
+    let dir = TempDir::new("autoinc");
+    let mut store = Store::open(dir.db()).expect("open");
+    let run_id = store
+        .create_run(&new_run("k", SNAPSHOT), T0)
+        .expect("create")
+        .run_id()
+        .to_owned();
+    to_ready(&mut store, &run_id, "a");
+    let first = store
+        .claim(&run_id, "a", "w1", UnixMillis(T0.0 + 1000), T0)
+        .expect("claim 1");
+    store
+        .finish_attempt(
+            first.attempt_id,
+            first.fence,
+            &Finish {
+                attempt_state: AttemptState::Failed,
+                exit_code: Some(1),
+                error: None,
+                task_state: TaskState::RetryWait,
+                eligible_at: Some(T0),
+            },
+            T0,
+        )
+        .expect("finish");
+    store
+        .transition_task(
+            &TaskTransition {
+                run_id: &run_id,
+                task_id: "a",
+                from: TaskState::RetryWait,
+                to: TaskState::Ready,
+                eligible_at: None,
+                reason: "retry due",
+            },
+            T0,
+        )
+        .expect("retry_wait -> ready");
+    {
+        // Remove the highest attempt row behind the store's back. Plain
+        // rowid allocation would hand its ID out again.
+        let conn = rusqlite::Connection::open(dir.db()).expect("raw open");
+        conn.execute(
+            "DELETE FROM attempt WHERE attempt_id = ?1",
+            [first.attempt_id],
+        )
+        .expect("delete");
+    }
+    let second = store
+        .claim(&run_id, "a", "w1", UnixMillis(T0.0 + 1000), T0)
+        .expect("claim 2");
+    assert!(second.attempt_id > first.attempt_id);
 }
