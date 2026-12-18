@@ -1,0 +1,53 @@
+id: RF-004
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - POSIX process groups and signals (setpgid, killpg, SIGTERM, SIGKILL) as documented in system man pages
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, schema and tests were not consulted for this feature
+derived_code: none
+destination_paths:
+  - crates/rustflow-executor/src/lib.rs
+  - crates/rustflow-executor/src/process.rs
+  - crates/rustflow-executor/src/slots.rs
+  - crates/rustflow-executor/tests/rf004_executor.rs
+  - specs/RF-004-local-executor.md
+  - docs/adr/ADR-004-local-process-execution.md
+dependencies:
+  - name: nix
+    version: "0.32"
+    spdx: MIT
+    use: unmodified crates.io dependency for killpg/kill; default features off, only `signal`; no code copied
+  - name: libc
+    version: "0.2"
+    spdx: MIT OR Apache-2.0
+    use: transitive (via nix)
+  - name: bitflags
+    version: "2"
+    spdx: MIT OR Apache-2.0
+    use: transitive (via nix)
+  - name: cfg-if
+    version: "1"
+    spdx: MIT OR Apache-2.0
+    use: transitive (via nix)
+  - name: cfg_aliases
+    version: "0.2"
+    spdx: MIT
+    use: transitive build dependency (via nix); not linked into the binary
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

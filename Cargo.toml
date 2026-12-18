@@ -34,6 +34,8 @@ yaml-rust2 = { version = "0.13", default-features = false }
 # SQLite bindings, MIT; `bundled` compiles the SQLite amalgamation (public domain)
 # so behaviour does not depend on the host's SQLite. See ADR-002.
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+# Unix signals (killpg) for process-group stop, MIT. Only `signal`. See ADR-004.
+nix = { version = "0.32", default-features = false, features = ["signal"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
