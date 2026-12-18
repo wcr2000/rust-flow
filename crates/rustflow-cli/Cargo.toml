@@ -24,3 +24,6 @@ rustflow-executor.workspace = true
 rustflow-scheduler.workspace = true
 rustflow-storage.workspace = true
 nix.workspace = true
+
+[dev-dependencies]
+rusqlite.workspace = true

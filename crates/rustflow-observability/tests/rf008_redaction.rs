@@ -1,0 +1,186 @@
+//! RF-008: best-effort redaction of task output.
+//! See specs/RF-008-logs-and-dashboard.md, section Redaction.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::sync::Arc;
+
+use rustflow_observability::{LineRedactor, MAX_LINE_BYTES, MIN_SECRET_BYTES, REDACTED, Redactor};
+
+fn red(rules: &Redactor, line: &str) -> String {
+    String::from_utf8(rules.redact(line.as_bytes())).unwrap()
+}
+
+fn none() -> Redactor {
+    Redactor::new(Vec::<String>::new())
+}
+
+#[test]
+fn the_marker_and_limits_are_as_specified() {
+    assert_eq!(REDACTED, b"[REDACTED]");
+    assert_eq!(MIN_SECRET_BYTES, 4);
+    assert_eq!(MAX_LINE_BYTES, 64 * 1024);
+}
+
+#[test]
+fn known_values_are_replaced_everywhere_longest_first() {
+    let rules = Redactor::new(["hunter2pw", "hunter2pw-extended"]);
+    assert_eq!(
+        red(&rules, "a hunter2pw b hunter2pw-extended c\n"),
+        "a [REDACTED] b [REDACTED] c\n"
+    );
+    assert_eq!(red(&rules, "hunter2pwhunter2pw"), "[REDACTED][REDACTED]");
+    assert_eq!(red(&rules, "nothing here\n"), "nothing here\n");
+}
+
+#[test]
+fn values_shorter_than_the_minimum_and_empty_values_are_not_used() {
+    let rules = Redactor::new(["abc", "", "abcd"]);
+    assert_eq!(red(&rules, "abc abcd"), "abc [REDACTED]");
+    assert_eq!(rules.longest_secret(), 4);
+}
+
+#[test]
+fn bearer_credentials_are_replaced_in_any_case() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, "Authorization: Bearer abcDEF123._~+/=-xyz\n"),
+        "Authorization: Bearer [REDACTED]\n"
+    );
+    assert_eq!(
+        red(&rules, "curl -H 'bearer   0123456789'"),
+        "curl -H 'bearer   [REDACTED]'"
+    );
+    // Too short to be a credential, or no space after the word.
+    assert_eq!(red(&rules, "Bearer short"), "Bearer short");
+    assert_eq!(red(&rules, "Bearer:abcdefghij"), "Bearer:abcdefghij");
+}
+
+#[test]
+fn passwords_in_urls_are_replaced() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, "connecting to postgres://etl:s3cr3t!@db:5432/x\n"),
+        "connecting to postgres://etl:[REDACTED]@db:5432/x\n"
+    );
+    // No password part, or a path before any @, is left alone.
+    assert_eq!(
+        red(&rules, "https://example.com/a@b"),
+        "https://example.com/a@b"
+    );
+    assert_eq!(
+        red(&rules, "https://user@example.com/"),
+        "https://user@example.com/"
+    );
+}
+
+#[test]
+fn sensitive_assignments_are_replaced_in_common_forms() {
+    let rules = none();
+    assert_eq!(
+        red(&rules, "DB_PASSWORD=pa55 next"),
+        "DB_PASSWORD=[REDACTED] next"
+    );
+    assert_eq!(red(&rules, "api_key: abc123"), "api_key: [REDACTED]");
+    assert_eq!(
+        red(&rules, r#"{"accessToken": "tok-1", "user": "bob"}"#),
+        r#"{"accessToken": "[REDACTED]", "user": "bob"}"#
+    );
+    assert_eq!(
+        red(&rules, "{'client_secret': 'x y z'}"),
+        "{'client_secret': '[REDACTED]'}"
+    );
+    assert_eq!(
+        red(&rules, "GET /cb?code=1&token=zzz&state=2"),
+        "GET /cb?code=1&token=[REDACTED]&state=2"
+    );
+    assert_eq!(
+        red(&rules, "PRIVATE_KEY=k1;CREDENTIALS=c2,x"),
+        "PRIVATE_KEY=[REDACTED];CREDENTIALS=[REDACTED],x"
+    );
+    assert_eq!(red(&rules, "passwd = hunter"), "passwd = [REDACTED]");
+    assert_eq!(red(&rules, "x-apikey:val"), "x-apikey:[REDACTED]");
+}
+
+#[test]
+fn ordinary_text_and_empty_values_are_left_alone() {
+    let rules = none();
+    for line in [
+        "the password policy changed\n",
+        "token=\n",
+        "secret: \"\"\n",
+        "tokens are counted in total\n",
+        "no secrets here at all",
+    ] {
+        assert_eq!(red(&rules, line), line);
+    }
+}
+
+#[test]
+fn non_utf8_bytes_are_kept_and_ascii_patterns_still_match() {
+    let rules = Redactor::new(["s3cr3tv"]);
+    let mut line = vec![0xff, 0xfe, b' '];
+    line.extend_from_slice(b"token=abc s3cr3tv \xc3");
+    let out = rules.redact(&line);
+    let mut want = vec![0xff, 0xfe, b' '];
+    want.extend_from_slice(b"token=[REDACTED] [REDACTED] \xc3");
+    assert_eq!(out, want);
+}
+
+#[test]
+fn the_line_redactor_holds_bytes_until_the_line_ends() {
+    let rules = Arc::new(Redactor::new(["topsecret"]));
+    let mut lr = LineRedactor::new(rules);
+    assert_eq!(lr.push(b"value is top"), b"");
+    assert_eq!(
+        lr.push(b"secret and more\nnext "),
+        b"value is [REDACTED] and more\n"
+    );
+    assert_eq!(
+        lr.push(b"line password=pw\nrest"),
+        b"next line password=[REDACTED]\n"
+    );
+    assert_eq!(lr.finish(), b"rest");
+    assert_eq!(lr.finish(), b"");
+}
+
+#[test]
+fn a_long_line_is_stored_in_pieces_and_a_known_value_across_pieces_is_caught() {
+    let secret = "LONGSECRETVALUE";
+    let rules = Arc::new(Redactor::new([secret]));
+    let mut lr = LineRedactor::new(rules);
+    // Place the secret so that it straddles the 64 KiB boundary.
+    let mut first = vec![b'a'; MAX_LINE_BYTES - 5];
+    first.extend_from_slice(&secret.as_bytes()[..5]);
+    let mut stored = lr.push(&first);
+    assert!(!stored.is_empty(), "a full piece is released");
+    assert!(stored.len() <= MAX_LINE_BYTES);
+    stored.extend(lr.push(&secret.as_bytes()[5..]));
+    stored.extend(lr.push(b" tail\n"));
+    stored.extend(lr.finish());
+    let text = String::from_utf8(stored).unwrap();
+    assert!(!text.contains(secret), "secret leaked across the boundary");
+    assert!(text.ends_with("[REDACTED] tail\n"));
+    assert_eq!(text.len(), MAX_LINE_BYTES - 5 + "[REDACTED] tail\n".len());
+}
+
+#[test]
+fn many_lines_in_one_push_are_each_redacted() {
+    let rules = Arc::new(Redactor::new(["abcd1234"]));
+    let mut lr = LineRedactor::new(rules);
+    let out = lr.push(b"1 abcd1234\n2 token=t\n3 ok\n");
+    assert_eq!(out, b"1 [REDACTED]\n2 token=[REDACTED]\n3 ok\n");
+}
+
+#[test]
+fn hostile_input_is_handled_in_bounded_time() {
+    let rules = Redactor::new(["aaaaaaaaab"]);
+    let line = "token".repeat(20_000) + &"a".repeat(100_000);
+    let started = std::time::Instant::now();
+    let _ = rules.redact(line.as_bytes());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "took {:?}",
+        started.elapsed()
+    );
+}
