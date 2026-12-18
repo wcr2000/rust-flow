@@ -19,8 +19,8 @@ mod yaml;
 pub use diagnostic::{Diagnostic, DiagnosticKind, Diagnostics};
 pub use plan::{ExecutionPlan, plan};
 pub use schema::{
-    EnvValue, MAX_ATTEMPTS_LIMIT, MAX_ID_LEN, PipelineSpec, SCHEMA_VERSION, TaskId, TaskSpec,
-    decode,
+    EnvValue, MAX_ATTEMPTS_LIMIT, MAX_ID_LEN, MAX_RETRY_DELAY_SECONDS, PipelineSpec,
+    SCHEMA_VERSION, TaskId, TaskSpec, decode,
 };
 pub use value::Value;
 pub use yaml::{MAX_YAML_BYTES, MAX_YAML_DEPTH, load_pipeline, parse_yaml};

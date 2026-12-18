@@ -518,6 +518,17 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// Runs that are not terminal (`queued`, `running` or `needs_review`),
+    /// oldest first.
+    pub fn open_runs(&self) -> Result<Vec<RunRecord>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{RUN_SELECT} WHERE state IN ('queued', 'running', 'needs_review')
+             ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([], run_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     /// The pipeline text a run was created from.
     pub fn snapshot(&self, run_id: &str) -> Result<Option<String>> {
         Ok(self

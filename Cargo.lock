@@ -160,6 +160,12 @@ version = "0.0.0"
 [[package]]
 name = "rustflow-scheduler"
 version = "0.0.0"
+dependencies = [
+ "rustflow-core",
+ "rustflow-dag",
+ "rustflow-executor",
+ "rustflow-storage",
+]
 
 [[package]]
 name = "rustflow-storage"
