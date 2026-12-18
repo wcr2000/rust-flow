@@ -263,6 +263,31 @@ fn stdout_and_stderr_are_captured_as_ordered_chunks() {
 }
 
 #[test]
+fn timeout_sends_sigterm_to_the_whole_group_first() {
+    // A background child in the group records that it got SIGTERM; the
+    // leader waits for it, so the SIGKILL after exit cannot hide a missing
+    // group-wide SIGTERM.
+    let marker = std::env::temp_dir().join(format!("rf004-term-{}", std::process::id()));
+    let m = marker.display();
+    let script = format!(
+        r#"trap 'wait; exit 0' TERM; sh -c 'trap "echo term > {m}; exit 0" TERM; sleep 30 & wait' & wait"#
+    );
+    let mut s = spec(&["sh", "-c", &script]);
+    s.timeout = Some(Duration::from_millis(300));
+    s.grace = Duration::from_secs(3);
+    let c = collect(&s);
+    let got = std::fs::read_to_string(&marker).unwrap_or_default();
+    let _ = std::fs::remove_file(&marker);
+    assert_eq!(c.outcome.end, ProcessEnd::TimedOut);
+    assert_eq!(got.trim(), "term", "background child got SIGTERM");
+    assert!(
+        c.outcome.duration < Duration::from_secs(3),
+        "{:?}",
+        c.outcome.duration
+    );
+}
+
+#[test]
 fn output_beyond_the_cap_is_dropped_with_one_marker() {
     let mut s = spec(&["head", "-c", "300000", "/dev/zero"]);
     s.max_output_bytes = 1000;
@@ -293,43 +318,130 @@ fn output_under_the_cap_is_kept_whole() {
 
 #[test]
 fn executor_never_runs_more_than_its_slots() {
+    // Each task reports when it is really running (its first and last line),
+    // and the intervals are checked for overlap, independent of the slot
+    // counter.
     let exec = Executor::new(2);
-    let peak = Arc::new(Mutex::new(0usize));
+    let spans: Arc<Mutex<Vec<(usize, Instant, bool)>>> = Arc::new(Mutex::new(Vec::new()));
     let started = Instant::now();
     let mut handles = Vec::new();
-    for _ in 0..6 {
+    for i in 0..6 {
+        let spans = Arc::clone(&spans);
         handles.push(exec.spawn(
-            spec(&["sleep", "0.3"]),
+            spec(&["sh", "-c", "echo s; sleep 0.3; echo e"]),
             CancelToken::new(),
-            Box::new(|_| {}),
+            Box::new(move |c: OutputChunk| {
+                if let ChunkData::Bytes(b) = &c.data {
+                    let now = Instant::now();
+                    let mut v = spans.lock().unwrap();
+                    if b.starts_with(b"s") {
+                        v.push((i, now, true));
+                    }
+                    if b.ends_with(b"e\n") {
+                        v.push((i, now, false));
+                    }
+                }
+            }),
         ));
-        let mut p = peak.lock().unwrap();
-        *p = (*p).max(exec.running());
     }
-    // A third concurrent task is refused while both slots are busy.
-    let sampler = {
-        let exec = exec.clone();
-        let peak = Arc::clone(&peak);
-        thread::spawn(move || {
-            for _ in 0..40 {
-                let mut p = peak.lock().unwrap();
-                *p = (*p).max(exec.running());
-                drop(p);
-                thread::sleep(Duration::from_millis(10));
-            }
-        })
-    };
     for h in handles {
         assert!(h.join().success());
     }
-    sampler.join().unwrap();
-    assert_eq!(*peak.lock().unwrap(), 2);
+    let mut events = spans.lock().unwrap().clone();
+    assert_eq!(
+        events.len(),
+        12,
+        "every task reported start and end: {events:?}"
+    );
+    // Sort by time; at equal times count ends before starts.
+    events.sort_by_key(|&(_, at, is_start)| (at, is_start));
+    let (mut now_running, mut peak) = (0i32, 0i32);
+    for &(_, _, is_start) in &events {
+        now_running += if is_start { 1 } else { -1 };
+        peak = peak.max(now_running);
+    }
+    assert_eq!(peak, 2, "at most two tasks ran at once, and two did");
     assert!(
         started.elapsed() >= Duration::from_millis(850),
         "{:?}",
         started.elapsed()
     );
     assert_eq!(exec.running(), 0, "slots are released");
+}
+
+#[test]
+fn a_panicking_sink_does_not_leave_the_process_running() {
+    let exec = Executor::new(1);
+    let pid: Arc<Mutex<Option<i32>>> = Arc::new(Mutex::new(None));
+    let seen = Arc::clone(&pid);
+    let h = exec.spawn(
+        spec(&["sh", "-c", "sleep 30 & echo $!; wait"]),
+        CancelToken::new(),
+        Box::new(move |c: OutputChunk| {
+            if let ChunkData::Bytes(b) = &c.data {
+                let text = String::from_utf8_lossy(b);
+                *seen.lock().unwrap() = text.trim().parse().ok();
+            }
+            panic!("sink failure (expected by this test)");
+        }),
+    );
+    let outcome = h.join();
+    assert!(
+        matches!(outcome.end, ProcessEnd::WaitFailed(_)),
+        "{outcome:?}"
+    );
+    assert_eq!(exec.running(), 0, "slot released");
+    let child = pid.lock().unwrap().expect("child pid was printed");
+    assert!(
+        gone_within(child, Duration::from_secs(3)),
+        "child {child} survived the panic"
+    );
+}
+
+#[test]
+fn huge_durations_do_not_panic() {
+    let mut s = spec(&["echo", "hi"]);
+    s.timeout = Some(Duration::MAX);
+    s.grace = Duration::MAX;
+    s.drain_timeout = Duration::MAX;
+    let c = collect(&s);
+    assert_eq!(c.outcome.end, ProcessEnd::Exited(0));
+    assert_eq!(c.text(Stream::Stdout), "hi\n");
+}
+
+#[test]
+fn a_token_canceled_before_start_runs_nothing() {
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    // A program that does not exist shows that no spawn was attempted.
+    let c = collect_with(&spec(&["/nonexistent/rustflow-test"]), &cancel);
+    assert_eq!(c.outcome.end, ProcessEnd::Canceled);
+    assert!(c.chunks.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_escaped_process_holding_the_pipe_is_bounded_by_drain_timeout() {
+    // The background child leaves the group with setsid and keeps stdout open
+    // after the leader exits.
+    let mut s = spec(&[
+        "sh",
+        "-c",
+        "setsid sh -c 'echo $$; exec sleep 5' & sleep 0.2",
+    ]);
+    s.drain_timeout = Duration::from_millis(300);
+    let started = Instant::now();
+    let c = collect(&s);
+    let took = started.elapsed();
+    let escaped: i32 = c.text(Stream::Stdout).trim().parse().expect("escaped pid");
+    let _ = nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(escaped),
+        nix::sys::signal::Signal::SIGKILL,
+    );
+    assert_eq!(c.outcome.end, ProcessEnd::Exited(0));
+    assert!(!c.outcome.stdout.complete, "stdout was still held open");
+    assert!(took >= Duration::from_millis(450), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
 }
 
 #[test]

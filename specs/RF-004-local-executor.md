@@ -18,6 +18,9 @@ Design: [ADR-004](../docs/adr/ADR-004-local-process-execution.md).
 - `drain_timeout`: how long to wait for the output pipes to close after the
   process group is gone (default 2 s).
 
+A duration too large to add to the current time means "never". A token that
+is already canceled returns `Canceled` without starting anything.
+
 ## Result (`ProcessOutcome`)
 
 - `end`: one of
@@ -25,9 +28,11 @@ Design: [ADR-004](../docs/adr/ADR-004-local-process-execution.md).
   - `Signaled(signal)` — it was killed by a signal it did not get from us;
   - `TimedOut` — the timeout passed and the executor stopped it;
   - `Canceled` — the caller canceled it;
-  - `SpawnFailed(message)` — it could not be started (e.g. program not found);
+  - `SpawnFailed(message)` — it could not be started (e.g. program not found),
+    or its output readers could not be started, in which case it was killed;
   - `WaitFailed(message)` — it started but its exit status could not be read,
-    or the task thread panicked (for example inside the caller's sink).
+    or the task thread panicked (for example inside the caller's sink); in
+    the panic case the group is killed and the leader reaped first.
 - `duration`, and per stream the bytes seen, bytes kept, whether it was
   truncated, and whether the output is complete (pipes closed in time).
 
@@ -46,13 +51,16 @@ but memory stays bounded.
 
 ## Stopping
 
-On timeout or cancel the group gets `SIGTERM`, then `SIGKILL` after `grace` if
-the leader is still running. After the leader exits for any reason the group
-gets `SIGKILL`, so background children do not survive the task.
+On timeout or cancel the group (and the leader) gets `SIGTERM`, then `SIGKILL`
+after `grace` if the leader is still running. Exit is checked before the
+deadline, so a task that exits before its timeout is reported as exited. After
+the leader exits for any reason the group gets `SIGKILL`, so background
+children do not survive the task. A stream whose reader hit a read error, or
+that was still open when `drain_timeout` passed, is reported as not complete.
 
 ## Parallelism
 
-`Executor::new(n)` allows at most `n` processes at once (n ≥ 1). `try_spawn`
+`Executor::new(n)` allows at most `n` processes at once (`0` is treated as 1). `try_spawn`
 returns `None` when full; `spawn` waits for a free slot. Each returns a handle
 whose `join()` gives the outcome; the slot is released when the process and
 its output are finished.

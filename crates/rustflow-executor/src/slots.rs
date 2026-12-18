@@ -45,7 +45,8 @@ pub struct Executor {
 }
 
 impl Executor {
-    /// An executor with `max` slots (at least one).
+    /// An executor with `max` slots. `0` is treated as `1`, so the executor
+    /// can always make progress.
     pub fn new(max: usize) -> Self {
         Self {
             slots: Arc::new(Slots {

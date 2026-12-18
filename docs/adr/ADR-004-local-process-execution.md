@@ -23,14 +23,24 @@ resource limits, network control) is P1+ per the architecture document.
 - **Own process group.** Each task starts as the leader of a new process group
   (`process_group(0)`). Signals go to the whole group with `killpg`, so
   children of the task are stopped with it.
-- **Stopping.** On timeout or cancel: `SIGTERM` to the group, wait a grace
-  period (default 5 s), then `SIGKILL` to the group. After the leader exits for
-  any reason, the executor sends `SIGKILL` to the group once more so that
-  background children left behind do not outlive the task or hold its output
-  pipes open.
-- **No polling of the clock for exit.** A waiter thread blocks in `wait()`; the
-  supervising loop waits on a channel with a short timeout to notice deadlines
-  and cancel requests.
+- **Stopping.** On timeout or cancel: `SIGTERM` to the group (and to the
+  leader's PID, in case it moved itself to another group), wait a grace period
+  (default 5 s), then `SIGKILL`. After the leader exits for any reason, the
+  executor sends `SIGKILL` to the group once more so that background children
+  left behind do not outlive the task or hold its output pipes open.
+- **Exit detection before reaping.** The supervising thread owns the child and
+  checks it on every loop turn (at most every 20 ms) before checking the
+  deadline or the cancel flag, so a task that finished in time is reported as
+  exited. On Linux it uses `waitid(WNOWAIT)`, signals the group while the
+  leader is still an unreaped zombie (which keeps its PID and group ID
+  reserved), and only then reaps it. On other Unix systems it uses
+  `try_wait`, which reaps, and signals the group immediately after.
+- **Unwinding.** If supervision unwinds (for example the caller's sink
+  panics), a guard sends `SIGKILL` to the group and the leader and reaps the
+  leader before the panic continues, so the slot is never freed while the
+  task still runs.
+- **Durations.** A `timeout`, `grace` or `drain_timeout` too large to add to
+  the current instant means "never" rather than a panic.
 - **Output.** stdin is `/dev/null`. stdout and stderr are pipes, each read by
   its own thread in chunks of at most 8 KiB. Chunks go through a bounded
   channel to the caller's sink with stream, sequence number, byte offset and
@@ -55,10 +65,15 @@ CI tests run on Linux.
 
 - A process that calls `setsid()` or `setpgid()` leaves the group and is not
   stopped by group signals. Containment of hostile tasks needs P1 sandboxing.
-- The final group `SIGKILL` happens just after the leader is reaped. The
-  process group ID could in theory be reused in that instant only if the PID
-  space wrapped around and the new process became a group leader; this is
-  accepted.
+- On macOS and other non-Linux Unix systems the final group `SIGKILL` follows
+  reaping by a few microseconds. If the group was already empty, its ID could
+  in theory be reused in that window only if the PID space wrapped around and
+  the new process became a group leader; this is accepted. On Linux there is
+  no such window.
+- When a process that left the group keeps an output pipe open, the executor
+  returns after `drain_timeout`, but that stream's reader thread stays blocked
+  (holding its pipe and a small buffer) until the process closes the pipe or
+  exits. Each such task costs one thread until then.
 - No CPU, memory or file descriptor limits in P0.
 
 ## Alternatives considered

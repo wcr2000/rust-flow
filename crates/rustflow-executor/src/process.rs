@@ -1,13 +1,19 @@
 //! Running one process: spawn, supervise, capture, stop and clean up.
+//!
+//! The supervising thread owns the child. It notices the leader's exit by
+//! polling, signals the group while the leader is still unreaped (on Linux the
+//! zombie keeps the group ID reserved), and only then reaps it. A guard kills
+//! and reaps the group if supervision unwinds, for example when the caller's
+//! sink panics.
 
 use std::io::Read;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nix::sys::signal::{Signal, killpg};
+use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::Pid;
 use rustflow_core::{Clock, SystemClock};
 
@@ -16,7 +22,8 @@ use crate::{
     ProcessSpec, Stream, StreamStats,
 };
 
-/// How often the supervisor wakes to check the deadline and the cancel flag.
+/// Longest the supervisor sleeps before checking the child, the deadline and
+/// the cancel flag again.
 const TICK: Duration = Duration::from_millis(20);
 
 /// Chunks buffered between a reader thread and the supervisor.
@@ -24,8 +31,8 @@ const CHANNEL_CHUNKS: usize = 16;
 
 enum Event {
     Data(Stream, Vec<u8>),
-    Eof(Stream),
-    Exited(std::io::Result<ExitStatus>),
+    /// The reader stopped; `true` at end-of-file, `false` after a read error.
+    Done(Stream, bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,10 +41,74 @@ enum StopReason {
     Cancel,
 }
 
+/// Owns the child until it is reaped. Dropping it unreaped kills the group
+/// and the leader and reaps the leader, so no process or zombie outlives a
+/// supervisor that unwinds.
+struct Supervised {
+    child: Child,
+    pid: Option<Pid>,
+    reaped: bool,
+}
+
+impl Supervised {
+    /// Signal the group and the leader. Only called while the leader is
+    /// unreaped, so its PID (and group ID) cannot belong to anyone else.
+    fn signal(&self, sig: Signal) {
+        if let Some(pid) = self.pid {
+            // ESRCH (already gone) is expected and harmless.
+            let _ = killpg(pid, sig);
+            // The leader may have moved itself to another group.
+            let _ = kill(pid, sig);
+        }
+    }
+
+    /// Whether the leader has exited, without reaping it where the platform
+    /// allows that.
+    fn exited(&mut self) -> std::io::Result<bool> {
+        #[cfg(all(target_os = "linux", not(target_env = "uclibc")))]
+        if let Some(pid) = self.pid {
+            use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
+            let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG | WaitPidFlag::WNOWAIT;
+            return match waitid(Id::Pid(pid), flags) {
+                Ok(WaitStatus::StillAlive) => Ok(false),
+                Ok(_) => Ok(true),
+                Err(e) => Err(std::io::Error::from(e)),
+            };
+        }
+        // Elsewhere `try_wait` reaps; the caller signals the group right
+        // after, so the window is a few microseconds (see ADR-004).
+        match self.child.try_wait() {
+            Ok(Some(_)) => {
+                self.reaped = true;
+                Ok(true)
+            }
+            Ok(None) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Reap the leader and return its status.
+    fn reap(&mut self) -> std::io::Result<ExitStatus> {
+        let status = self.child.wait();
+        self.reaped = true;
+        status
+    }
+}
+
+impl Drop for Supervised {
+    fn drop(&mut self) {
+        if !self.reaped {
+            self.signal(Signal::SIGKILL);
+            let _ = self.child.wait();
+        }
+    }
+}
+
 /// Run `spec` to completion, passing output chunks to `sink` in order.
 ///
-/// Blocks the calling thread. Never panics on process errors; they are
-/// reported in [`ProcessOutcome::end`].
+/// Blocks the calling thread. Process errors are reported in
+/// [`ProcessOutcome::end`]. If `sink` panics, the process group is killed
+/// and the leader reaped before the panic continues.
 pub fn run(
     spec: &ProcessSpec,
     cancel: &CancelToken,
@@ -48,6 +119,9 @@ pub fn run(
             "empty argv: a task needs a program to run".to_owned(),
         ));
     };
+    if cancel.is_canceled() {
+        return ProcessOutcome::not_started(ProcessEnd::Canceled);
+    }
     let mut cmd = Command::new(program);
     cmd.args(args).env_clear();
     for key in INHERITED_ENV {
@@ -65,44 +139,36 @@ pub fn run(
     }
 
     let started = Instant::now();
-    let mut child = match cmd.spawn() {
+    let child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
             return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(format!("{program}: {e}")));
         }
     };
     // The child leads its own group, so its PID is the group ID.
-    let group = i32::try_from(child.id()).ok().map(Pid::from_raw);
-    let signal_group = |sig: Signal| {
-        if let Some(pg) = group {
-            // ESRCH (group already gone) is expected and harmless.
-            let _ = killpg(pg, sig);
-        }
+    let pid = i32::try_from(child.id()).ok().map(Pid::from_raw);
+    let mut proc = Supervised {
+        child,
+        pid,
+        reaped: false,
     };
 
     let (tx, rx) = sync_channel::<Event>(CHANNEL_CHUNKS);
-    let mut threads_ok = true;
-    if let Some(out) = child.stdout.take() {
-        threads_ok &= spawn_reader("rustflow-stdout", out, Stream::Stdout, tx.clone());
+    let mut readers_ok = true;
+    if let Some(out) = proc.child.stdout.take() {
+        readers_ok &= spawn_reader("rustflow-stdout", out, Stream::Stdout, tx.clone());
     }
-    if let Some(err) = child.stderr.take() {
-        threads_ok &= spawn_reader("rustflow-stderr", err, Stream::Stderr, tx.clone());
+    if let Some(err) = proc.child.stderr.take() {
+        readers_ok &= spawn_reader("rustflow-stderr", err, Stream::Stderr, tx);
     }
-    let waiter_tx = tx;
-    let waiter = thread::Builder::new()
-        .name("rustflow-wait".to_owned())
-        .spawn(move || {
-            let status = child.wait();
-            let _ = waiter_tx.send(Event::Exited(status));
-        });
-    if waiter.is_err() || !threads_ok {
-        signal_group(Signal::SIGKILL);
+    if !readers_ok {
+        // `proc` is dropped here: the group is killed and the leader reaped.
         return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(
-            "could not start supervisor threads".to_owned(),
+            "could not start output reader threads; the process was killed".to_owned(),
         ));
     }
 
-    supervise(spec, cancel, sink, &rx, started, &signal_group)
+    supervise(spec, cancel, sink, &rx, started, &mut proc)
 }
 
 fn spawn_reader(
@@ -115,19 +181,19 @@ fn spawn_reader(
         .name(name.to_owned())
         .spawn(move || {
             let mut buf = vec![0u8; CHUNK_BYTES];
-            loop {
+            let at_eof = loop {
                 match pipe.read(&mut buf) {
-                    Ok(0) => break,
+                    Ok(0) => break true,
                     Ok(n) => {
                         if tx.send(Event::Data(stream, buf[..n].to_vec())).is_err() {
                             return; // supervisor gone; stop reading
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(_) => break,
+                    Err(_) => break false,
                 }
-            }
-            let _ = tx.send(Event::Eof(stream));
+            };
+            let _ = tx.send(Event::Done(stream, at_eof));
         })
         .is_ok()
 }
@@ -138,6 +204,8 @@ struct Capture<'a> {
     seq: u64,
     stdout: StreamStats,
     stderr: StreamStats,
+    stdout_done: bool,
+    stderr_done: bool,
 }
 
 impl Capture<'_> {
@@ -145,6 +213,14 @@ impl Capture<'_> {
         match stream {
             Stream::Stdout => &mut self.stdout,
             Stream::Stderr => &mut self.stderr,
+        }
+    }
+
+    fn done(&mut self, stream: Stream, at_eof: bool) {
+        self.stats(stream).complete = at_eof;
+        match stream {
+            Stream::Stdout => self.stdout_done = true,
+            Stream::Stderr => self.stderr_done = true,
         }
     }
 
@@ -185,13 +261,18 @@ impl Capture<'_> {
     }
 }
 
+/// `start + d`, or `None` ("never") if that is past what `Instant` can hold.
+fn after(start: Instant, d: Duration) -> Option<Instant> {
+    start.checked_add(d)
+}
+
 fn supervise(
     spec: &ProcessSpec,
     cancel: &CancelToken,
     sink: &mut dyn FnMut(OutputChunk),
     rx: &Receiver<Event>,
     started: Instant,
-    signal_group: &dyn Fn(Signal),
+    proc: &mut Supervised,
 ) -> ProcessOutcome {
     let mut cap = Capture {
         sink,
@@ -199,31 +280,54 @@ fn supervise(
         seq: 0,
         stdout: StreamStats::default(),
         stderr: StreamStats::default(),
+        stdout_done: false,
+        stderr_done: false,
     };
-    let deadline = spec.timeout.map(|t| started + t);
+    let deadline = spec.timeout.and_then(|t| after(started, t));
     let mut exit: Option<std::io::Result<ExitStatus>> = None;
     let mut stop: Option<StopReason> = None;
-    let mut term_sent: Option<Instant> = None;
+    let mut kill_at: Option<Instant> = None;
     let mut kill_sent = false;
     let mut drain_until: Option<Instant> = None;
+    let mut readers_gone = false;
 
     loop {
-        match rx.recv_timeout(TICK) {
-            Ok(Event::Data(stream, bytes)) => cap.data(stream, bytes),
-            Ok(Event::Eof(stream)) => cap.stats(stream).complete = true,
-            Ok(Event::Exited(status)) => {
-                exit = Some(status);
-                // Stop anything the task left behind in its group, so it
-                // cannot outlive the task or hold the output pipes open.
-                signal_group(Signal::SIGKILL);
-                drain_until = Some(Instant::now() + spec.drain_timeout);
+        if !readers_gone {
+            match rx.recv_timeout(TICK) {
+                Ok(Event::Data(stream, bytes)) => cap.data(stream, bytes),
+                Ok(Event::Done(stream, at_eof)) => cap.done(stream, at_eof),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => readers_gone = true,
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+        } else if exit.is_none() {
+            thread::sleep(TICK);
         }
 
         let now = Instant::now();
         if exit.is_none() {
+            // Check for exit first, so a process that finished before its
+            // deadline is reported as exited.
+            let exited = proc.exited();
+            if !matches!(exited, Ok(false)) {
+                // Stop anything the task left behind in its group while the
+                // unreaped leader still reserves the group ID.
+                proc.signal(Signal::SIGKILL);
+                exit = Some(match exited {
+                    Err(e) => {
+                        let _ = proc.reap();
+                        Err(e)
+                    }
+                    Ok(_) if proc.reaped => {
+                        // Already reaped by `try_wait`; read it back.
+                        proc.child.try_wait().and_then(|s| {
+                            s.ok_or_else(|| std::io::Error::other("exit status not available"))
+                        })
+                    }
+                    Ok(_) => proc.reap(),
+                });
+                drain_until = after(Instant::now(), spec.drain_timeout);
+                continue;
+            }
             if stop.is_none() {
                 if cancel.is_canceled() {
                     stop = Some(StopReason::Cancel);
@@ -231,18 +335,15 @@ fn supervise(
                     stop = Some(StopReason::Timeout);
                 }
                 if stop.is_some() {
-                    signal_group(Signal::SIGTERM);
-                    term_sent = Some(now);
+                    proc.signal(Signal::SIGTERM);
+                    kill_at = after(now, spec.grace);
                 }
             }
-            if let Some(t) = term_sent
-                && !kill_sent
-                && now >= t + spec.grace
-            {
-                signal_group(Signal::SIGKILL);
+            if !kill_sent && kill_at.is_some_and(|k| now >= k) {
+                proc.signal(Signal::SIGKILL);
                 kill_sent = true;
             }
-        } else if cap.stdout.complete && cap.stderr.complete {
+        } else if (cap.stdout_done && cap.stderr_done) || readers_gone {
             break;
         } else if drain_until.is_some_and(|d| now >= d) {
             break; // a process outside the group still holds a pipe
@@ -254,7 +355,7 @@ fn supervise(
         (Some(StopReason::Cancel), _) => ProcessEnd::Canceled,
         (None, Some(Ok(status))) => end_from_status(status),
         (None, Some(Err(e))) => ProcessEnd::WaitFailed(e.to_string()),
-        (None, None) => ProcessEnd::WaitFailed("process status was never reported".to_owned()),
+        (None, None) => ProcessEnd::WaitFailed("process status was never read".to_owned()),
     };
     ProcessOutcome {
         end,
