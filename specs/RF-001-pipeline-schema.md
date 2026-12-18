@@ -65,6 +65,8 @@ Task (mapping, unknown keys rejected):
 | `depends_on` | no | sequence of strings | each must name a task in the same pipeline; no repeats |
 | `timeout_seconds` | no | integer | ≥ 1 |
 | `max_attempts` | no | integer | 1–100 |
+| `retry_delay_seconds` | no | integer | 0–86400; base delay before the first retry (added by RF-005) |
+| `idempotent` | no | boolean | default `false`; whether running the task twice is harmless (added by RF-005) |
 | `env` | no | mapping | keys are env var names `[A-Za-z_][A-Za-z0-9_]*`; value is a string literal or `{from_env: NAME}` |
 
 Secrets must not be written as literals; use `from_env` so the value is read
