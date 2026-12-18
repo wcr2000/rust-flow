@@ -21,8 +21,19 @@ authors = ["The RustFlow Authors"]
 publish = false
 
 [workspace.dependencies]
+rustflow-core = { path = "crates/rustflow-core" }
+rustflow-dag = { path = "crates/rustflow-dag" }
+rustflow-storage = { path = "crates/rustflow-storage" }
+rustflow-executor = { path = "crates/rustflow-executor" }
+rustflow-scheduler = { path = "crates/rustflow-scheduler" }
+rustflow-observability = { path = "crates/rustflow-observability" }
+rustflow-api = { path = "crates/rustflow-api" }
+
 # YAML 1.2 parser, MIT OR Apache-2.0. Default `encoding` feature off: input is &str.
 yaml-rust2 = { version = "0.13", default-features = false }
+# SQLite bindings, MIT; `bundled` compiles the SQLite amalgamation (public domain)
+# so behaviour does not depend on the host's SQLite. See ADR-002.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,0 +1,49 @@
+id: RF-003
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, schema and tests were not consulted for this feature
+derived_code: none
+destination_paths:
+  - crates/rustflow-core/src/lib.rs
+  - crates/rustflow-core/src/id.rs
+  - crates/rustflow-core/src/state.rs
+  - crates/rustflow-core/src/time.rs
+  - crates/rustflow-core/tests/rf003_state.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/error.rs
+  - crates/rustflow-storage/src/migrations.rs
+  - crates/rustflow-storage/tests/rf003_store.rs
+  - specs/RF-003-run-persistence.md
+  - docs/adr/ADR-002-sqlite-state-and-claims.md
+dependencies:
+  - name: rusqlite
+    version: "0.44"
+    spdx: MIT
+    use: unmodified crates.io dependency, SQLite bindings; default features off, `bundled` on; no code copied
+  - name: libsqlite3-sys
+    version: "0.41"
+    spdx: MIT
+    use: transitive (via rusqlite); compiles the bundled SQLite amalgamation
+  - name: SQLite (bundled amalgamation)
+    version: "3.55"
+    spdx: blessing # SQLite is dedicated to the public domain
+    use: compiled into the binary by libsqlite3-sys; not modified
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

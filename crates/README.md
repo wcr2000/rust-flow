@@ -2,9 +2,9 @@
 
 | Crate | Responsibility | Roadmap |
 |---|---|---|
-| rustflow-core | IDs, typed errors, config, state transitions | RF-003 |
+| rustflow-core | IDs, clock, task/run/attempt state machines | RF-003 |
 | rustflow-dag | schema, validation, topological plan | RF-001, RF-002 |
-| rustflow-storage | storage trait, migrations, transactions | RF-003 |
+| rustflow-storage | SQLite store: migrations, runs, tasks, attempts, claims, events | RF-003 |
 | rustflow-scheduler | due intervals, eligibility, claims, reconciliation | RF-005, RF-006 |
 | rustflow-executor | local subprocess lifecycle, resource limits | RF-004 |
 | rustflow-api | versioned HTTP endpoints, auth | RF-007 |
