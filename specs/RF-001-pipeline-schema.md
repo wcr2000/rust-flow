@@ -8,9 +8,10 @@ Airflow DAG file format and Airflow code was not consulted.
 
 A pipeline document is decoded in two layers:
 
-1. **Syntax layer:** YAML text is parsed into a neutral document tree
-   (`rustflow_dag::Value`: null, bool, integer, float, string, sequence, and
-   mapping with entries kept in source order, duplicates included).
+1. **Syntax layer (`rustflow_dag::parse_yaml`):** YAML text is parsed into a
+   neutral document tree (`rustflow_dag::Value`: null, bool, integer, float,
+   string, sequence, and mapping with entries kept in source order, duplicates
+   included). `rustflow_dag::load_pipeline` runs both layers.
 2. **Schema layer (`rustflow_dag::decode`):** the tree is checked against the
    v1 schema below and turned into a typed `PipelineSpec`. All problems are
    collected and returned together as diagnostics; decoding never stops at the
@@ -18,6 +19,31 @@ A pipeline document is decoded in two layers:
 
 Keeping duplicates in the tree means duplicate keys are reported by the schema
 layer no matter which YAML library is used.
+
+## YAML syntax rules
+
+The syntax layer uses the `yaml-rust2` event parser (MIT OR Apache-2.0) and
+builds the tree itself, so these rules are RustFlow's, not the library's:
+
+- Exactly one document. An empty document, a null document and a second
+  document are syntax errors.
+- Untagged plain scalars resolve with the YAML 1.2 core schema: `null`, `~`
+  and empty are null; `true`/`false` (three spellings each) are booleans;
+  decimal, `0o` and `0x` integers are integers (a decimal too large for i64 is
+  a float); decimal and exponent forms, `.inf` and `.nan` are floats.
+  Everything else, including `yes`, `no`, `on` and `off`, is a string.
+  Quoted and block scalars are always strings.
+- Only standard `!!` tags are accepted (`str`, `int`, `float`, `bool`, `null`,
+  `seq`, `map`), and a tagged scalar must match its tag.
+- Mapping keys are taken as written, so `1:` is the key `"1"`. A collection
+  used as a key is an error.
+- Anchors and aliases are rejected, so one value can never appear twice by
+  reference and a small file can never expand into a large tree.
+- Input is limited to 1 MiB (`MAX_YAML_BYTES`) and nesting to 64 levels
+  (`MAX_YAML_DEPTH`).
+
+Because numbers stay numbers, `command: [sleep, 5]` is an `invalid-type` error
+at `command[1]`; argv entries must be quoted when they look like numbers.
 
 ## Schema v1
 
@@ -50,7 +76,9 @@ Each diagnostic has a stable kind code, a path (for example
 `tasks.load.depends_on[0]`) and a human message. Kinds used by RF-001:
 `unsupported-version`, `missing-field`, `unknown-field`, `invalid-type`,
 `invalid-value`, `duplicate-key`, `duplicate-task-id`,
-`dangling-dependency`, `duplicate-dependency`.
+`dangling-dependency`, `duplicate-dependency`, and `syntax` for YAML text
+problems. A `syntax` diagnostic has an empty path and a message that starts
+with the line and column.
 
 ## Acceptance (from the PRD)
 

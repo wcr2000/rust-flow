@@ -81,10 +81,10 @@ struct Builder {
 impl Builder {
     fn run(mut self, text: &str) -> Result<Value, Diagnostic> {
         let mut parser = Parser::new_from_str(text);
-        let mut last = None;
+        let mut end;
         loop {
             let (event, mark) = parser.next_token().map_err(|e| scan_error(&e))?;
-            last = Some(mark);
+            end = mark;
             match event {
                 Event::Nothing | Event::StreamStart | Event::DocumentEnd => {}
                 Event::StreamEnd => break,
@@ -130,14 +130,9 @@ impl Builder {
                 }
             }
         }
-        match (self.root, last) {
-            (Some(Value::Null) | None, Some(end)) => Err(at(end, "the document is empty")),
-            (Some(Value::Null) | None, None) => Err(Diagnostic::new(
-                DiagnosticKind::Syntax,
-                "",
-                "the document is empty".to_owned(),
-            )),
-            (Some(value), _) => Ok(value),
+        match self.root {
+            None | Some(Value::Null) => Err(at(end, "the document is empty")),
+            Some(value) => Ok(value),
         }
     }
 
