@@ -142,6 +142,7 @@ name = "rustflow-cli"
 version = "0.0.0"
 dependencies = [
  "nix",
+ "rusqlite",
  "rustflow-api",
  "rustflow-core",
  "rustflow-dag",
@@ -181,6 +182,7 @@ dependencies = [
  "rustflow-core",
  "rustflow-dag",
  "rustflow-executor",
+ "rustflow-observability",
  "rustflow-storage",
 ]
 

@@ -120,7 +120,8 @@ When a stream passes the RF-004 cap (1 MiB), a `system` chunk records it. A
 `system` chunk also records why an attempt failed to start. Chunks split on
 byte counts, not characters: a multi-byte character split across two chunks
 shows as replacement characters in the API's `text`, while `logs` on the CLI
-writes the stored bytes and is unaffected. Retention and redaction are RF-008.
+writes the stored bytes and is unaffected. Retention and redaction are
+specified in RF-008 (`specs/RF-008-logs-and-dashboard.md`).
 
 ## HTTP API
 

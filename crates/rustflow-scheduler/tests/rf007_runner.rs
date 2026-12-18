@@ -198,7 +198,7 @@ fn environment_literals_and_runner_variables_reach_the_task() {
         (name == "RF007_SECRET_SOURCE").then(|| "from-runner".to_owned())
     }
     let mut store = Store::open_in_memory().unwrap();
-    let p = "version: 1\nname: env\ntasks:\n  show:\n    command: [sh, -c, 'echo \"$PLAIN/$SECRET\"']\n    env:\n      PLAIN: literal\n      SECRET:\n        from_env: RF007_SECRET_SOURCE\n";
+    let p = "version: 1\nname: env\ntasks:\n  show:\n    command: [sh, -c, 'test \"$SECRET\" = from-runner && echo \"$PLAIN/ok\"']\n    env:\n      PLAIN: literal\n      SECRET:\n        from_env: RF007_SECRET_SOURCE\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(RunnerConfig {
         env_lookup: lookup,
@@ -208,7 +208,9 @@ fn environment_literals_and_runner_variables_reach_the_task() {
         drive(&mut runner, &mut store, &run_id, Duration::from_secs(20)),
         RunState::Succeeded
     );
-    assert_eq!(output(&store, &run_id, "show").0, "literal/from-runner\n");
+    // RF-008 redacts runner variables in stored output, so the task checks
+    // the value itself instead of printing it.
+    assert_eq!(output(&store, &run_id, "show").0, "literal/ok\n");
 }
 
 #[test]

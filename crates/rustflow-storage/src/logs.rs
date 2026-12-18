@@ -132,3 +132,97 @@ impl Store {
         Ok(out)
     }
 }
+
+/// Start of the system chunk that replaces pruned output; the RFC 3339 time
+/// of the pruning follows it.
+pub const RETENTION_MARKER: &str = "output removed by log retention at ";
+
+/// What one pruning pass removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PruneReport {
+    /// Attempts whose output was removed.
+    pub attempts: u64,
+    /// Chunks removed (the markers added are not counted).
+    pub chunks: u64,
+}
+
+impl Store {
+    /// Remove the stored output of attempts in runs that ended (succeeded,
+    /// failed or canceled) strictly before `ended_before`, leaving one system
+    /// chunk per attempt that says when, numbered after the removed ones.
+    /// Run, task and attempt records are kept. Attempts with no output, and
+    /// attempts already pruned, are left alone, so running it again changes
+    /// nothing. See specs/RF-008-logs-and-dashboard.md, section Retention.
+    pub fn prune_logs(&mut self, ended_before: UnixMillis, now: UnixMillis) -> Result<PruneReport> {
+        let candidates: Vec<i64> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT DISTINCT l.attempt_id
+                 FROM log_chunk l
+                 JOIN attempt a ON a.attempt_id = l.attempt_id
+                 JOIN run r ON r.run_id = a.run_id
+                 WHERE r.state IN ('succeeded', 'failed', 'canceled')
+                   AND r.ended_at IS NOT NULL AND r.ended_at < ?1
+                 ORDER BY l.attempt_id",
+            )?;
+            let rows = stmt.query_map([ended_before.0], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let marker = format!("{RETENTION_MARKER}{}", now.to_rfc3339());
+        let mut report = PruneReport::default();
+        // One short transaction per attempt, so a large first pass never
+        // holds the write lock for long.
+        for attempt_id in candidates {
+            if let Some(chunks) = self.prune_attempt(attempt_id, &marker, now)? {
+                report.attempts += 1;
+                report.chunks += chunks;
+            }
+        }
+        Ok(report)
+    }
+
+    /// Replace one attempt's output with the marker; `None` if it has no
+    /// output or holds only an earlier marker.
+    fn prune_attempt(
+        &mut self,
+        attempt_id: i64,
+        marker: &str,
+        now: UnixMillis,
+    ) -> Result<Option<u64>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (count, last_seq): (i64, Option<i64>) = tx.query_row(
+            "SELECT COUNT(*), MAX(seq) FROM log_chunk WHERE attempt_id = ?1",
+            [attempt_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let Some(last_seq) = last_seq else {
+            return Ok(None);
+        };
+        if count == 1 {
+            let (stream, data): (String, Vec<u8>) = tx.query_row(
+                "SELECT stream, data FROM log_chunk WHERE attempt_id = ?1",
+                [attempt_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if stream == LogStream::System.as_str() && data.starts_with(RETENTION_MARKER.as_bytes())
+            {
+                return Ok(None);
+            }
+        }
+        tx.execute("DELETE FROM log_chunk WHERE attempt_id = ?1", [attempt_id])?;
+        tx.execute(
+            "INSERT INTO log_chunk (attempt_id, seq, stream, at, data)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                attempt_id,
+                last_seq + 1,
+                LogStream::System.as_str(),
+                now.0,
+                marker.as_bytes()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(Some(u64::try_from(count).unwrap_or(0)))
+    }
+}
