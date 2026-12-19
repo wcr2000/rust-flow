@@ -100,8 +100,8 @@ th { color: var(--muted); font-weight: 600; font-size: 0.85rem; }
 .state-succeeded { color: var(--ok); }
 .state-failed, .state-upstream_failed, .state-timed_out, .state-lost { color: var(--bad); }
 .state-needs_review, .state-retry_wait { color: var(--warn); }
-.state-running, .state-ready, .state-queued { color: var(--info); }
-.state-pending, .state-canceled, .state-unknown { color: var(--idle); }
+.state-running, .state-ready, .state-queued, .state-mapped { color: var(--info); }
+.state-pending, .state-canceled, .state-skipped, .state-unknown { color: var(--idle); }
 .graph { overflow-x: auto; }
 .graph svg { display: block; }
 .graph .node rect { fill: var(--panel); stroke: currentColor; stroke-width: 2; }

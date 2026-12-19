@@ -25,7 +25,8 @@ pub use diagnostic::{Diagnostic, DiagnosticKind, Diagnostics};
 pub use plan::{ExecutionPlan, plan};
 pub use schema::{
     EnvValue, MAX_ACTIVE_RUNS_LIMIT, MAX_ATTEMPTS_LIMIT, MAX_CONCURRENCY_LIMIT, MAX_ID_LEN,
-    MAX_RETRY_DELAY_SECONDS, PipelineSpec, SCHEMA_VERSION, TaskDefaults, TaskId, TaskSpec, decode,
+    MAX_RETRY_DELAY_SECONDS, PipelineSpec, SCHEMA_VERSION, TaskDefaults, TaskId, TaskSpec,
+    TriggerRule, decode,
 };
 pub use value::Value;
 pub use yaml::{MAX_YAML_BYTES, MAX_YAML_DEPTH, load_pipeline, parse_yaml};

@@ -84,6 +84,8 @@ const STATES = [
   "upstream_failed",
   "canceled",
   "needs_review",
+  "skipped",
+  "mapped",
   "timed_out",
   "lost",
 ];

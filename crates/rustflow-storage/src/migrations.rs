@@ -5,6 +5,10 @@ pub(crate) struct Migration {
     pub version: u32,
     pub name: &'static str,
     pub sql: &'static str,
+    /// Rebuilds tables that others reference: applied with foreign keys
+    /// off (SQLite's documented table-rebuild procedure) and checked with
+    /// `PRAGMA foreign_key_check` before commit.
+    pub rebuilds_tables: bool,
 }
 
 /// All migrations, in order. Versions start at 1 and have no gaps.
@@ -88,6 +92,7 @@ CREATE TABLE event (
 );
 CREATE INDEX event_by_run ON event (run_id, event_id);
 "#,
+        rebuilds_tables: false,
     },
     Migration {
         version: 2,
@@ -121,6 +126,7 @@ CREATE TABLE schedule (
     FOREIGN KEY (workflow, version_id) REFERENCES workflow_version (workflow, version_id)
 );
 "#,
+        rebuilds_tables: false,
     },
     Migration {
         version: 3,
@@ -137,11 +143,71 @@ CREATE TABLE log_chunk (
     PRIMARY KEY (attempt_id, seq)
 ) WITHOUT ROWID;
 "#,
+        rebuilds_tables: false,
+    },
+    Migration {
+        version: 4,
+        name: "skipped and mapped task states, dataset trigger",
+        sql: r#"
+-- RF-112 (skipped), RF-117 (mapped) and RF-121 (dataset-triggered runs)
+-- widen CHECK constraints, which SQLite cannot alter: rebuild both tables,
+-- keeping every row and rowid.
+CREATE TABLE run_new (
+    run_id           TEXT PRIMARY KEY,
+    workflow         TEXT NOT NULL,
+    version_id       INTEGER NOT NULL REFERENCES workflow_version (version_id),
+    run_key          TEXT NOT NULL,
+    trigger_kind     TEXT NOT NULL CHECK (trigger_kind IN ('manual', 'schedule', 'dataset')),
+    logical_start    INTEGER,
+    logical_end      INTEGER,
+    state            TEXT NOT NULL CHECK (state IN
+                         ('queued', 'running', 'succeeded', 'failed', 'canceled', 'needs_review')),
+    cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
+    created_at       INTEGER NOT NULL,
+    started_at       INTEGER,
+    ended_at         INTEGER,
+    UNIQUE (workflow, run_key)
+);
+INSERT INTO run_new (rowid, run_id, workflow, version_id, run_key, trigger_kind,
+                     logical_start, logical_end, state, cancel_requested,
+                     created_at, started_at, ended_at)
+    SELECT rowid, run_id, workflow, version_id, run_key, trigger_kind,
+           logical_start, logical_end, state, cancel_requested,
+           created_at, started_at, ended_at
+    FROM run ORDER BY rowid;
+DROP TABLE run;
+ALTER TABLE run_new RENAME TO run;
+CREATE INDEX run_by_workflow ON run (workflow, created_at);
+CREATE INDEX run_by_state ON run (state);
+
+CREATE TABLE task_instance_new (
+    run_id       TEXT NOT NULL REFERENCES run (run_id),
+    task_id      TEXT NOT NULL,
+    state        TEXT NOT NULL CHECK (state IN
+                     ('pending', 'ready', 'running', 'retry_wait', 'succeeded', 'failed',
+                      'upstream_failed', 'canceled', 'needs_review', 'skipped', 'mapped')),
+    max_attempts INTEGER NOT NULL CHECK (max_attempts >= 1),
+    attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0 AND attempts <= max_attempts),
+    fence        INTEGER NOT NULL DEFAULT 0 CHECK (fence >= 0),
+    eligible_at  INTEGER,
+    updated_at   INTEGER NOT NULL,
+    PRIMARY KEY (run_id, task_id)
+);
+INSERT INTO task_instance_new (rowid, run_id, task_id, state, max_attempts, attempts,
+                               fence, eligible_at, updated_at)
+    SELECT rowid, run_id, task_id, state, max_attempts, attempts,
+           fence, eligible_at, updated_at
+    FROM task_instance ORDER BY rowid;
+DROP TABLE task_instance;
+ALTER TABLE task_instance_new RENAME TO task_instance;
+CREATE INDEX task_instance_by_state ON task_instance (state);
+"#,
+        rebuilds_tables: true,
     },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 3;
+pub const LATEST_SCHEMA_VERSION: u32 = 4;
 
 #[cfg(test)]
 mod tests {

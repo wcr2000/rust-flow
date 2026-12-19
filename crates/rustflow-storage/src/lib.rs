@@ -25,6 +25,11 @@ pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 
 use migrations::MIGRATIONS;
 
+/// How long a write waits for another writer before failing as busy.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// The same while schema migrations run, which may copy whole tables.
+const MIGRATION_BUSY_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// Result type for storage operations.
 pub type Result<T> = std::result::Result<T, StoreError>;
 
@@ -321,7 +326,7 @@ impl Store {
     /// newer RustFlow; the file is not changed in that case.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         // Refuse a newer file before anything (including the journal mode)
         // is written to it.
         check_not_too_new(read_schema_version(&conn)?)?;
@@ -360,29 +365,73 @@ impl Store {
     fn migrate(&mut self) -> Result<()> {
         // Check before creating anything, so a newer file is left untouched.
         let current = check_not_too_new(read_schema_version(&self.conn)?)?;
-        for m in MIGRATIONS.iter().filter(|m| m.version > current) {
-            let tx = self
-                .conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute_batch(
-                "CREATE TABLE IF NOT EXISTS schema_migrations (
-                     version    INTEGER PRIMARY KEY,
-                     name       TEXT NOT NULL DEFAULT '',
-                     applied_at INTEGER NOT NULL
-                 );",
-            )?;
-            // Re-check inside the write lock: another process may have migrated.
-            let now_version = check_not_too_new(read_schema_version(&tx)?)?;
-            if now_version >= m.version {
-                continue;
-            }
-            tx.execute_batch(m.sql)?;
-            tx.execute(
-                "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
-                params![m.version, m.name, wall_clock_ms()],
-            )?;
-            tx.commit()?;
+        if current >= LATEST_SCHEMA_VERSION {
+            return Ok(());
         }
+        // A migration that rebuilds tables holds the write lock for as long
+        // as the copy takes; wait for it (or let it wait for others) longer
+        // than the normal busy timeout, then restore that.
+        self.conn.busy_timeout(MIGRATION_BUSY_TIMEOUT)?;
+        let result = self.migrate_pending(current);
+        let restored = self.conn.busy_timeout(BUSY_TIMEOUT);
+        result?;
+        restored?;
+        Ok(())
+    }
+
+    fn migrate_pending(&mut self, current: u32) -> Result<()> {
+        for m in MIGRATIONS.iter().filter(|m| m.version > current) {
+            if m.rebuilds_tables {
+                // Takes effect only outside a transaction; restored below
+                // whatever the migration's outcome.
+                self.conn.pragma_update(None, "foreign_keys", "OFF")?;
+            }
+            let applied = self.apply_migration(m);
+            if m.rebuilds_tables {
+                let restored = self.conn.pragma_update(None, "foreign_keys", "ON");
+                applied?;
+                restored?;
+            } else {
+                applied?;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_migration(&mut self, m: &migrations::Migration) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (
+                 version    INTEGER PRIMARY KEY,
+                 name       TEXT NOT NULL DEFAULT '',
+                 applied_at INTEGER NOT NULL
+             );",
+        )?;
+        // Re-check inside the write lock: another process may have migrated.
+        let now_version = check_not_too_new(read_schema_version(&tx)?)?;
+        if now_version >= m.version {
+            return Ok(());
+        }
+        tx.execute_batch(m.sql)?;
+        if m.rebuilds_tables {
+            let broken: i64 =
+                tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                    r.get(0)
+                })?;
+            if broken != 0 {
+                return Err(StoreError::Corrupt(format!(
+                    "migration {} would leave {broken} broken reference(s); nothing was changed",
+                    m.version
+                )));
+            }
+        }
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+            params![m.version, m.name, wall_clock_ms()],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1486,6 +1535,12 @@ mod tests {
         for s in TaskState::ALL {
             assert!(set(&store, task_sql, s.as_str()), "{s}");
         }
+        // RF-121: a dataset-triggered run kind is accepted.
+        assert!(set(
+            &store,
+            "UPDATE run SET trigger_kind = ?1 WHERE run_id = ?2",
+            "dataset"
+        ));
         for s in AttemptState::ALL {
             assert!(set(&store, attempt_sql, s.as_str()), "{s}");
         }
@@ -1516,6 +1571,97 @@ mod tests {
             })
         ));
         assert!(matches!(check_not_too_new(-1), Err(StoreError::Corrupt(_))));
+    }
+
+    /// A database at schema 3 with data in every table keeps all of it,
+    /// rowids and references included, when migration 4 rebuilds tables.
+    #[test]
+    fn migration_4_rebuild_keeps_rows_and_references() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "rustflow-mig4-{}-{}",
+            std::process::id(),
+            wall_clock_ms()
+        ));
+        std::fs::create_dir_all(&dir).map_err(|e| StoreError::Corrupt(e.to_string()))?;
+        let path = dir.join("state.db");
+        {
+            let conn = Connection::open(&path)?;
+            conn.pragma_update(None, "foreign_keys", "ON")?;
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,
+                     name TEXT NOT NULL DEFAULT '', applied_at INTEGER NOT NULL);",
+            )?;
+            for m in MIGRATIONS.iter().filter(|m| m.version <= 3) {
+                conn.execute_batch(m.sql)?;
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, 0)",
+                    params![m.version, m.name],
+                )?;
+            }
+            conn.execute_batch(
+                "INSERT INTO workflow_version (version_id, workflow, fingerprint, snapshot, created_at)
+                     VALUES (1, 'w', 'f', 's', 0);
+                 INSERT INTO run (run_id, workflow, version_id, run_key, trigger_kind, state, created_at)
+                     VALUES ('r2', 'w', 1, 'k2', 'manual', 'running', 5);
+                 INSERT INTO run (run_id, workflow, version_id, run_key, trigger_kind, state, created_at)
+                     VALUES ('r1', 'w', 1, 'k1', 'schedule', 'succeeded', 5);
+                 INSERT INTO task_instance (run_id, task_id, state, max_attempts, attempts, fence, updated_at)
+                     VALUES ('r2', 't', 'running', 2, 1, 1, 6);
+                 INSERT INTO attempt (run_id, task_id, number, fence, worker_id, state,
+                                      lease_expires_at, started_at)
+                     VALUES ('r2', 't', 1, 1, 'w', 'running', 9, 6);
+                 INSERT INTO log_chunk (attempt_id, seq, stream, at, data)
+                     VALUES (1, 0, 'stdout', 7, x'68690a');",
+            )?;
+        }
+        let store = Store::open(&path)?;
+        assert_eq!(store.schema_version()?, LATEST_SCHEMA_VERSION);
+        let order: Vec<String> = {
+            let mut stmt = store
+                .conn
+                .prepare("SELECT run_id FROM run ORDER BY rowid")?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()?
+        };
+        assert_eq!(order, ["r2", "r1"], "rowids kept");
+        let t = store
+            .task("r2", "t")?
+            .ok_or(StoreError::NotFound("t".into()))?;
+        assert_eq!((t.state, t.attempts, t.fence), (TaskState::Running, 1, 1));
+        assert_eq!(store.attempts("r2")?.len(), 1);
+        let fk_on: i64 = store
+            .conn
+            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+        assert_eq!(fk_on, 1, "foreign keys are on again");
+        // References still enforced against the rebuilt tables.
+        assert!(
+            store
+                .conn
+                .execute(
+                    "INSERT INTO task_instance (run_id, task_id, state, max_attempts, updated_at)
+                     VALUES ('nope', 'x', 'pending', 1, 0)",
+                    [],
+                )
+                .is_err()
+        );
+        assert!(
+            store
+                .conn
+                .execute(
+                    "INSERT INTO attempt (run_id, task_id, number, fence, worker_id, state,
+                                          lease_expires_at, started_at)
+                     VALUES ('r2', 'missing', 1, 1, 'w', 'running', 0, 0)",
+                    [],
+                )
+                .is_err()
+        );
+        store.conn.execute(
+            "UPDATE task_instance SET state = 'skipped' WHERE run_id = 'r2'",
+            [],
+        )?;
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     #[test]

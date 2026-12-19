@@ -8,16 +8,18 @@ Design: [ADR-002](../docs/adr/ADR-002-sqlite-state-and-claims.md).
 ## State model (`rustflow-core`)
 
 Task states: `pending`, `ready`, `running`, `retry_wait`, `succeeded`,
-`failed`, `upstream_failed`, `canceled`, `needs_review`.
+`failed`, `upstream_failed`, `canceled`, `needs_review`, and since
+RF-112/RF-117 `skipped` and `mapped`.
 
 | From | Allowed next states |
 |---|---|
-| pending | ready, upstream_failed, canceled |
+| pending | ready, upstream_failed, canceled, skipped (RF-112), mapped (RF-117) |
+| mapped | succeeded, failed, upstream_failed, canceled, skipped (RF-117) |
 | ready | running, canceled |
 | running | succeeded, failed, retry_wait, canceled, needs_review |
 | retry_wait | ready, canceled |
 | needs_review | ready, succeeded, failed, canceled (operator decision) |
-| succeeded, failed, upstream_failed, canceled | none (terminal) |
+| succeeded, failed, upstream_failed, canceled, skipped | none (terminal) |
 
 Run states: `queued`, `running`, `succeeded`, `failed`, `canceled`,
 `needs_review`.
@@ -43,12 +45,15 @@ attempt ended:
 | lost | retry_wait, needs_review, failed |
 
 Run aggregation (`aggregate_run`) from task states, in this order:
-1. any `ready`, `running` or `retry_wait` → `running`;
+1. any `ready`, `running`, `retry_wait` or `mapped` → `running`;
 2. any `needs_review` → `needs_review`;
 3. any `pending` → `running` (the scheduler still has to promote it);
 4. any `failed` or `upstream_failed` → `failed`;
 5. any `canceled` → `canceled`;
-6. otherwise (all succeeded, or no tasks) → `succeeded`.
+6. otherwise (all succeeded or skipped, or no tasks) → `succeeded`.
+
+The scheduler passes a failed task marked `allow_failure` (RF-112) to the
+aggregation as succeeded.
 
 ## Storage (`rustflow-storage`)
 
