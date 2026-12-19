@@ -162,6 +162,9 @@ pub struct HistoryReport {
     pub outputs: u64,
     /// Stored output chunks.
     pub log_chunks: u64,
+    /// Dataset events (RF-121); counted by
+    /// [`Store::prune_dataset_events`], never by [`Store::prune_history`].
+    pub dataset_events: u64,
 }
 
 impl Store {
@@ -258,6 +261,7 @@ impl Store {
                 "SELECT COUNT(*) FROM log_chunk
                  WHERE attempt_id IN (SELECT attempt_id FROM attempt WHERE run_id = ?1)",
             )?,
+            dataset_events: 0,
         };
         if dry_run {
             return Ok(report);

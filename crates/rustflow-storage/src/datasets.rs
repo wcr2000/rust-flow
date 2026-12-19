@@ -1,0 +1,391 @@
+//! Dataset events and dataset-triggered pipelines (RF-121). See
+//! `specs/RF-121-dataset-triggers.md`.
+//!
+//! A task that succeeds records one event per dataset it produces, in the
+//! same transaction as its success. A consumer is a pipeline whose runs are
+//! started by those events; its cursor is the highest event ID it has
+//! already used, so every event is used at most once per consumer.
+
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rustflow_core::UnixMillis;
+
+use crate::{CreatedRun, NewRun, Result, Store, StoreError, Trigger, create_run_in, version_for};
+
+/// All or any of a consumer's datasets (RF-121).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConsumeMode {
+    /// Every dataset updated since the last triggered run.
+    All,
+    /// At least one dataset updated since then.
+    Any,
+}
+
+impl ConsumeMode {
+    /// Stable name as stored.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Any => "any",
+        }
+    }
+
+    /// Parse a stored name.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "all" => Some(Self::All),
+            "any" => Some(Self::Any),
+            _ => None,
+        }
+    }
+}
+
+/// What to register for a dataset-triggered pipeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerDef {
+    /// Pipeline name.
+    pub workflow: String,
+    /// Pipeline text; runs are created from it.
+    pub snapshot: String,
+    /// Datasets waited for (names never contain a newline).
+    pub datasets: Vec<String>,
+    /// All or any.
+    pub mode: ConsumeMode,
+}
+
+/// A registered dataset-triggered pipeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsumerRecord {
+    /// Pipeline name.
+    pub workflow: String,
+    /// Pipeline text runs are created from.
+    pub snapshot: String,
+    /// Datasets waited for.
+    pub datasets: Vec<String>,
+    /// All or any.
+    pub mode: ConsumeMode,
+    /// Whether new runs are held back.
+    pub paused: bool,
+    /// Highest dataset event ID already used.
+    pub cursor: i64,
+}
+
+/// The newest unused updates of one dataset, for a consumer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetUpdate {
+    /// Dataset name.
+    pub dataset: String,
+    /// Highest event ID after the cursor.
+    pub last_event: i64,
+    /// How many events after the cursor.
+    pub events: u64,
+}
+
+/// A dataset and its latest event, for listings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetRecord {
+    /// Dataset name.
+    pub name: String,
+    /// Number of stored events.
+    pub events: u64,
+    /// The latest event.
+    pub last: DatasetEvent,
+}
+
+/// One stored dataset event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetEvent {
+    /// Event ID (increasing).
+    pub event_id: i64,
+    /// Dataset name.
+    pub dataset: String,
+    /// Producing pipeline.
+    pub workflow: String,
+    /// Producing run.
+    pub run_id: String,
+    /// Producing task.
+    pub task_id: String,
+    /// When the task succeeded.
+    pub created_at: UnixMillis,
+}
+
+const CONSUMER_SELECT: &str =
+    "SELECT c.workflow, v.snapshot, c.datasets, c.mode, c.paused, c.cursor
+     FROM dataset_consumer c
+     JOIN workflow_version v ON v.version_id = c.version_id";
+
+fn consumer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConsumerRecord> {
+    let datasets: String = r.get(2)?;
+    let mode: String = r.get(3)?;
+    Ok(ConsumerRecord {
+        workflow: r.get(0)?,
+        snapshot: r.get(1)?,
+        datasets: datasets.lines().map(str::to_owned).collect(),
+        mode: ConsumeMode::parse(&mode).unwrap_or(ConsumeMode::All),
+        paused: r.get(4)?,
+        cursor: r.get(5)?,
+    })
+}
+
+fn event_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DatasetEvent> {
+    Ok(DatasetEvent {
+        event_id: r.get(0)?,
+        dataset: r.get(1)?,
+        workflow: r.get(2)?,
+        run_id: r.get(3)?,
+        task_id: r.get(4)?,
+        created_at: UnixMillis(r.get(5)?),
+    })
+}
+
+/// Record that `task_id` of `run_id` updated each of `datasets`.
+pub(crate) fn insert_dataset_events(
+    tx: &rusqlite::Connection,
+    run_id: &str,
+    task_id: &str,
+    datasets: &[String],
+    now: UnixMillis,
+) -> Result<()> {
+    for name in datasets {
+        tx.execute(
+            "INSERT INTO dataset_event (dataset, workflow, run_id, task_id, created_at)
+             SELECT ?1, workflow, ?2, ?3, ?4 FROM run WHERE run_id = ?2",
+            params![name, run_id, task_id, now.0],
+        )?;
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Register or update a dataset-triggered pipeline. A new consumer's
+    /// cursor is the newest event ID now, so events from before it existed
+    /// never start a run; an existing one keeps its cursor and paused flag.
+    pub fn upsert_consumer(
+        &mut self,
+        def: &ConsumerDef,
+        now: UnixMillis,
+    ) -> Result<ConsumerRecord> {
+        if def.datasets.is_empty()
+            || def
+                .datasets
+                .iter()
+                .any(|d| d.is_empty() || d.contains(['\n', '\r']))
+        {
+            return Err(StoreError::Conflict(
+                "a consumer needs one or more dataset names without line breaks".to_owned(),
+            ));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version_id = version_for(&tx, &def.workflow, &def.snapshot, now)?;
+        let newest: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(event_id), 0) FROM dataset_event",
+            [],
+            |r| r.get(0),
+        )?;
+        tx.execute(
+            "INSERT INTO dataset_consumer (workflow, version_id, datasets, mode, cursor,
+                                           created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             ON CONFLICT (workflow) DO UPDATE SET
+                 version_id = excluded.version_id, datasets = excluded.datasets,
+                 mode = excluded.mode, updated_at = excluded.updated_at",
+            params![
+                def.workflow,
+                version_id,
+                def.datasets.join("\n"),
+                def.mode.as_str(),
+                newest,
+                now.0
+            ],
+        )?;
+        let record = tx.query_row(
+            &format!("{CONSUMER_SELECT} WHERE c.workflow = ?1"),
+            [&def.workflow],
+            consumer_from_row,
+        )?;
+        tx.commit()?;
+        Ok(record)
+    }
+
+    /// Remove a pipeline's dataset trigger. Returns whether one existed.
+    pub fn delete_consumer(&mut self, workflow: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "DELETE FROM dataset_consumer WHERE workflow = ?1",
+            [workflow],
+        )? > 0)
+    }
+
+    /// A pipeline's dataset trigger.
+    pub fn consumer(&self, workflow: &str) -> Result<Option<ConsumerRecord>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{CONSUMER_SELECT} WHERE c.workflow = ?1"),
+                [workflow],
+                consumer_from_row,
+            )
+            .optional()?)
+    }
+
+    /// All dataset triggers, by pipeline name.
+    pub fn consumers(&self) -> Result<Vec<ConsumerRecord>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{CONSUMER_SELECT} ORDER BY c.workflow"))?;
+        let rows = stmt.query_map([], consumer_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Pause or resume a dataset trigger. Returns whether the flag changed;
+    /// [`StoreError::NotFound`] if the pipeline has none. Events that come
+    /// while paused are kept and used once it is resumed.
+    pub fn set_consumer_paused(
+        &mut self,
+        workflow: &str,
+        paused: bool,
+        now: UnixMillis,
+    ) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE dataset_consumer SET paused = ?2, updated_at = ?3
+             WHERE workflow = ?1 AND paused <> ?2",
+            params![workflow, paused, now.0],
+        )?;
+        if changed == 0 && self.consumer(workflow)?.is_none() {
+            return Err(StoreError::NotFound(format!(
+                "dataset trigger of `{workflow}`"
+            )));
+        }
+        Ok(changed > 0)
+    }
+
+    /// For each of `datasets` with events after `after`: the highest such
+    /// event ID and how many there are. Datasets without any are left out.
+    pub fn dataset_updates(&self, datasets: &[String], after: i64) -> Result<Vec<DatasetUpdate>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT MAX(event_id), COUNT(*) FROM dataset_event
+             WHERE dataset = ?1 AND event_id > ?2",
+        )?;
+        let mut out = Vec::new();
+        for name in datasets {
+            let (last, count): (Option<i64>, i64) =
+                stmt.query_row(params![name, after], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if let Some(last_event) = last {
+                out.push(DatasetUpdate {
+                    dataset: name.clone(),
+                    last_event,
+                    events: u64::try_from(count).unwrap_or(0),
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Create a dataset-triggered run and move the consumer's cursor, in one
+    /// transaction. Returns `None`, changing nothing, if the consumer is
+    /// gone, paused, its cursor is no longer `expected_cursor` or
+    /// `new_cursor` is not later. The run must have trigger
+    /// [`Trigger::Dataset`]; a run key already used by a dataset run of the
+    /// pipeline counts as that run.
+    pub fn create_dataset_run(
+        &mut self,
+        expected_cursor: i64,
+        run: &NewRun,
+        new_cursor: i64,
+        now: UnixMillis,
+    ) -> Result<Option<CreatedRun>> {
+        if run.trigger != Trigger::Dataset {
+            return Err(StoreError::Conflict(format!(
+                "run `{}` is not a dataset-triggered run",
+                run.run_key
+            )));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current: Option<(bool, i64)> = tx
+            .query_row(
+                "SELECT paused, cursor FROM dataset_consumer WHERE workflow = ?1",
+                [&run.workflow],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match current {
+            Some((false, cursor)) if cursor == expected_cursor && new_cursor > cursor => {}
+            _ => return Ok(None),
+        }
+        let created = create_run_in(&tx, &self.actor, run, None, now)?;
+        tx.execute(
+            "UPDATE dataset_consumer SET cursor = ?2, updated_at = ?3 WHERE workflow = ?1",
+            params![run.workflow, new_cursor, now.0],
+        )?;
+        tx.commit()?;
+        Ok(Some(created))
+    }
+
+    /// Every dataset that has events, by name, with its latest event.
+    pub fn datasets(&self) -> Result<Vec<DatasetRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.event_id, e.dataset, e.workflow, e.run_id, e.task_id, e.created_at, s.n
+             FROM (SELECT dataset, MAX(event_id) AS last, COUNT(*) AS n
+                   FROM dataset_event GROUP BY dataset) s
+             JOIN dataset_event e ON e.event_id = s.last
+             ORDER BY e.dataset",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let n: i64 = r.get(6)?;
+            let last = event_from_row(r)?;
+            Ok(DatasetRecord {
+                name: last.dataset.clone(),
+                events: u64::try_from(n).unwrap_or(0),
+                last,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The newest `limit` events of one dataset, newest first.
+    pub fn dataset_events(&self, dataset: &str, limit: u32) -> Result<Vec<DatasetEvent>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT event_id, dataset, workflow, run_id, task_id, created_at
+             FROM dataset_event WHERE dataset = ?1
+             ORDER BY event_id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![dataset, limit], event_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Delete dataset events created before `before` that no consumer still
+    /// needs: at or below every consumer's cursor, and not the newest event
+    /// of their dataset. Returns how many were deleted (or, with `dry_run`,
+    /// would be).
+    pub fn prune_dataset_events(&mut self, before: UnixMillis, dry_run: bool) -> Result<u64> {
+        let filter = "FROM dataset_event e
+             WHERE e.created_at < ?1
+               AND e.event_id <= (SELECT COALESCE(MIN(cursor), 9223372036854775807)
+                                  FROM dataset_consumer)
+               AND e.event_id < (SELECT MAX(n.event_id) FROM dataset_event n
+                                 WHERE n.dataset = e.dataset)";
+        let n = if dry_run {
+            let n: i64 =
+                self.conn
+                    .query_row(&format!("SELECT COUNT(*) {filter}"), [before.0], |r| {
+                        r.get(0)
+                    })?;
+            u64::try_from(n).unwrap_or(0)
+        } else {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let n = tx.execute(
+                &format!(
+                    "DELETE FROM dataset_event WHERE event_id IN (SELECT e.event_id {filter})"
+                ),
+                [before.0],
+            )?;
+            tx.commit()?;
+            n as u64
+        };
+        Ok(n)
+    }
+}

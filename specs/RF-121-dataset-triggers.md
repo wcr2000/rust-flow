@@ -1,0 +1,135 @@
+# RF-121 — Dataset-triggered runs
+
+Status: implemented
+Upstream reference: none. Behavior comes from RustFlow's own requirements
+(issue #33); no Airflow code was consulted.
+Builds on: RF-003 (store), RF-005 (results), RF-006 (schedules and pause),
+RF-118 (retention).
+
+## Why
+
+Some pipelines should run when another pipeline has produced new data, not
+on a clock. A schedule that guesses when the upstream data is ready either
+runs too early or wastes time waiting.
+
+## Pipeline fields
+
+| Key | Where | Type | Default | Meaning |
+|---|---|---|---|---|
+| `produces` | task | list of dataset names, at most 16 | none | datasets this task updates when it succeeds |
+| `trigger` | top level | mapping | none | start a run when datasets are updated |
+| `trigger.datasets` | top level | list of dataset names, 1 to 32 | required | datasets to wait for |
+| `trigger.mode` | top level | `all` or `any` | `all` | wait for every dataset, or for any one |
+
+A dataset name is 1 to 200 characters of `[A-Za-z0-9_.:/-]`, starting with a
+letter, digit or `_`, for example `warehouse/orders`, `s3://bucket/daily` or
+`db.schema.table`. A name is only a label: RustFlow never reads or checks the
+data it stands for.
+
+```yaml
+# producer
+version: 1
+name: load_orders
+schedule: "0 * * * *"
+tasks:
+  load:
+    command: [/opt/etl/load-orders]
+    produces: [warehouse/orders]
+---
+# consumer
+version: 1
+name: orders_report
+trigger:
+  datasets: [warehouse/orders, warehouse/customers]
+  mode: all
+tasks:
+  build:
+    command: [/opt/etl/build-report]
+```
+
+Rules checked when the pipeline loads:
+
+- names must be valid and not repeated within one list;
+- a pipeline cannot wait for a dataset one of its own tasks produces (it
+  would start itself forever);
+- a mapped task (RF-117) cannot produce datasets yet; let a task that
+  depends on it produce them.
+
+A pipeline may have both `schedule` and `trigger`; each starts runs on its
+own. Cycles across pipelines (A produces what B waits for and B produces what
+A waits for) are not detected; they run as long as each run succeeds.
+
+## Events
+
+When an attempt ends and its task becomes `succeeded`, one dataset event per
+name in the task's `produces` is stored in the same transaction as the
+success: the dataset, the producing pipeline, run and task, and the time.
+Event IDs increase. Nothing is recorded when the task fails, is skipped, is
+canceled, or is marked succeeded by an operator after review; an operator
+who wants the consumers to run can start them by hand.
+
+Producing runs started by `rustflow run`, `serve`, a schedule or the API all
+record events. Consumers are only started by `serve`.
+
+## Triggering
+
+`serve` registers the trigger of every pipeline it loads, next to its
+schedule. Registering again keeps the trigger's cursor and paused flag;
+a pipeline that no longer has `trigger` is unregistered.
+
+Each trigger has a cursor: the highest event ID it has already used. A new
+trigger starts at the newest event ID that exists, so events from before it
+was registered never start a run.
+
+On every pass of the serve loop, for each trigger that is not paused:
+
+- `all`: if every listed dataset has at least one event after the cursor,
+- `any`: if at least one listed dataset has,
+
+one run is created, with trigger `dataset`, run key `dataset:<N>` where N is
+the highest such event ID, and the cursor moves to N. Creating the run and
+moving the cursor happen in one transaction that first checks the cursor is
+still the one read, so a restart, a second `serve` or a repeated evaluation
+never creates a second run for the same events. Several events that arrive
+together are used by one run.
+
+With `all`, an event that arrives before the others waits; once every
+dataset has a new event, all of them are used by the one run.
+
+The run uses the pipeline version registered with the trigger, its
+parameter defaults (RF-119), and no logical interval.
+
+## Pause
+
+`POST /api/v1/workflows/{name}/pause` and `resume` pause and resume the
+dataset trigger together with the schedule, whichever the pipeline has.
+While paused, events are still recorded and kept; after `resume`, the next
+evaluation starts one run for all of them if they meet the condition.
+
+## API
+
+`GET /api/v1/datasets` lists every dataset that has events, with its event
+count and latest event, and every trigger with its datasets, mode, paused
+flag, cursor and `updated`: the listed datasets that have events the trigger
+has not used yet. `GET /api/v1/workflows` and `/workflows/{name}` show
+`trigger` (`{datasets, mode}` or null). See the RF-007 API table.
+
+## Retention
+
+`prune-history` and `serve --history-retention-days` (RF-118) also delete
+dataset events created before the cutoff that every trigger has already used
+(event ID at or below every trigger's cursor), always keeping the newest
+event of each dataset. A paused trigger's unused events are never deleted.
+The count is printed as `dataset events`.
+
+## Storage
+
+Migration 7 adds `dataset_event` (no foreign key to `run`, so a run can be
+deleted by retention while its events are still needed) and
+`dataset_consumer` (one row per pipeline with a trigger).
+
+## Not in this change
+
+- No dashboard view of datasets yet; use the API.
+- Events cannot be created by hand or from outside RustFlow yet.
+- A run does not record which events started it beyond its run key.

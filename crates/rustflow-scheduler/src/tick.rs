@@ -171,7 +171,25 @@ fn record(
     let outcome = if expiry {
         store.expire_attempt(attempt.attempt_id, fence, &finish, now)?
     } else {
-        store.finish_attempt_with_output(attempt.attempt_id, fence, &finish, output, now)?
+        // Datasets the task produces (RF-121); none if the snapshot cannot
+        // be read, so a result is never dropped.
+        let produces: Vec<String> = match specs.get(store, &attempt.run_id) {
+            Ok(spec) => spec
+                .tasks
+                .get(base_task_id(&attempt.task_id))
+                .map(|t| t.produces.clone())
+                .unwrap_or_default(),
+            Err(SchedulerError::Snapshot { .. }) => Vec::new(),
+            Err(e) => return Err(e),
+        };
+        store.finish_attempt_producing(
+            attempt.attempt_id,
+            fence,
+            &finish,
+            output,
+            &produces,
+            now,
+        )?
     };
     Ok((outcome, finish))
 }

@@ -294,6 +294,64 @@ pub struct TaskSpec {
     pub allow_failure: bool,
     /// Run one copy per list element (RF-117).
     pub map: Option<MapSpec>,
+    /// Datasets this task updates when it succeeds (RF-121).
+    pub produces: Vec<String>,
+}
+
+/// Most datasets one task may produce (RF-121).
+pub const MAX_PRODUCES: usize = 16;
+/// Most datasets one pipeline may wait for (RF-121).
+pub const MAX_TRIGGER_DATASETS: usize = 32;
+/// Longest dataset name (RF-121).
+pub const MAX_DATASET_NAME_LEN: usize = 200;
+
+/// Whether `s` is a valid dataset name (RF-121): 1 to 200 characters of
+/// `[A-Za-z0-9_.:/-]`, starting with a letter, digit or `_`.
+pub fn is_dataset_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    s.len() <= MAX_DATASET_NAME_LEN
+        && (first.is_ascii_alphanumeric() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+}
+
+/// When a dataset-triggered pipeline starts (RF-121).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatasetMode {
+    /// Every listed dataset has been updated since the last triggered run.
+    All,
+    /// At least one listed dataset has been updated since then.
+    Any,
+}
+
+impl DatasetMode {
+    /// Stable name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Any => "any",
+        }
+    }
+
+    /// Parse a name.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "all" => Some(Self::All),
+            "any" => Some(Self::Any),
+            _ => None,
+        }
+    }
+}
+
+/// `trigger:` of a pipeline started by dataset updates (RF-121).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatasetTrigger {
+    /// Datasets waited for, in the order written, without duplicates.
+    pub datasets: Vec<String>,
+    /// All or any of them.
+    pub mode: DatasetMode,
 }
 
 /// Task settings given once for every task of a pipeline (RF-115). A task's
@@ -334,6 +392,8 @@ pub struct PipelineSpec {
     pub params: BTreeMap<String, ParamSpec>,
     /// Tasks keyed by ID, ordered by ID.
     pub tasks: BTreeMap<TaskId, TaskSpec>,
+    /// Start runs when datasets are updated (RF-121).
+    pub trigger: Option<DatasetTrigger>,
 }
 
 /// Decode a document tree into a [`PipelineSpec`], collecting every problem.
@@ -356,7 +416,9 @@ const TOP_FIELDS: &[&str] = &[
     "defaults",
     "params",
     "tasks",
+    "trigger",
 ];
+const TRIGGER_FIELDS: &[&str] = &["datasets", "mode"];
 const PARAM_FIELDS: &[&str] = &["type", "default", "allowed", "min", "max"];
 const DEFAULT_FIELDS: &[&str] = &[
     "timeout_seconds",
@@ -376,6 +438,7 @@ const TASK_FIELDS: &[&str] = &[
     "trigger_rule",
     "allow_failure",
     "map",
+    "produces",
 ];
 const MAP_FIELDS: &[&str] = &["over", "path", "max_copies"];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
@@ -621,6 +684,23 @@ impl Decoder {
         if let (Some(tasks), Some(params)) = (&tasks, &params) {
             self.check_placeholders(tasks, params);
         }
+        let trigger = match f.get("trigger") {
+            None => Some(None),
+            Some(v) => self.trigger(v).map(Some),
+        };
+        if let (Some(tasks), Some(Some(trigger))) = (&tasks, &trigger) {
+            for name in &trigger.datasets {
+                if let Some((id, _)) = tasks.iter().find(|(_, t)| t.produces.contains(name)) {
+                    self.push(
+                        K::InvalidValue,
+                        "trigger.datasets",
+                        format!(
+                            "waits for `{name}`, which its own task `{id}` produces; a pipeline cannot trigger itself"
+                        ),
+                    );
+                }
+            }
+        }
 
         Some(PipelineSpec {
             version: version?,
@@ -632,7 +712,99 @@ impl Decoder {
             defaults: defaults?,
             params: params?,
             tasks: tasks?,
+            trigger: trigger?,
         })
+    }
+
+    fn trigger(&mut self, v: &Value) -> Option<DatasetTrigger> {
+        let Value::Map(entries) = v else {
+            self.wrong_type("trigger", "a mapping with `datasets`", v);
+            return None;
+        };
+        let errors_before = self.diags.len();
+        let f = self.fields(entries, "trigger", TRIGGER_FIELDS);
+        let datasets = self
+            .required(&f, "trigger", "datasets")
+            .and_then(|v| self.dataset_list(v, "trigger.datasets", MAX_TRIGGER_DATASETS));
+        if datasets.as_ref().is_some_and(Vec::is_empty) {
+            self.push(
+                K::InvalidValue,
+                "trigger.datasets",
+                "must name at least one dataset".into(),
+            );
+        }
+        let mode = match f.get("mode") {
+            None => Some(DatasetMode::All),
+            Some(Value::Str(s)) => match DatasetMode::parse(s) {
+                Some(m) => Some(m),
+                None => {
+                    self.push(
+                        K::InvalidValue,
+                        "trigger.mode",
+                        format!("unknown mode `{s}`; expected `all` or `any`"),
+                    );
+                    None
+                }
+            },
+            Some(other) => {
+                self.wrong_type("trigger.mode", "`all` or `any`", other);
+                None
+            }
+        };
+        if self.diags.len() != errors_before {
+            return None;
+        }
+        Some(DatasetTrigger {
+            datasets: datasets?,
+            mode: mode?,
+        })
+    }
+
+    /// A sequence of distinct dataset names, at most `max`.
+    fn dataset_list(&mut self, v: &Value, path: &str, max: usize) -> Option<Vec<String>> {
+        let Value::Seq(items) = v else {
+            self.wrong_type(path, "a sequence of dataset names", v);
+            return None;
+        };
+        let mut ok = true;
+        if items.len() > max {
+            self.push(
+                K::InvalidValue,
+                path,
+                format!("at most {max} datasets are allowed"),
+            );
+            ok = false;
+        }
+        let mut out: Vec<String> = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            let p = index(path, i);
+            match item {
+                Value::Str(s) if !is_dataset_name(s) => {
+                    self.push(
+                        K::InvalidValue,
+                        p,
+                        format!(
+                            "`{s}` is not a valid dataset name ([A-Za-z0-9_.:/-], 1-{MAX_DATASET_NAME_LEN} characters, starting with a letter, digit or `_`)"
+                        ),
+                    );
+                    ok = false;
+                }
+                Value::Str(s) if out.contains(s) => {
+                    self.push(
+                        K::InvalidValue,
+                        p,
+                        format!("`{s}` is listed more than once"),
+                    );
+                    ok = false;
+                }
+                Value::Str(s) => out.push(s.clone()),
+                other => {
+                    self.wrong_type(&p, "a dataset name string", other);
+                    ok = false;
+                }
+            }
+        }
+        ok.then_some(out)
     }
 
     fn params(&mut self, v: &Value) -> Option<BTreeMap<String, ParamSpec>> {
@@ -1038,6 +1210,17 @@ impl Decoder {
             None => Some(None),
             Some(v) => self.map(v, &join(path, "map")).map(Some),
         };
+        let produces = match f.get("produces") {
+            None => Some(Vec::new()),
+            Some(v) => self.dataset_list(v, &join(path, "produces"), MAX_PRODUCES),
+        };
+        if f.contains_key("map") && produces.as_ref().is_some_and(|p| !p.is_empty()) {
+            self.push(
+                K::InvalidValue,
+                join(path, "produces"),
+                "a mapped task cannot produce datasets yet; let a task that depends on it produce them".into(),
+            );
+        }
 
         if self.diags.len() != errors_before {
             return None;
@@ -1055,6 +1238,7 @@ impl Decoder {
             trigger_rule: trigger_rule?,
             allow_failure: allow_failure?,
             map: map?,
+            produces: produces?,
         })
     }
 

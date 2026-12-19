@@ -17,7 +17,7 @@ use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
     ParamInput, Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run_with_params,
-    evaluate_schedules, register_schedule, tick,
+    evaluate_datasets, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
@@ -519,18 +519,20 @@ fn add(total: &mut HistoryReport, r: HistoryReport) {
     total.events += r.events;
     total.outputs += r.outputs;
     total.log_chunks += r.log_chunks;
+    total.dataset_events += r.dataset_events;
 }
 
 fn history_line(r: HistoryReport, dry_run: bool) -> String {
     format!(
-        "{} {} runs, {} task instances, {} attempts, {} events, {} outputs, {} output chunks",
+        "{} {} runs, {} task instances, {} attempts, {} events, {} outputs, {} output chunks, {} dataset events",
         if dry_run { "would delete" } else { "deleted" },
         r.runs,
         r.task_instances,
         r.attempts,
         r.events,
         r.outputs,
-        r.log_chunks
+        r.log_chunks,
+        r.dataset_events
     )
 }
 
@@ -544,14 +546,19 @@ fn prune_history_all(
 ) -> Result<HistoryReport, StoreError> {
     let before = cutoff(days, now);
     if dry_run {
-        return store.prune_history(before, true, u32::MAX);
+        let mut r = store.prune_history(before, true, u32::MAX)?;
+        r.dataset_events = store.prune_dataset_events(before, true)?;
+        return Ok(r);
     }
     let mut total = HistoryReport::default();
     loop {
         // Stop only on an empty batch: a batch can come back short when
         // another cleanup deleted some of its runs first.
         match store.prune_history(before, false, HISTORY_BATCH) {
-            Ok(r) if r.runs == 0 => return Ok(total),
+            Ok(r) if r.runs == 0 => {
+                total.dataset_events = store.prune_dataset_events(before, false)?;
+                return Ok(total);
+            }
             Ok(r) => add(&mut total, r),
             Err(e) => {
                 if total.runs > 0 {
@@ -828,6 +835,9 @@ pub(crate) fn serve(
         if let Err(e) = register_schedule(&mut store, text, now()) {
             eprintln!("cannot register the schedule of {name}: {e}");
         }
+        if let Err(e) = register_dataset_trigger(&mut store, text, now()) {
+            eprintln!("cannot register the dataset trigger of {name}: {e}");
+        }
     }
     let (_, api_store) = open_store(Some(dir.clone()), "api")?;
     let state = Arc::new(ApiState::new(api_store, token));
@@ -872,9 +882,15 @@ pub(crate) fn serve(
             let first = last_history.is_none();
             last_history = Some(std::time::Instant::now());
             match store.prune_history(cutoff(days, t), false, HISTORY_BATCH) {
-                Ok(r) => {
-                    add(&mut history_total, r);
+                Ok(mut r) => {
                     history_backlog = r.runs >= u64::from(HISTORY_BATCH);
+                    if !history_backlog {
+                        match store.prune_dataset_events(cutoff(days, t), false) {
+                            Ok(n) => r.dataset_events = n,
+                            Err(e) => eprintln!("deleting old dataset events failed: {e}"),
+                        }
+                    }
+                    add(&mut history_total, r);
                     if !history_backlog && (first || history_total.runs > 0) {
                         println!("{}", history_line(history_total, false));
                         let _ = io::stdout().flush();
@@ -910,6 +926,14 @@ pub(crate) fn serve(
         }
         if let Err(e) = evaluate_schedules(&mut store, t) {
             eprintln!("schedule evaluation failed: {e}");
+        }
+        match evaluate_datasets(&mut store, t) {
+            Ok(r) => {
+                for (workflow, why) in r.skipped {
+                    eprintln!("dataset trigger of {workflow} skipped: {why}");
+                }
+            }
+            Err(e) => eprintln!("dataset trigger evaluation failed: {e}"),
         }
         if let Err(e) = runner.step(&mut store, t) {
             eprintln!("step failed, retrying: {e}");

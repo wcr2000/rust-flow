@@ -7,7 +7,7 @@ use rustflow_core::{Json, UnixMillis, random_hex};
 use rustflow_dag::{PipelineSpec, load_pipeline};
 use rustflow_scheduler::{
     ParamInput, Resolution, ResumeOutcome, SchedulerError, create_manual_run_with_params,
-    pause_schedule, resolve_task, resume_schedule,
+    pause_dataset_trigger, pause_schedule, resolve_task, resume_dataset_trigger, resume_schedule,
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, RunRecord, Store, StoreError,
@@ -288,6 +288,11 @@ fn dispatch(
             no_query(query)?;
             set_paused(state, name, *action == "pause", now)
         }
+        ["datasets"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            list_datasets(state)
+        }
         ["runs"] => {
             only(req, "GET")?;
             let q = Query::parse(query, &["workflow", "limit"])?;
@@ -454,15 +459,78 @@ fn list_workflows(state: &ApiState) -> ApiResult {
 fn workflow_obj(state: &ApiState, name: &str, spec: &PipelineSpec) -> Result<Obj, ApiError> {
     let schedule = spec.schedule.as_deref();
     let timezone = schedule.map(|_| spec.timezone.as_deref().unwrap_or("UTC"));
-    let paused = state
-        .with_store(|st| st.schedule(name))?
-        .is_some_and(|s| s.paused);
+    let (sched, consumer) = state.with_store(|st| -> Result<_, StoreError> {
+        Ok((st.schedule(name)?, st.consumer(name)?))
+    })?;
+    let paused = sched.is_some_and(|s| s.paused) || consumer.is_some_and(|c| c.paused);
+    let trigger = spec.trigger.as_ref().map_or_else(
+        || "null".to_owned(),
+        |t| {
+            Obj::new()
+                .raw("datasets", &array(t.datasets.iter().map(|d| json_str(d))))
+                .str("mode", t.mode.as_str())
+                .finish()
+        },
+    );
     Ok(Obj::new()
         .str("name", name)
         .int("tasks", i64::try_from(spec.tasks.len()).unwrap_or(i64::MAX))
         .opt_str("schedule", schedule)
         .opt_str("timezone", timezone)
+        .raw("trigger", &trigger)
         .bool("paused", paused))
+}
+
+fn json_str(s: &str) -> String {
+    let mut out = String::new();
+    crate::json::push_str(&mut out, s);
+    out
+}
+
+/// Datasets with their latest event, and dataset-triggered pipelines with
+/// the datasets updated since their last run (RF-121).
+fn list_datasets(state: &ApiState) -> ApiResult {
+    let body = state.with_store(|st| -> Result<String, ApiError> {
+        let datasets = st.datasets()?.into_iter().map(|d| {
+            Obj::new()
+                .str("name", &d.name)
+                .int("events", i64::try_from(d.events).unwrap_or(i64::MAX))
+                .raw(
+                    "last",
+                    &Obj::new()
+                        .int("event_id", d.last.event_id)
+                        .str("workflow", &d.last.workflow)
+                        .str("run_id", &d.last.run_id)
+                        .str("task_id", &d.last.task_id)
+                        .time("at", d.last.created_at)
+                        .finish(),
+                )
+                .finish()
+        });
+        let datasets: Vec<String> = datasets.collect();
+        let mut triggers = Vec::new();
+        for c in st.consumers()? {
+            let updated = st.dataset_updates(&c.datasets, c.cursor)?;
+            triggers.push(
+                Obj::new()
+                    .str("workflow", &c.workflow)
+                    .raw("datasets", &array(c.datasets.iter().map(|d| json_str(d))))
+                    .str("mode", c.mode.as_str())
+                    .bool("paused", c.paused)
+                    .int("cursor", c.cursor)
+                    .raw(
+                        "updated",
+                        &array(updated.iter().map(|u| json_str(&u.dataset))),
+                    )
+                    .finish(),
+            );
+        }
+        Ok(Obj::new()
+            .raw("datasets", &array(datasets))
+            .raw("triggers", &array(triggers))
+            .finish())
+    })?;
+    Ok((200, body))
 }
 
 fn get_workflow(state: &ApiState, name: &str) -> ApiResult {
@@ -556,8 +624,30 @@ fn create_run(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> A
 
 fn set_paused(state: &ApiState, name: &str, pause: bool, now: UnixMillis) -> ApiResult {
     let body = state.with_store(|st| -> Result<String, ApiError> {
+        // A dataset trigger (RF-121) is paused and resumed with the
+        // schedule; a pipeline may have either or both.
+        let trigger_changed = if st.consumer(name)?.is_some() {
+            Some(if pause {
+                pause_dataset_trigger(st, name, now)?
+            } else {
+                resume_dataset_trigger(st, name, now)?
+            })
+        } else {
+            None
+        };
+        if let Some(changed) = trigger_changed
+            && st.schedule(name)?.is_none()
+        {
+            return Ok(Obj::new()
+                .str("workflow", name)
+                .bool("paused", pause)
+                .bool("changed", changed)
+                .raw("missed", "null")
+                .finish());
+        }
+        let trigger_changed = trigger_changed.unwrap_or(false);
         if pause {
-            let changed = pause_schedule(st, name, now)?;
+            let changed = pause_schedule(st, name, now)? || trigger_changed;
             Ok(Obj::new()
                 .str("workflow", name)
                 .bool("paused", true)
@@ -565,7 +655,7 @@ fn set_paused(state: &ApiState, name: &str, pause: bool, now: UnixMillis) -> Api
                 .finish())
         } else {
             let (changed, missed) = match resume_schedule(st, name, now)? {
-                ResumeOutcome::NotPaused => (false, None),
+                ResumeOutcome::NotPaused => (trigger_changed, None),
                 ResumeOutcome::Resumed(m) => (true, m),
             };
             let missed = missed.map_or_else(|| "null".to_owned(), |m| missed_json(&m));
