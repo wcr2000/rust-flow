@@ -6,6 +6,7 @@
 //! not race runs in a `BEGIN IMMEDIATE` transaction. See
 //! `specs/RF-003-run-persistence.md` and `docs/adr/ADR-002-sqlite-state-and-claims.md`.
 
+mod datasets;
 mod error;
 mod logs;
 mod migrations;
@@ -18,6 +19,9 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis, new_run_id};
 
+pub use datasets::{
+    ConsumeMode, ConsumerDef, ConsumerRecord, DatasetEvent, DatasetRecord, DatasetUpdate,
+};
 pub use error::StoreError;
 pub use logs::{
     HistoryReport, LOG_CHUNK_BYTES, LogChunk, LogStream, PruneReport, RETENTION_MARKER,
@@ -42,6 +46,8 @@ pub enum Trigger {
     Manual,
     /// Started by the scheduler for a schedule interval.
     Schedule,
+    /// Started because datasets it waits for were updated (RF-121).
+    Dataset,
 }
 
 impl Trigger {
@@ -50,6 +56,7 @@ impl Trigger {
         match self {
             Self::Manual => "manual",
             Self::Schedule => "schedule",
+            Self::Dataset => "dataset",
         }
     }
 
@@ -58,6 +65,7 @@ impl Trigger {
         match s {
             "manual" => Some(Self::Manual),
             "schedule" => Some(Self::Schedule),
+            "dataset" => Some(Self::Dataset),
             _ => None,
         }
     }
@@ -277,6 +285,21 @@ pub struct Finish {
     pub task_state: TaskState,
     /// Earliest retry time, for `retry_wait`.
     pub eligible_at: Option<UnixMillis>,
+}
+
+/// What a succeeded attempt hands on: its output (RF-111) and the
+/// datasets it updated (RF-121).
+#[derive(Clone, Copy)]
+struct Produced<'a> {
+    output: Option<&'a str>,
+    produces: &'a [String],
+}
+
+impl Produced<'_> {
+    const NONE: Produced<'static> = Produced {
+        output: None,
+        produces: &[],
+    };
 }
 
 /// Result of [`Store::admit_run`] (RF-115).
@@ -972,7 +995,7 @@ impl Store {
         finish: &Finish,
         now: UnixMillis,
     ) -> Result<FinishOutcome> {
-        self.finish_checked(attempt_id, fence, finish, None, now, false)
+        self.finish_checked(attempt_id, fence, finish, Produced::NONE, now, false)
     }
 
     /// Like [`Store::finish_attempt`], also storing `output` (JSON text, at
@@ -992,7 +1015,44 @@ impl Store {
                 "an output must be 1 to {MAX_OUTPUT_BYTES} bytes"
             )));
         }
-        self.finish_checked(attempt_id, fence, finish, output, now, false)
+        self.finish_checked(
+            attempt_id,
+            fence,
+            finish,
+            Produced {
+                output,
+                produces: &[],
+            },
+            now,
+            false,
+        )
+    }
+
+    /// Like [`Store::finish_attempt_with_output`], also recording one
+    /// dataset event per name in `produces` in the same transaction when the
+    /// task becomes `succeeded` (RF-121).
+    pub fn finish_attempt_producing(
+        &mut self,
+        attempt_id: i64,
+        fence: i64,
+        finish: &Finish,
+        output: Option<&str>,
+        produces: &[String],
+        now: UnixMillis,
+    ) -> Result<FinishOutcome> {
+        if output.is_some_and(|o| o.is_empty() || o.len() > MAX_OUTPUT_BYTES) {
+            return Err(StoreError::Conflict(format!(
+                "an output must be 1 to {MAX_OUTPUT_BYTES} bytes"
+            )));
+        }
+        self.finish_checked(
+            attempt_id,
+            fence,
+            finish,
+            Produced { output, produces },
+            now,
+            false,
+        )
     }
 
     /// Finish an attempt as lost because its lease expired, checking in the
@@ -1014,7 +1074,7 @@ impl Store {
                 to: finish.attempt_state.to_string(),
             });
         }
-        self.finish_checked(attempt_id, fence, finish, None, now, true)
+        self.finish_checked(attempt_id, fence, finish, Produced::NONE, now, true)
     }
 
     fn finish_checked(
@@ -1022,10 +1082,11 @@ impl Store {
         attempt_id: i64,
         fence: i64,
         finish: &Finish,
-        output: Option<&str>,
+        produced: Produced<'_>,
         now: UnixMillis,
         only_if_expired: bool,
     ) -> Result<FinishOutcome> {
+        let Produced { output, produces } = produced;
         if !finish.attempt_state.allows_task_outcome(finish.task_state) {
             return Err(StoreError::InvalidTransition {
                 subject: format!(
@@ -1131,6 +1192,9 @@ impl Store {
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![run_id, task_id, attempt_id, value, now.0],
             )?;
+        }
+        if finish.task_state == TaskState::Succeeded && !produces.is_empty() {
+            datasets::insert_dataset_events(&tx, &run_id, &task_id, produces, now)?;
         }
         let mut detail = finish.attempt_state.as_str().to_owned();
         if let Some(code) = finish.exit_code {
@@ -1673,7 +1737,12 @@ pub(crate) fn create_run_in(
     Ok(CreatedRun::Created(run_id))
 }
 
-fn version_for(conn: &Connection, workflow: &str, snapshot: &str, now: UnixMillis) -> Result<i64> {
+pub(crate) fn version_for(
+    conn: &Connection,
+    workflow: &str,
+    snapshot: &str,
+    now: UnixMillis,
+) -> Result<i64> {
     let fp = fingerprint(snapshot);
     {
         let mut stmt = conn.prepare(

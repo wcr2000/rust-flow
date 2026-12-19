@@ -1,6 +1,6 @@
 //! What each command does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
@@ -17,7 +17,7 @@ use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
     ParamInput, Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run_with_params,
-    evaluate_schedules, register_schedule, tick,
+    evaluate_datasets_in, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
@@ -519,18 +519,20 @@ fn add(total: &mut HistoryReport, r: HistoryReport) {
     total.events += r.events;
     total.outputs += r.outputs;
     total.log_chunks += r.log_chunks;
+    total.dataset_events += r.dataset_events;
 }
 
 fn history_line(r: HistoryReport, dry_run: bool) -> String {
     format!(
-        "{} {} runs, {} task instances, {} attempts, {} events, {} outputs, {} output chunks",
+        "{} {} runs, {} task instances, {} attempts, {} events, {} outputs, {} output chunks, {} dataset events",
         if dry_run { "would delete" } else { "deleted" },
         r.runs,
         r.task_instances,
         r.attempts,
         r.events,
         r.outputs,
-        r.log_chunks
+        r.log_chunks,
+        r.dataset_events
     )
 }
 
@@ -544,14 +546,19 @@ fn prune_history_all(
 ) -> Result<HistoryReport, StoreError> {
     let before = cutoff(days, now);
     if dry_run {
-        return store.prune_history(before, true, u32::MAX);
+        let mut r = store.prune_history(before, true, u32::MAX)?;
+        r.dataset_events = store.prune_dataset_events(before, true)?;
+        return Ok(r);
     }
     let mut total = HistoryReport::default();
     loop {
         // Stop only on an empty batch: a batch can come back short when
         // another cleanup deleted some of its runs first.
         match store.prune_history(before, false, HISTORY_BATCH) {
-            Ok(r) if r.runs == 0 => return Ok(total),
+            Ok(r) if r.runs == 0 => {
+                total.dataset_events = store.prune_dataset_events(before, false)?;
+                return Ok(total);
+            }
             Ok(r) => add(&mut total, r),
             Err(e) => {
                 if total.runs > 0 {
@@ -828,6 +835,21 @@ pub(crate) fn serve(
         if let Err(e) = register_schedule(&mut store, text, now()) {
             eprintln!("cannot register the schedule of {name}: {e}");
         }
+        if let Err(e) = register_dataset_trigger(&mut store, text, now()) {
+            eprintln!("cannot register the dataset trigger of {name}: {e}");
+        }
+    }
+    // A dataset trigger whose pipeline is not loaded (file removed, or it
+    // failed to load) starts no runs; it is kept so its cursor survives a
+    // fix of the file (RF-121).
+    let loaded: std::collections::BTreeSet<String> = workflows.keys().cloned().collect();
+    if let Ok(all) = store.consumers() {
+        for c in all.iter().filter(|c| !loaded.contains(&c.workflow)) {
+            eprintln!(
+                "dataset trigger of {} is ignored: its pipeline is not loaded",
+                c.workflow
+            );
+        }
     }
     let (_, api_store) = open_store(Some(dir.clone()), "api")?;
     let state = Arc::new(ApiState::new(api_store, token));
@@ -864,6 +886,7 @@ pub(crate) fn serve(
     let mut last_history: Option<std::time::Instant> = None;
     let mut history_backlog = false;
     let mut history_total = HistoryReport::default();
+    let mut dataset_errors: HashMap<String, String> = HashMap::new();
     while !stop.load(Ordering::SeqCst) {
         let t = now();
         if let Some(days) = history_retention_days
@@ -872,10 +895,18 @@ pub(crate) fn serve(
             let first = last_history.is_none();
             last_history = Some(std::time::Instant::now());
             match store.prune_history(cutoff(days, t), false, HISTORY_BATCH) {
-                Ok(r) => {
-                    add(&mut history_total, r);
+                Ok(mut r) => {
                     history_backlog = r.runs >= u64::from(HISTORY_BATCH);
-                    if !history_backlog && (first || history_total.runs > 0) {
+                    if !history_backlog {
+                        match store.prune_dataset_events(cutoff(days, t), false) {
+                            Ok(n) => r.dataset_events = n,
+                            Err(e) => eprintln!("deleting old dataset events failed: {e}"),
+                        }
+                    }
+                    add(&mut history_total, r);
+                    if !history_backlog
+                        && (first || history_total.runs > 0 || history_total.dataset_events > 0)
+                    {
                         println!("{}", history_line(history_total, false));
                         let _ = io::stdout().flush();
                     }
@@ -910,6 +941,19 @@ pub(crate) fn serve(
         }
         if let Err(e) = evaluate_schedules(&mut store, t) {
             eprintln!("schedule evaluation failed: {e}");
+        }
+        match evaluate_datasets_in(&mut store, t, |w| loaded.contains(w)) {
+            Ok(r) => {
+                // Say each problem once, not on every pass.
+                let now_failing: HashMap<String, String> = r.skipped.into_iter().collect();
+                for (workflow, why) in &now_failing {
+                    if dataset_errors.get(workflow) != Some(why) {
+                        eprintln!("dataset trigger of {workflow} skipped: {why}");
+                    }
+                }
+                dataset_errors = now_failing;
+            }
+            Err(e) => eprintln!("dataset trigger evaluation failed: {e}"),
         }
         if let Err(e) = runner.step(&mut store, t) {
             eprintln!("step failed, retrying: {e}");

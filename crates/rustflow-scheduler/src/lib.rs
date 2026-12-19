@@ -10,6 +10,7 @@
 //! `specs/RF-006-cron-and-manual-runs.md`. [`Runner`] is the loop that
 //! executes runs with the RF-004 executor (`specs/RF-007-cli-and-api.md`).
 
+mod datasets;
 mod error;
 mod evaluate;
 mod params;
@@ -21,6 +22,10 @@ pub mod schedule;
 mod tick;
 pub mod tz;
 
+pub use datasets::{
+    DatasetReport, DatasetRun, dataset_run_key, evaluate_datasets, evaluate_datasets_in,
+    pause_dataset_trigger, register_dataset_trigger, resume_dataset_trigger,
+};
 pub use error::{Result, SchedulerError};
 pub use evaluate::{
     MAX_CATCHUP_RUNS, MAX_MISSED_COUNT, MAX_TOKEN_LEN, MissedReport, ParamInput, ResumeOutcome,

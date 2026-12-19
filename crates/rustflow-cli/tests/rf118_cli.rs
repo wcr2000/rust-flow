@@ -185,7 +185,7 @@ fn prune_history_deletes_old_runs_and_keeps_the_newest() {
     ]);
     assert_eq!(
         text(&again.stdout),
-        "deleted 0 runs, 0 task instances, 0 attempts, 0 events, 0 outputs, 0 output chunks\n"
+        "deleted 0 runs, 0 task instances, 0 attempts, 0 events, 0 outputs, 0 output chunks, 0 dataset events\n"
     );
 }
 

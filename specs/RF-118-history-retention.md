@@ -78,10 +78,14 @@ rustflow serve ... --history-retention-days N
 left, then prints one line:
 
 ```
-deleted 12 runs, 48 task instances, 51 attempts, 310 events, 9 outputs, 77 output chunks
+deleted 12 runs, 48 task instances, 51 attempts, 310 events, 9 outputs, 77 output chunks, 0 dataset events
 ```
 
 With `--dry-run` the line starts `would delete` and nothing changes.
+
+The last count is dataset events (RF-121) deleted by the same cleanup:
+events older than the cutoff that every dataset trigger has already used,
+keeping the newest event of each dataset.
 
 `serve --history-retention-days N` cleans up at start and then hourly. When
 a cleanup finds a full batch, it does one more batch on each pass of the

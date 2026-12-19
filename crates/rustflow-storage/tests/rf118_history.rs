@@ -109,6 +109,7 @@ fn old_finished_runs_are_deleted_with_everything_they_own() {
             events: events_before,
             outputs: 1,
             log_chunks: 1,
+            dataset_events: 0,
         }
     );
     assert!(!exists(&store, &old));

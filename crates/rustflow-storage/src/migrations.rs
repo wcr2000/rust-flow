@@ -235,10 +235,42 @@ CREATE INDEX run_by_end ON run (ended_at) WHERE ended_at IS NOT NULL;
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 7,
+        name: "dataset events and triggers",
+        sql: r#"
+-- RF-121: one row per dataset a succeeded task updated. run_id is kept as
+-- text (no foreign key) so history retention can delete the run first.
+CREATE TABLE dataset_event (
+    event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset    TEXT NOT NULL CHECK (length(dataset) BETWEEN 1 AND 200),
+    workflow   TEXT NOT NULL,
+    run_id     TEXT NOT NULL,
+    task_id    TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX dataset_event_by_name ON dataset_event (dataset, event_id);
+
+-- RF-121: pipelines started by dataset events. cursor is the highest event
+-- ID already used; datasets is a newline-separated list.
+CREATE TABLE dataset_consumer (
+    workflow   TEXT PRIMARY KEY,
+    version_id INTEGER NOT NULL,
+    datasets   TEXT NOT NULL CHECK (length(datasets) >= 1),
+    mode       TEXT NOT NULL CHECK (mode IN ('all', 'any')),
+    paused     INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    cursor     INTEGER NOT NULL CHECK (cursor >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (workflow, version_id) REFERENCES workflow_version (workflow, version_id)
+);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 6;
+pub const LATEST_SCHEMA_VERSION: u32 = 7;
 
 #[cfg(test)]
 mod tests {
