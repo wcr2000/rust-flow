@@ -97,6 +97,10 @@ own clock, engine-neutral):
 | memory, CPU | per component, 1 s cgroup samples (single host); metrics-server, about 15 s (kind) | footprint |
 | correctness | result hashes, no duplicate or missing effects, expected run states, no lost runs | gate: a run that fails it is not a result |
 
+RustFlow stamps task transitions with the time of its scheduler step (every 200 ms in `serve`), so an
+attempt that starts in the same step its upstream finished reads `handoff_ms = 0`. The payload-clock
+metrics (`first_user_ms`, `handoff_user_ms`) do not have that granularity and are the ones to compare.
+
 For each metric: median and IQR across repeats of the per-repeat p50/p95/p99, plus the pooled raw
 distribution with n. Bootstrap 95 % intervals when there are at least 10 repeats.
 
