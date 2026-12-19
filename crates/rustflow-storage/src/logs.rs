@@ -1,7 +1,7 @@
 //! Captured task output (RF-007): one row per chunk of at most
 //! [`LOG_CHUNK_BYTES`], numbered from 0 per attempt in capture order.
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use crate::db::{OptionalExtension, TransactionBehavior, params};
 use rustflow_core::UnixMillis;
 
 use crate::{Result, Store, StoreError};
@@ -233,9 +233,9 @@ impl Store {
     ) -> Result<HistoryReport> {
         // A dry run only reads, so it never takes the write lock.
         let tx = self.conn.transaction_with_behavior(if dry_run {
-            rusqlite::TransactionBehavior::Deferred
+            TransactionBehavior::Deferred
         } else {
-            rusqlite::TransactionBehavior::Immediate
+            TransactionBehavior::Immediate
         })?;
         let still: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM run

@@ -6,7 +6,7 @@
 //! started by those events; its cursor is the highest event ID it has
 //! already used, so every event is used at most once per consumer.
 
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use crate::db::{Conn, OptionalExtension, Row, TransactionBehavior, params};
 use rustflow_core::UnixMillis;
 
 use crate::{CreatedRun, NewRun, Result, Store, StoreError, Trigger, create_run_in, version_for};
@@ -113,7 +113,7 @@ const CONSUMER_SELECT: &str =
      FROM dataset_consumer c
      JOIN workflow_version v ON v.version_id = c.version_id";
 
-fn consumer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConsumerRecord> {
+fn consumer_from_row(r: &Row<'_>) -> crate::db::Result<ConsumerRecord> {
     let datasets: String = r.get(2)?;
     let mode: String = r.get(3)?;
     Ok(ConsumerRecord {
@@ -126,7 +126,7 @@ fn consumer_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ConsumerRecord> 
     })
 }
 
-fn event_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DatasetEvent> {
+fn event_from_row(r: &Row<'_>) -> crate::db::Result<DatasetEvent> {
     Ok(DatasetEvent {
         event_id: r.get(0)?,
         dataset: r.get(1)?,
@@ -139,7 +139,7 @@ fn event_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DatasetEvent> {
 
 /// Record that `task_id` of `run_id` updated each of `datasets`.
 pub(crate) fn insert_dataset_events(
-    tx: &rusqlite::Connection,
+    tx: &Conn,
     run_id: &str,
     task_id: &str,
     datasets: &[String],
@@ -180,7 +180,7 @@ impl Store {
         let version_id = version_for(&tx, &def.workflow, &def.snapshot, now)?;
         let newest: i64 = tx.query_row(
             "SELECT COALESCE(MAX(event_id), 0) FROM dataset_event",
-            [],
+            (),
             |r| r.get(0),
         )?;
         // A new trigger starts paused if the pipeline's schedule is paused,
@@ -242,8 +242,8 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(&format!("{CONSUMER_SELECT} ORDER BY c.workflow"))?;
-        let rows = stmt.query_map([], consumer_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = stmt.query_map((), consumer_from_row)?;
+        Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
     }
 
     /// Pause or resume a dataset trigger. Returns whether the flag changed;
@@ -361,7 +361,7 @@ impl Store {
              JOIN dataset_event e ON e.event_id = s.last
              ORDER BY e.dataset",
         )?;
-        let rows = stmt.query_map([], |r| {
+        let rows = stmt.query_map((), |r| {
             let n: i64 = r.get(6)?;
             let last = event_from_row(r)?;
             Ok(DatasetRecord {
@@ -370,7 +370,7 @@ impl Store {
                 last,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
     }
 
     /// The newest `limit` events of one dataset, newest first.
@@ -381,7 +381,7 @@ impl Store {
              ORDER BY event_id DESC LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![dataset, limit], event_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
     }
 
     /// Delete dataset events created before `before` that no consumer still

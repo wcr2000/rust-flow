@@ -6,7 +6,7 @@ use std::fmt;
 #[derive(Debug)]
 pub enum StoreError {
     /// The underlying SQLite call failed.
-    Db(rusqlite::Error),
+    Db(crate::db::DbError),
     /// The database was written by a newer RustFlow; it is left untouched.
     SchemaTooNew {
         /// Version found in the database.
@@ -48,12 +48,7 @@ impl StoreError {
     /// through many rows stop on these and skip the rest.
     pub fn is_database_failure(&self) -> bool {
         match self {
-            Self::Db(e) => !matches!(
-                e,
-                rusqlite::Error::FromSqlConversionFailure(..)
-                    | rusqlite::Error::InvalidColumnType(..)
-                    | rusqlite::Error::IntegralValueOutOfRange(..)
-            ),
+            Self::Db(e) => !matches!(e, crate::db::DbError::Conversion(_)),
             Self::SchemaTooNew { .. } => true,
             _ => false,
         }
@@ -95,6 +90,12 @@ impl std::error::Error for StoreError {
 
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
+        Self::Db(e.into())
+    }
+}
+
+impl From<crate::db::DbError> for StoreError {
+    fn from(e: crate::db::DbError) -> Self {
         Self::Db(e)
     }
 }

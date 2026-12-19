@@ -7,6 +7,7 @@
 //! `specs/RF-003-run-persistence.md` and `docs/adr/ADR-002-sqlite-state-and-claims.md`.
 
 mod datasets;
+mod db;
 mod error;
 mod logs;
 mod migrations;
@@ -15,8 +16,7 @@ mod schedule;
 use std::path::Path;
 use std::time::Duration;
 
-use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use db::{Conn, DbError, Engine, OptionalExtension, Row, TransactionBehavior, params};
 use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis, new_run_id};
 
 pub use datasets::{
@@ -384,7 +384,7 @@ pub enum FinishOutcome {
 
 /// A SQLite-backed store. Open one per thread.
 pub struct Store {
-    conn: Connection,
+    conn: Conn,
     actor: String,
 }
 
@@ -400,30 +400,35 @@ impl Store {
     /// Fails with [`StoreError::SchemaTooNew`] if the file was written by a
     /// newer RustFlow; the file is not changed in that case.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(path)?;
-        conn.busy_timeout(BUSY_TIMEOUT)?;
+        let raw = rusqlite::Connection::open(path)?;
+        raw.busy_timeout(BUSY_TIMEOUT)?;
+        let conn = Conn::sqlite(raw);
         // Refuse a newer file before anything (including the journal mode)
         // is written to it.
         check_not_too_new(read_schema_version(&conn)?)?;
-        // WAL lets readers proceed while one writer commits; FULL sync makes a
-        // committed transaction durable across power loss.
-        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
-        if !mode.eq_ignore_ascii_case("wal") {
-            return Err(StoreError::Corrupt(format!(
-                "could not enable WAL journal mode (got `{mode}`)"
-            )));
+        if let Some(c) = conn.as_sqlite() {
+            // WAL lets readers proceed while one writer commits; FULL sync
+            // makes a committed transaction durable across power loss.
+            let mode: String = c.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+            if !mode.eq_ignore_ascii_case("wal") {
+                return Err(StoreError::Corrupt(format!(
+                    "could not enable WAL journal mode (got `{mode}`)"
+                )));
+            }
         }
         Self::init(conn)
     }
 
     /// Open a private in-memory database (tests and dry runs).
     pub fn open_in_memory() -> Result<Self> {
-        Self::init(Connection::open_in_memory()?)
+        Self::init(Conn::sqlite(rusqlite::Connection::open_in_memory()?))
     }
 
-    fn init(conn: Connection) -> Result<Self> {
-        conn.pragma_update(None, "synchronous", "FULL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
+    fn init(conn: Conn) -> Result<Self> {
+        if let Some(c) = conn.as_sqlite() {
+            c.pragma_update(None, "synchronous", "FULL")?;
+            c.pragma_update(None, "foreign_keys", "ON")?;
+        }
         let mut store = Self {
             conn,
             actor: "rustflow".to_owned(),
@@ -446,9 +451,9 @@ impl Store {
         // A migration that rebuilds tables holds the write lock for as long
         // as the copy takes; wait for it (or let it wait for others) longer
         // than the normal busy timeout, then restore that.
-        self.conn.busy_timeout(MIGRATION_BUSY_TIMEOUT)?;
+        self.set_busy_timeout(MIGRATION_BUSY_TIMEOUT)?;
         let result = self.migrate_pending(current);
-        let restored = self.conn.busy_timeout(BUSY_TIMEOUT);
+        let restored = self.set_busy_timeout(BUSY_TIMEOUT);
         result?;
         restored?;
         Ok(())
@@ -459,16 +464,33 @@ impl Store {
             if m.rebuilds_tables {
                 // Takes effect only outside a transaction; restored below
                 // whatever the migration's outcome.
-                self.conn.pragma_update(None, "foreign_keys", "OFF")?;
+                self.set_foreign_keys(false)?;
             }
             let applied = self.apply_migration(m);
             if m.rebuilds_tables {
-                let restored = self.conn.pragma_update(None, "foreign_keys", "ON");
+                let restored = self.set_foreign_keys(true);
                 applied?;
                 restored?;
             } else {
                 applied?;
             }
+        }
+        Ok(())
+    }
+
+    /// SQLite only: how long a write waits for another writer.
+    fn set_busy_timeout(&self, timeout: Duration) -> Result<()> {
+        if let Some(c) = self.conn.as_sqlite() {
+            c.busy_timeout(timeout)?;
+        }
+        Ok(())
+    }
+
+    /// SQLite only: enforce foreign keys (off while a migration rebuilds
+    /// tables).
+    fn set_foreign_keys(&self, on: bool) -> Result<()> {
+        if let Some(c) = self.conn.as_sqlite() {
+            c.pragma_update(None, "foreign_keys", if on { "ON" } else { "OFF" })?;
         }
         Ok(())
     }
@@ -492,7 +514,7 @@ impl Store {
         tx.execute_batch(m.sql)?;
         if m.rebuilds_tables {
             let broken: i64 =
-                tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+                tx.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", (), |r| {
                     r.get(0)
                 })?;
             if broken != 0 {
@@ -520,8 +542,8 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare("SELECT version FROM schema_migrations ORDER BY version")?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<Vec<u32>>>()?)
+        let rows = stmt.query_map((), |r| r.get(0))?;
+        Ok(rows.collect::<db::Result<Vec<u32>>>()?)
     }
 
     /// Create a run, or return the existing run with the same workflow and key.
@@ -569,7 +591,7 @@ impl Store {
              WHERE run_id = ?1 ORDER BY task_id",
         )?;
         let rows = stmt.query_map([run_id], output_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// A run by ID.
@@ -603,7 +625,7 @@ impl Store {
              ORDER BY created_at DESC, rowid DESC LIMIT ?2"
         ))?;
         let rows = stmt.query_map(params![workflow, limit], run_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// Runs the scheduler still drives (`queued` or `running`), oldest first.
@@ -613,8 +635,8 @@ impl Store {
             "{RUN_SELECT} WHERE state IN ('queued', 'running')
              ORDER BY created_at, rowid"
         ))?;
-        let rows = stmt.query_map([], run_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = stmt.query_map((), run_from_row)?;
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// Runs that are not terminal (`queued`, `running` or `needs_review`),
@@ -624,8 +646,8 @@ impl Store {
             "{RUN_SELECT} WHERE state IN ('queued', 'running', 'needs_review')
              ORDER BY created_at, rowid"
         ))?;
-        let rows = stmt.query_map([], run_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = stmt.query_map((), run_from_row)?;
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// The pipeline text a run was created from.
@@ -648,7 +670,7 @@ impl Store {
             .conn
             .prepare(&format!("{TASK_SELECT} WHERE run_id = ?1 ORDER BY task_id"))?;
         let rows = stmt.query_map([run_id], task_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// One task instance.
@@ -669,7 +691,7 @@ impl Store {
             "{ATTEMPT_SELECT} WHERE run_id = ?1 ORDER BY attempt_id"
         ))?;
         let rows = stmt.query_map([run_id], attempt_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// One attempt by ID.
@@ -689,8 +711,8 @@ impl Store {
         let mut stmt = self.conn.prepare(&format!(
             "{ATTEMPT_SELECT} WHERE state = 'running' ORDER BY attempt_id"
         ))?;
-        let rows = stmt.query_map([], attempt_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = stmt.query_map((), attempt_from_row)?;
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// The event log of a run, oldest first.
@@ -714,7 +736,7 @@ impl Store {
                 detail: r.get(9)?,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
     /// Compare-and-set a task's state.
@@ -927,10 +949,11 @@ impl Store {
              WHERE run_id = ?1 AND task_id = ?2",
             params![run_id, task_id, number, fence, now.0],
         )?;
-        tx.execute(
+        let attempt_id: i64 = tx.query_row(
             "INSERT INTO attempt (run_id, task_id, number, fence, worker_id, state,
                                   lease_expires_at, started_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7)",
+             VALUES (?1, ?2, ?3, ?4, ?5, 'running', ?6, ?7)
+             RETURNING attempt_id",
             params![
                 run_id,
                 task_id,
@@ -940,8 +963,8 @@ impl Store {
                 lease_until.0,
                 now.0
             ],
+            |r| r.get(0),
         )?;
-        let attempt_id = tx.last_insert_rowid();
         let detail = format!("attempt {number} fence {fence} worker {worker_id}");
         insert_event(
             &tx,
@@ -1188,8 +1211,11 @@ impl Store {
             && finish.task_state == TaskState::Succeeded
         {
             tx.execute(
-                "INSERT OR REPLACE INTO task_output (run_id, task_id, attempt_id, value, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO task_output (run_id, task_id, attempt_id, value, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (run_id, task_id) DO UPDATE SET
+                     attempt_id = excluded.attempt_id, value = excluded.value,
+                     created_at = excluded.created_at",
                 params![run_id, task_id, attempt_id, value, now.0],
             )?;
         }
@@ -1423,27 +1449,16 @@ const TASK_SELECT: &str = "SELECT run_id, task_id, state, max_attempts, attempts
 const ATTEMPT_SELECT: &str = "SELECT attempt_id, run_id, task_id, number, fence, worker_id,
     state, lease_expires_at, started_at, ended_at, exit_code, error FROM attempt";
 
-fn parsed<T>(
-    row: &Row<'_>,
-    idx: usize,
-    what: &str,
-    parse: fn(&str) -> Option<T>,
-) -> rusqlite::Result<T> {
+fn parsed<T>(row: &Row<'_>, idx: usize, what: &str, parse: fn(&str) -> Option<T>) -> db::Result<T> {
     let s: String = row.get(idx)?;
-    parse(&s).ok_or_else(|| {
-        rusqlite::Error::FromSqlConversionFailure(
-            idx,
-            Type::Text,
-            format!("unknown {what} `{s}`").into(),
-        )
-    })
+    parse(&s).ok_or_else(|| DbError::Conversion(format!("column {idx}: unknown {what} `{s}`")))
 }
 
-fn opt_ms(row: &Row<'_>, idx: usize) -> rusqlite::Result<Option<UnixMillis>> {
+fn opt_ms(row: &Row<'_>, idx: usize) -> db::Result<Option<UnixMillis>> {
     Ok(row.get::<_, Option<i64>>(idx)?.map(UnixMillis))
 }
 
-fn run_from_row(r: &Row<'_>) -> rusqlite::Result<RunRecord> {
+fn run_from_row(r: &Row<'_>) -> db::Result<RunRecord> {
     Ok(RunRecord {
         run_id: r.get(0)?,
         workflow: r.get(1)?,
@@ -1461,7 +1476,7 @@ fn run_from_row(r: &Row<'_>) -> rusqlite::Result<RunRecord> {
     })
 }
 
-fn output_from_row(r: &Row<'_>) -> rusqlite::Result<TaskOutput> {
+fn output_from_row(r: &Row<'_>) -> db::Result<TaskOutput> {
     Ok(TaskOutput {
         run_id: r.get(0)?,
         task_id: r.get(1)?,
@@ -1471,7 +1486,7 @@ fn output_from_row(r: &Row<'_>) -> rusqlite::Result<TaskOutput> {
     })
 }
 
-fn task_from_row(r: &Row<'_>) -> rusqlite::Result<TaskRecord> {
+fn task_from_row(r: &Row<'_>) -> db::Result<TaskRecord> {
     Ok(TaskRecord {
         run_id: r.get(0)?,
         task_id: r.get(1)?,
@@ -1484,7 +1499,7 @@ fn task_from_row(r: &Row<'_>) -> rusqlite::Result<TaskRecord> {
     })
 }
 
-fn attempt_from_row(r: &Row<'_>) -> rusqlite::Result<AttemptRecord> {
+fn attempt_from_row(r: &Row<'_>) -> db::Result<AttemptRecord> {
     Ok(AttemptRecord {
         attempt_id: r.get(0)?,
         run_id: r.get(1)?,
@@ -1503,11 +1518,16 @@ fn attempt_from_row(r: &Row<'_>) -> rusqlite::Result<AttemptRecord> {
 
 /// Highest version in `schema_migrations`, or 0 if the table does not exist.
 /// Read as `i64` so an out-of-range value is reported, not a decode error.
-fn read_schema_version(conn: &Connection) -> Result<i64> {
+fn read_schema_version(conn: &Conn) -> Result<i64> {
     let exists: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master
-                        WHERE type = 'table' AND name = 'schema_migrations')",
-        [],
+        match conn.engine() {
+            Engine::Sqlite => {
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master
+                                WHERE type = 'table' AND name = 'schema_migrations')"
+            }
+            Engine::Postgres => "SELECT to_regclass('schema_migrations') IS NOT NULL",
+        },
+        (),
         |r| r.get(0),
     )?;
     if !exists {
@@ -1515,7 +1535,7 @@ fn read_schema_version(conn: &Connection) -> Result<i64> {
     }
     Ok(conn.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
-        [],
+        (),
         |r| r.get(0),
     )?)
 }
@@ -1535,7 +1555,7 @@ fn check_not_too_new(version: i64) -> Result<u32> {
     }
 }
 
-fn current_task_state(conn: &Connection, run_id: &str, task_id: &str) -> Result<TaskState> {
+fn current_task_state(conn: &Conn, run_id: &str, task_id: &str) -> Result<TaskState> {
     let state: Option<String> = conn
         .query_row(
             "SELECT state FROM task_instance WHERE run_id = ?1 AND task_id = ?2",
@@ -1547,7 +1567,7 @@ fn current_task_state(conn: &Connection, run_id: &str, task_id: &str) -> Result<
     TaskState::parse(&state).ok_or_else(|| StoreError::Corrupt(format!("task state `{state}`")))
 }
 
-fn current_run_state(conn: &Connection, run_id: &str) -> Result<RunState> {
+fn current_run_state(conn: &Conn, run_id: &str) -> Result<RunState> {
     let state: Option<String> = conn
         .query_row("SELECT state FROM run WHERE run_id = ?1", [run_id], |r| {
             r.get(0)
@@ -1607,7 +1627,7 @@ impl<'a> EventInput<'a> {
     }
 }
 
-fn insert_event(conn: &Connection, e: &EventInput<'_>) -> Result<()> {
+fn insert_event(conn: &Conn, e: &EventInput<'_>) -> Result<()> {
     conn.execute(
         "INSERT INTO event (run_id, task_id, attempt_id, at, actor, kind,
                             from_state, to_state, detail)
@@ -1631,7 +1651,7 @@ fn insert_event(conn: &Connection, e: &EventInput<'_>) -> Result<()> {
 /// missing.
 /// The body of [`Store::create_run`], inside a transaction the caller owns.
 pub(crate) fn create_run_in(
-    tx: &Connection,
+    tx: &Conn,
     actor: &str,
     new: &NewRun,
     params: Option<&str>,
@@ -1738,7 +1758,7 @@ pub(crate) fn create_run_in(
 }
 
 pub(crate) fn version_for(
-    conn: &Connection,
+    conn: &Conn,
     workflow: &str,
     snapshot: &str,
     now: UnixMillis,
@@ -1759,12 +1779,12 @@ pub(crate) fn version_for(
             }
         }
     }
-    conn.execute(
+    Ok(conn.query_row(
         "INSERT INTO workflow_version (workflow, fingerprint, snapshot, created_at)
-         VALUES (?1, ?2, ?3, ?4)",
+         VALUES (?1, ?2, ?3, ?4) RETURNING version_id",
         params![workflow, fp, snapshot, now.0],
-    )?;
-    Ok(conn.last_insert_rowid())
+        |r| r.get(0),
+    )?)
 }
 
 /// The pipeline task a task instance belongs to: `process` for a mapped
@@ -1852,7 +1872,7 @@ mod tests {
         assert!(
             store
                 .conn
-                .execute("UPDATE run SET cancel_requested = 2", [])
+                .execute("UPDATE run SET cancel_requested = 2", ())
                 .is_err()
         );
         Ok(())
@@ -1887,7 +1907,7 @@ mod tests {
         std::fs::create_dir_all(&dir).map_err(|e| StoreError::Corrupt(e.to_string()))?;
         let path = dir.join("state.db");
         {
-            let conn = Connection::open(&path)?;
+            let conn = rusqlite::Connection::open(&path)?;
             conn.pragma_update(None, "foreign_keys", "ON")?;
             conn.execute_batch(
                 "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,
@@ -1897,7 +1917,7 @@ mod tests {
                 conn.execute_batch(m.sql)?;
                 conn.execute(
                     "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, 0)",
-                    params![m.version, m.name],
+                    rusqlite::params![m.version, m.name],
                 )?;
             }
             conn.execute_batch(
@@ -1922,8 +1942,8 @@ mod tests {
             let mut stmt = store
                 .conn
                 .prepare("SELECT run_id FROM run ORDER BY rowid")?;
-            let rows = stmt.query_map([], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<Vec<String>>>()?
+            let rows = stmt.query_map((), |r| r.get(0))?;
+            rows.collect::<db::Result<Vec<String>>>()?
         };
         assert_eq!(order, ["r2", "r1"], "rowids kept");
         let t = store
@@ -1933,7 +1953,7 @@ mod tests {
         assert_eq!(store.attempts("r2")?.len(), 1);
         let fk_on: i64 = store
             .conn
-            .query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+            .query_row("PRAGMA foreign_keys", (), |r| r.get(0))?;
         assert_eq!(fk_on, 1, "foreign keys are on again");
         // References still enforced against the rebuilt tables.
         assert!(
@@ -1942,7 +1962,7 @@ mod tests {
                 .execute(
                     "INSERT INTO task_instance (run_id, task_id, state, max_attempts, updated_at)
                      VALUES ('nope', 'x', 'pending', 1, 0)",
-                    [],
+                    (),
                 )
                 .is_err()
         );
@@ -1953,13 +1973,13 @@ mod tests {
                     "INSERT INTO attempt (run_id, task_id, number, fence, worker_id, state,
                                           lease_expires_at, started_at)
                      VALUES ('r2', 'missing', 1, 1, 'w', 'running', 0, 0)",
-                    [],
+                    (),
                 )
                 .is_err()
         );
         store.conn.execute(
             "UPDATE task_instance SET state = 'skipped' WHERE run_id = 'r2'",
-            [],
+            (),
         )?;
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);

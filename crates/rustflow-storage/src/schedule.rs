@@ -3,7 +3,7 @@
 //! the missed-interval report. Every change that must not race is a
 //! compare-and-set inside a `BEGIN IMMEDIATE` transaction.
 
-use rusqlite::{OptionalExtension, Row, TransactionBehavior, params};
+use crate::db::{Conn, DbError, OptionalExtension, Row, TransactionBehavior, params};
 use rustflow_core::UnixMillis;
 
 use crate::{CreatedRun, NewRun, Result, Store, StoreError, Trigger, create_run_in, version_for};
@@ -105,7 +105,7 @@ const SCHEDULE_SELECT: &str = "SELECT s.workflow, s.version_id, v.snapshot, s.cr
         s.missed_first, s.missed_last, s.missed_reason, s.created_at, s.updated_at
      FROM schedule s JOIN workflow_version v ON v.version_id = s.version_id";
 
-fn schedule_from_row(r: &Row<'_>) -> rusqlite::Result<ScheduleRecord> {
+fn schedule_from_row(r: &Row<'_>) -> crate::db::Result<ScheduleRecord> {
     let count: Option<i64> = r.get(9)?;
     let reason: Option<String> = r.get(13)?;
     let last_missed = match (count, reason) {
@@ -115,11 +115,7 @@ fn schedule_from_row(r: &Row<'_>) -> rusqlite::Result<ScheduleRecord> {
             first: UnixMillis(r.get::<_, Option<i64>>(11)?.unwrap_or(0)),
             last: UnixMillis(r.get::<_, Option<i64>>(12)?.unwrap_or(0)),
             reason: MissedReason::parse(&reason).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    13,
-                    rusqlite::types::Type::Text,
-                    format!("unknown missed reason `{reason}`").into(),
-                )
+                DbError::Conversion(format!("column 13: unknown missed reason `{reason}`"))
             })?,
         }),
         _ => None,
@@ -140,10 +136,14 @@ fn schedule_from_row(r: &Row<'_>) -> rusqlite::Result<ScheduleRecord> {
     })
 }
 
-/// SQL fragment and parameters that record a missed batch.
-const RECORD_MISSED: &str = "missed_total = min(missed_total + ?, 9223372036854775807),
-     missed_count = ?, missed_at_least = ?, missed_first = ?, missed_last = ?,
-     missed_reason = ?";
+/// SQL fragment that records a missed batch: parameters ?4 to ?9 are
+/// [`missed_params`]. The total stops at `i64::MAX` instead of
+/// overflowing.
+const RECORD_MISSED: &str = "missed_total = CASE
+         WHEN missed_total > 9223372036854775807 - ?4 THEN 9223372036854775807
+         ELSE missed_total + ?4 END,
+     missed_count = ?5, missed_at_least = ?6, missed_first = ?7, missed_last = ?8,
+     missed_reason = ?9";
 
 fn missed_params(b: &MissedBatch) -> (i64, i64, bool, i64, i64, &'static str) {
     let count = i64::try_from(b.count).unwrap_or(i64::MAX);
@@ -224,8 +224,8 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(&format!("{SCHEDULE_SELECT} ORDER BY s.workflow"))?;
-        let rows = stmt.query_map([], schedule_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let rows = stmt.query_map((), schedule_from_row)?;
+        Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
     }
 
     /// Pause a schedule. Returns `false` if it was already paused.
@@ -372,7 +372,7 @@ impl Store {
 /// Check that a schedule exists, is active, still has `expected_cursor` and
 /// would not move back. [`StoreError::Conflict`] otherwise.
 fn check_active(
-    conn: &rusqlite::Connection,
+    conn: &Conn,
     workflow: &str,
     expected_cursor: UnixMillis,
     new_cursor: UnixMillis,
@@ -401,7 +401,7 @@ fn check_active(
 }
 
 fn move_cursor(
-    conn: &rusqlite::Connection,
+    conn: &Conn,
     workflow: &str,
     new_cursor: UnixMillis,
     missed: Option<&MissedBatch>,
@@ -413,26 +413,26 @@ fn move_cursor(
             let (total, count, at_least, first, last, reason) = missed_params(b);
             conn.execute(
                 &format!(
-                    "UPDATE schedule SET {extra} cursor = ?, updated_at = ?, {RECORD_MISSED}
-                     WHERE workflow = ?"
+                    "UPDATE schedule SET {extra} cursor = ?1, updated_at = ?2, {RECORD_MISSED}
+                     WHERE workflow = ?3"
                 ),
                 params![
                     new_cursor.0,
                     now.0,
+                    workflow,
                     total,
                     count,
                     at_least,
                     first,
                     last,
-                    reason,
-                    workflow
+                    reason
                 ],
             )?;
         }
         None => {
             conn.execute(
                 &format!(
-                    "UPDATE schedule SET {extra} cursor = ?, updated_at = ? WHERE workflow = ?"
+                    "UPDATE schedule SET {extra} cursor = ?1, updated_at = ?2 WHERE workflow = ?3"
                 ),
                 params![new_cursor.0, now.0, workflow],
             )?;
@@ -445,7 +445,7 @@ fn not_found(workflow: &str) -> StoreError {
     StoreError::NotFound(format!("schedule `{workflow}`"))
 }
 
-fn exists(conn: &rusqlite::Connection, workflow: &str) -> Result<()> {
+fn exists(conn: &Conn, workflow: &str) -> Result<()> {
     let found: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM schedule WHERE workflow = ?1",
