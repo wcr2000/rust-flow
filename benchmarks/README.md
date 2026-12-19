@@ -11,8 +11,9 @@ counts as a win: [PLAN.md](PLAN.md).
 
 ```text
 config/workloads.json          single source of truth for every workload (graphs, durations, retries, rates)
-payload/rf_payload.py          the task body both engines run (stdlib only; records one effect line per call)
-payload/bench_spec.py          expands workloads.json into engine-neutral pipelines
+payload/                       the task body both engines run: a std-only Rust binary (rf-bench-payload)
+                               that records one effect line per call
+payload/bench_spec.py          harness: expands workloads.json into engine-neutral pipelines
 fixtures/airflow/dags/         Airflow DAG file built from bench_spec (original code)
 scripts/gen_rustflow.py        writes RustFlow YAML pipelines from bench_spec
 scripts/driver.py              triggers runs (serial, random arrivals, or engine cron) through each engine's API
@@ -30,8 +31,10 @@ results/                       raw runs: results/<date>/<commit>/<workload>/<eng
 
 ## Running
 
-Requirements: Linux with cgroup v2, Docker with compose v2, Python 3.10+. The kind profile also needs
-kind, kubectl and helm.
+Requirements: Linux with cgroup v2, Docker with compose v2, Python 3.10+ for the harness scripts
+(driver, collectors, summary; they run on the benchmark host, not in RustFlow). The kind profile also
+needs kind, kubectl and helm. RustFlow itself and the payload are Rust; the RustFlow image contains no
+Python.
 
 ```sh
 # single host: RustFlow vs Airflow LocalExecutor vs Airflow CeleryExecutor

@@ -7,6 +7,11 @@ under [BENCHMARK_PROTOCOL](../docs/sop/BENCHMARK_PROTOCOL.md) fills it with data
 
 Typical Airflow deployments on Kubernetes start one pod per task. For short tasks, pod start-up
 (placement, image checks, code sync, interpreter start, imports) can be several times the task itself.
+
+RustFlow is Rust-only: its tasks are executables or containers. So the payload in this suite is a
+small native binary (`payload/`, Rust, std only), and Airflow runs **the same binary** from its tasks
+(a TaskFlow task that starts it as a subprocess with the same argv). Airflow's own per-task Python
+start-up stays in Airflow's numbers, because that is how Airflow runs any task.
 The pilot has to answer three things honestly:
 
 1. How much of the delay between "a run is due" and "user code runs" does RustFlow remove for short
@@ -29,18 +34,21 @@ operations (question 3), not latency.
 | AF-M | Airflow 3.1.7, `executor = LocalExecutor,KubernetesExecutor` (short tasks local, isolation per task on request) | kind | `values-kubernetes.yaml` + `values-multi.yaml` |
 | RF-K | RustFlow in one pod on the same kind cluster | kind | `config/rustflow/k8s.yaml` |
 
-Matched across all setups: the same payload code (`payload/rf_payload.py`) on Python 3.12, the same
-graphs, durations, retries and timeouts (`config/workloads.json`), engine-wide task concurrency 32,
-authentication on, default log handling, no metrics exporters.
+Matched across all setups: the same payload binary (`payload/`, built from the same source in both
+images), the same graphs, durations, retries and timeouts (`config/workloads.json`), engine-wide task
+concurrency 32, authentication on, default log handling, no metrics exporters.
 
 Disclosed differences (not hidden by the setup):
 
 - RustFlow stores state in SQLite; Airflow requires PostgreSQL, whose memory and CPU count in Airflow's
   totals. A RustFlow + PostgreSQL setup is added when RF-101 exists.
-- Airflow stores every task's return value (XCom); RustFlow stores no task outputs until RF-111 (#23).
+- Airflow stores every task's return value (XCom; here the payload's one-line JSON); RustFlow stores
+  no task outputs until RF-111 (#23).
 - RustFlow adds 0–25 % deterministic jitter to retry delays (RF-005); Airflow's delay is fixed.
-- RustFlow currently starts a fresh Python interpreter per task. The warm runtime (RF-113, #25) is not
-  built; when it is, every comparison is run again and reported separately.
+- Each Airflow task also starts Airflow's Python task runner before it starts the payload binary;
+  each RustFlow task starts the binary directly. That difference is the comparison, not a flaw in it.
+- RustFlow runs everything in one process today; separate standing workers (RF-113, #25) are not
+  built. When they are, the comparisons are run again and reported separately.
 - kind runs on one host with images already loaded, so AF-K's pod start here is a **lower bound**: a
   cloud cluster that must add nodes, pull images or sync code per pod is slower. An optional cloud
   profile (managed Kubernetes with an autoscaling node pool) can be added only with the maintainer's
@@ -139,4 +147,4 @@ fails anywhere, no performance number is published until it is fixed.
 1. This PR: suite, configs, unit tests and a CI smoke job (shared runner; smoke output only).
 2. Single-host runs on the dedicated machine.
 3. kind runs (the kind configs are written but have not been run yet).
-4. Re-run after RF-110 (#22) and RF-113 (#25), and add w2 mapped / w6 after #29 and #24.
+4. Re-run after RF-113 (#25), and add w2 mapped / w6 after #29, #23 and #24.
