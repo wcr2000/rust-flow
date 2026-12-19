@@ -114,9 +114,10 @@ distribution with n. Bootstrap 95 % intervals when there are at least 10 repeats
    published.
 5. A second person reproduces at least w1 and w4 on one setup before anything is shared.
 
-## Pilot win criteria (proposed; confirm before the first run)
+## Pilot win criteria (agreed by the maintainer on 2026-12-19, before any run)
 
-Agreed in advance so they can't be tuned after seeing results.
+Fixed in advance so they can't be tuned after seeing results. Changing them needs a recorded maintainer
+decision made before the run it applies to.
 
 1. **Short-task latency.** On the kind profile, RF-K's `first_user_ms` p95 for w4 and w5 is at most one
    fifth of AF-K's, **and** not worse than AF-M's by more than 20 %. On the single-host profile, RF-S is
