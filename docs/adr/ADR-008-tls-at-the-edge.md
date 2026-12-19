@@ -31,8 +31,8 @@ For the pilot, TLS is terminated at the edge.
 
 - API and dashboard: an Ingress/Gateway (Kubernetes) or a reverse proxy
   (single host) holds the certificate and forwards to RustFlow on the
-  private network. The trial kit's manifests (planned, stage 3) will
-  include this.
+  private network. The trial kit (`deploy/`, RF-140) includes both: an
+  Ingress with TLS and a Caddy example for a single host.
 - PostgreSQL: the database is reached over a private network. Where the
   company requires encryption to the database, a local TLS proxy next to
   RustFlow (for example PgBouncer or stunnel with `sslmode=verify-full`

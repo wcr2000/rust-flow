@@ -1,0 +1,31 @@
+# Trial shape 1: an hourly extract -> transform -> load chain with
+# retries and a final check. Replace the commands with the programs of a
+# pipeline you rewrite from Airflow (see docs/trial/rewriting-airflow-dags.md).
+version: 1
+name: hourly_etl
+schedule: "5 * * * *"
+timezone: UTC
+catchup: false
+max_active_runs: 1
+params:
+  window_minutes: { type: integer, default: 60, min: 1, max: 1440 }
+defaults:
+  max_attempts: 3
+  retry_delay_seconds: 30
+  timeout_seconds: 900
+tasks:
+  extract:
+    idempotent: true
+    command: [sh, -c, 'echo "extract ${run.logical_start}..${run.logical_end} (${params.window_minutes} min)"']
+  transform:
+    depends_on: [extract]
+    idempotent: true
+    command: [sh, -c, 'echo transform']
+  load:
+    depends_on: [transform]
+    produces: [warehouse.orders]
+    command: [sh, -c, 'echo load']
+  check:
+    depends_on: [load]
+    allow_failure: true
+    command: [sh, -c, 'echo check row counts']

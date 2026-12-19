@@ -1,0 +1,17 @@
+# The schema upgrade, applied on its own before each new version (RF-132):
+#
+#   kubectl -n rustflow delete job rustflow-db-upgrade --ignore-not-found
+#   kubectl apply -k deploy/kubernetes/upgrade
+#   kubectl -n rustflow wait --for=condition=complete --timeout=10m job/rustflow-db-upgrade
+#
+# then `kubectl apply -k deploy/kubernetes`. A Job's pod template cannot be
+# changed in place, hence the delete first.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: rustflow # CHANGE: same namespace as ../kustomization.yaml
+resources:
+  - db-upgrade-job.yaml
+images:
+  - name: rustflow
+    newName: registry.example.internal/rustflow # CHANGE: your registry
+    newTag: "0.1.0" # CHANGE: same tag as ../kustomization.yaml

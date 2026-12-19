@@ -1,0 +1,23 @@
+# Trial shape 2: many short tasks from one list (dynamic mapping), run by
+# the standing workers without a pod per task, then one combining step.
+version: 1
+name: fan_out
+schedule: "*/15 * * * *"
+timezone: UTC
+tasks:
+  list_partitions:
+    command: [sh, -c, 'printf "{\"parts\":[\"p0\",\"p1\",\"p2\",\"p3\",\"p4\",\"p5\",\"p6\",\"p7\"]}" > "$RUSTFLOW_OUTPUT_FILE"']
+  process:
+    depends_on: [list_partitions]
+    map:
+      over: list_partitions
+      path: parts
+    max_concurrency: 4
+    max_attempts: 2
+    idempotent: true
+    timeout_seconds: 120
+    command: [sh, -c, 'echo "process ${map.item}"']
+  combine:
+    depends_on: [process]
+    trigger_rule: all_done
+    command: [sh, -c, 'echo combine']

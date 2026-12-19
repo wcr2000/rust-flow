@@ -1,0 +1,24 @@
+# Trial shape 3: a pipeline started by data, not by the clock: it runs
+# after `hourly_etl` updates `warehouse.orders` (RF-121).
+#
+# A heavy step can run in its own container or pod instead of on the
+# standing workers (RF-120), for example:
+#
+#   summarize:
+#     pool: heavy                # served by a worker started with --pool heavy
+#     runtime: container         # and --container-backend kubernetes --kube-namespace rustflow
+#     image: registry.example.internal/summarize:1.0
+#     resources: { cpu: "1", memory: 512Mi }
+#
+# See deploy/kubernetes/container-tasks-rbac.yaml for what that needs.
+version: 1
+name: on_new_data
+trigger:
+  datasets: [warehouse.orders]
+tasks:
+  summarize:
+    timeout_seconds: 1800
+    command: [sh, -c, 'echo summarize']
+  publish:
+    depends_on: [summarize]
+    command: [sh, -c, 'echo publish']

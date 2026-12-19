@@ -1003,13 +1003,15 @@ fn write_export(
 
 /// Load every `*.yaml` / `*.yml` file directly in `dir`, sorted by file
 /// name. Invalid files and duplicate names are reported and skipped.
+/// Symbolic links to files count as files: a Kubernetes ConfigMap mounted
+/// as a directory holds one link per key (RF-140).
 fn load_dir(dir: &Path) -> Result<BTreeMap<String, String>, Failure> {
     let entries = fs::read_dir(dir)
         .map_err(|e| config(format!("cannot read --pipelines {}: {e}", dir.display())))?;
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
+        .filter(|p| fs::metadata(p).is_ok_and(|m| m.is_file()))
         .filter(|p| {
             p.extension()
                 .and_then(|x| x.to_str())

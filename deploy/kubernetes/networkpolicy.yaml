@@ -1,0 +1,29 @@
+# Only the ingress controller (and Prometheus, for /metrics) reach serve;
+# workers accept no connections at all. Adjust the namespace labels to
+# where your ingress controller and Prometheus run.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rustflow-serve
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: serve }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress-nginx } # CHANGE
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring } # CHANGE
+      ports:
+        - { port: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rustflow-worker
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: worker }
+  policyTypes: [Ingress]
+  ingress: []

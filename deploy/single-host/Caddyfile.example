@@ -1,0 +1,7 @@
+# TLS in front of RustFlow on a single host (ADR-008). RustFlow listens on
+# 127.0.0.1:8080 only; Caddy holds the certificate. Any reverse proxy with
+# TLS (nginx, HAProxy) works the same way.
+rustflow.example.internal {
+	tls /etc/rustflow/tls/cert.pem /etc/rustflow/tls/key.pem
+	reverse_proxy 127.0.0.1:8080
+}
