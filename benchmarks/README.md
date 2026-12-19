@@ -1,6 +1,7 @@
 # Benchmarks
 
-Reproducible comparison of RustFlow and Apache Airflow 3.1.7, following
+Reproducible comparison of RustFlow and Apache Airflow 3.4.1 (the pinned baseline in
+[upstream/BASELINE.md](../upstream/BASELINE.md)), following
 [BENCHMARK_PROTOCOL](../docs/sop/BENCHMARK_PROTOCOL.md). What is compared, on what hardware and what
 counts as a win: [PLAN.md](PLAN.md).
 

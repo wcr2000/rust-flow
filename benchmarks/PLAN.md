@@ -1,4 +1,7 @@
-# Pilot comparison plan: RustFlow vs Apache Airflow 3.1.7
+# Comparison plan: RustFlow vs Apache Airflow
+
+Airflow version: 3.4.1, the project's pinned upstream baseline
+([upstream/BASELINE.md](../upstream/BASELINE.md)). Re-pin both together.
 
 Status: **plan; nothing has been run.** Every result cell in this document is "not run" until a run
 under [BENCHMARK_PROTOCOL](../docs/sop/BENCHMARK_PROTOCOL.md) fills it with data, versions and raw files.
@@ -12,7 +15,7 @@ RustFlow is Rust-only: its tasks are executables or containers. So the payload i
 small native binary (`payload/`, Rust, std only), and Airflow runs **the same binary** from its tasks
 (a TaskFlow task that starts it as a subprocess with the same argv). Airflow's own per-task Python
 start-up stays in Airflow's numbers, because that is how Airflow runs any task.
-The pilot has to answer three things honestly:
+The comparison has to answer three things honestly:
 
 1. How much of the delay between "a run is due" and "user code runs" does RustFlow remove for short
    tasks, compared with Airflow's KubernetesExecutor?
@@ -28,15 +31,15 @@ operations (question 3), not latency.
 | ID | Engine and setup | Profile | Config |
 |---|---|---|---|
 | RF-S | RustFlow, one process (scheduler, API, executor), SQLite | single host | `config/rustflow/compose.yaml` |
-| AF-L | Airflow 3.1.7, LocalExecutor, PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile local` |
-| AF-C | Airflow 3.1.7, CeleryExecutor (1 worker, Redis), PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile celery` |
-| AF-K | Airflow 3.1.7, KubernetesExecutor (pod per task), DAGs baked into the image | kind | `config/airflow/kind/values-kubernetes.yaml` |
-| AF-M | Airflow 3.1.7, `executor = LocalExecutor,KubernetesExecutor` (short tasks local, isolation per task on request) | kind | `values-kubernetes.yaml` + `values-multi.yaml` |
+| AF-L | Airflow 3.4.1, LocalExecutor, PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile local` |
+| AF-C | Airflow 3.4.1, CeleryExecutor (1 worker, Redis), PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile celery` |
+| AF-K | Airflow 3.4.1, KubernetesExecutor (pod per task), DAGs baked into the image | kind | `config/airflow/kind/values-kubernetes.yaml` |
+| AF-M | Airflow 3.4.1, `executor = LocalExecutor,KubernetesExecutor` (short tasks local, isolation per task on request) | kind | `values-kubernetes.yaml` + `values-multi.yaml` |
 | RF-K | RustFlow in one pod on the same kind cluster | kind | `config/rustflow/k8s.yaml` |
 
 Matched across all setups: the same payload binary (`payload/`, built from the same source in both
 images), the same graphs, durations, retries and timeouts (`config/workloads.json`), engine-wide task
-concurrency 32, authentication on, default log handling, no metrics exporters.
+concurrency 32 (Airflow's default `core.parallelism`), authentication on, default log handling, no metrics exporters.
 
 Disclosed differences (not hidden by the setup):
 
@@ -114,7 +117,7 @@ distribution with n. Bootstrap 95 % intervals when there are at least 10 repeats
    published.
 5. A second person reproduces at least w1 and w4 on one setup before anything is shared.
 
-## Pilot win criteria (agreed by the maintainer on 2026-12-19, before any run)
+## Win criteria (agreed by the maintainer on 2026-12-19, before any run)
 
 Fixed in advance so they can't be tuned after seeing results. Changing them needs a recorded maintainer
 decision made before the run it applies to.
@@ -131,7 +134,7 @@ decision made before the run it applies to.
    targets), reported next to Airflow's idle footprint.
 
 Reading the result: if criterion 1 fails only against AF-M, the latency argument goes to Airflow's
-multiple-executor setup and the pilot case is criterion 2 plus operational simplicity. If criterion 3
+multiple-executor setup and the case for RustFlow is criterion 2 plus operational simplicity. If criterion 3
 fails anywhere, no performance number is published until it is fixed.
 
 ## Results

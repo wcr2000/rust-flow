@@ -1,13 +1,13 @@
-# Official Airflow Helm chart values: Airflow 3.1.7 with KubernetesExecutor
+# Official Airflow Helm chart values: Airflow 3.4.1 with KubernetesExecutor
 # (one pod per task). Status: written for the suite, not yet run.
 # Chart pinned by run_suite.sh (AIRFLOW_CHART_VERSION, default 1.22.0).
 # DAGs are baked into the image, so task pods have no git-sync init container.
 # To model a git-sync deployment, enable dags.gitSync instead and record it.
-airflowVersion: "3.1.7"
+airflowVersion: "3.4.1"
 images:
   airflow:
     repository: rustflow-bench/airflow
-    tag: "3.1.7"
+    tag: "3.4.1"
     pullPolicy: Never          # loaded into kind with `kind load docker-image`
 executor: KubernetesExecutor
 dags:

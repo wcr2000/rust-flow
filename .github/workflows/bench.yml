@@ -43,19 +43,19 @@ jobs:
         run: bash -n benchmarks/scripts/run_suite.sh && bash -n benchmarks/scripts/env_manifest.sh
 
   airflow-dags:
-    name: Airflow 3.1.7 imports the benchmark DAGs
+    name: Airflow 3.4.1 imports the benchmark DAGs
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: install apache-airflow 3.1.7 (official constraints)
+      - name: install apache-airflow 3.4.1 (official constraints)
         run: |
           PYV="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
           python3 -m venv /tmp/af
-          /tmp/af/bin/pip install --quiet "apache-airflow==3.1.7" \
-            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.1.7/constraints-${PYV}.txt"
+          /tmp/af/bin/pip install --quiet "apache-airflow==3.4.1" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-${PYV}.txt"
       - name: check DAGs against workloads.json
         env:
           AIRFLOW_HOME: /tmp/af-home
@@ -72,7 +72,7 @@ jobs:
       - name: build images
         run: |
           docker build -q -f benchmarks/config/rustflow/Dockerfile -t rustflow-bench/rustflow:dev .
-          docker build -q -f benchmarks/config/airflow/Dockerfile -t rustflow-bench/airflow:3.1.7 .
+          docker build -q -f benchmarks/config/airflow/Dockerfile -t rustflow-bench/airflow:3.4.1 .
       - name: w1 sequential (2 runs, 0.1 s tasks)
         run: >
           benchmarks/scripts/run_suite.sh --no-build --status smoke --repeats 1

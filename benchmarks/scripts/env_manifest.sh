@@ -55,7 +55,7 @@ manifest = {
     },
     "images": {
         "rustflow": image_id("rustflow-bench/rustflow:dev"),
-        "airflow": image_id("rustflow-bench/airflow:3.1.7"),
+        "airflow": image_id("rustflow-bench/airflow:3.4.1"),
         "postgres": image_id("postgres:17"), "redis": image_id("redis:7.4"),
     },
     "airflow_chart_version": os.environ.get("AIRFLOW_CHART_VERSION", "1.22.0") if profile == "kind" else None,
