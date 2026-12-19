@@ -402,6 +402,13 @@ impl Runner {
         self.draining
     }
 
+    /// Write output and results that earlier steps or [`Runner::shutdown`]
+    /// could not write yet (for example because the store was busy).
+    /// Nothing is lost on failure; call again.
+    pub fn flush(&mut self, store: &mut Store, now: UnixMillis) -> Result<()> {
+        self.record_pending(store, now, None)
+    }
+
     /// The runner's ID, recorded on its claims.
     pub fn worker_id(&self) -> &str {
         &self.config.worker_id
@@ -890,20 +897,17 @@ impl Runner {
                 if self.active.len() >= self.config.parallel {
                     return Ok(());
                 }
+                let pools = self.config.pools.clone();
                 let Some(task) = self
                     .spec(store, &run.run_id)?
                     .and_then(|s| s.tasks.get(base_task_id(&task_id)))
+                    // Another pool's worker runs it.
+                    .filter(|t| pools.is_empty() || pools.iter().any(|p| p == t.pool()))
                     .cloned()
                 else {
                     // A broken snapshot is reported by tick; leave the task.
                     continue;
                 };
-                if !self.config.pools.is_empty()
-                    && !self.config.pools.iter().any(|p| p == task.pool())
-                {
-                    // Another pool's worker runs it.
-                    continue;
-                }
                 self.start(store, &run.run_id, &task_id, &task, now, report)?;
             }
         }

@@ -193,7 +193,8 @@ fn worker_and_serve_options_parse() {
         "serve",
         "--pipelines",
         "d",
-        "--no-execute",
+        "--pool",
+        "big",
         "--drain-seconds",
         "30",
     ]))
@@ -201,11 +202,14 @@ fn worker_and_serve_options_parse() {
     assert_eq!(
         serve.execution,
         Execution {
-            no_execute: true,
-            pools: vec![],
+            no_execute: false,
+            pools: vec!["big".into()],
             drain_seconds: 30,
         }
     );
+    let scheduler_only =
+        parse_invocation(&args(&["serve", "--pipelines", "d", "--no-execute"])).unwrap();
+    assert!(scheduler_only.execution.no_execute);
     for bad in [
         &["worker", "--pool", "a b"][..],
         &["worker", "--drain-seconds", "86401"],
@@ -296,5 +300,22 @@ fn a_worker_stopped_without_drain_leaves_the_task_for_review() {
     assert_eq!(stop(&mut worker), 0);
     let s = wait_status(&d, &run, " needs_review ");
     assert!(s.contains("  t needs_review "), "{s}");
+    assert_eq!(stop(&mut serve), 0);
+}
+
+#[test]
+fn a_worker_started_before_serve_waits_for_the_store() {
+    let d = TempDir::new("rf113-early");
+    d.write(
+        "dags/p.yaml",
+        "version: 1\nname: p\ntasks:\n  t:\n    command: [\"true\"]\n",
+    );
+    let (mut worker, rx) = spawn(&["worker", "--state-dir", &d.state()]);
+    assert!(wait_line(&rx, "waiting for the store at ").contains("rustflow.db"));
+    let (mut serve, addr) = scheduler(&d);
+    wait_line(&rx, "worker ");
+    let run = run_id_of(&post(addr, "/api/v1/workflows/p/runs"));
+    wait_status(&d, &run, " succeeded ");
+    assert_eq!(stop(&mut worker), 0);
     assert_eq!(stop(&mut serve), 0);
 }

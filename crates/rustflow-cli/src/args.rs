@@ -476,10 +476,12 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 drain_seconds: drain_seconds(&p)?.unwrap_or(0),
             };
             if execution.no_execute
-                && (!execution.pools.is_empty() || p.value("--parallel").is_some())
+                && (!execution.pools.is_empty()
+                    || p.value("--parallel").is_some()
+                    || p.value("--drain-seconds").is_some())
             {
                 return Err(usage(
-                    "--no-execute cannot be used with --pool or --parallel",
+                    "--no-execute cannot be used with --pool, --parallel or --drain-seconds",
                 ));
             }
             Ok(Command::Serve {

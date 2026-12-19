@@ -27,8 +27,7 @@ use std::process::ExitCode;
 
 pub use rustflow_core::Json;
 
-/// Largest output a task may report, in bytes (RF-111).
-pub const MAX_OUTPUT_BYTES: usize = 65_536;
+pub use rustflow_core::MAX_OUTPUT_BYTES;
 
 /// What RustFlow tells a task about the attempt it runs in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,8 +122,9 @@ impl TaskContext {
 }
 
 /// Run a task body: build the [`TaskContext`], call `body`, write the
-/// output it returns, and turn the result into an exit code. An error is
-/// printed to standard error and exits with 1; success exits with 0.
+/// output it returns, and turn the result into an exit code: 0 on success,
+/// 1 when the body fails or its output cannot be written, 2 when the
+/// program is not running under RustFlow. Errors go to standard error.
 pub fn run<F>(body: F) -> ExitCode
 where
     F: FnOnce(&TaskContext) -> Result<Option<Json>, Box<dyn Error>>,

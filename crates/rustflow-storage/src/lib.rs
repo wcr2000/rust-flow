@@ -166,7 +166,7 @@ pub struct TaskOutput {
 }
 
 /// Largest output a task may report, in bytes of JSON text (RF-111).
-pub const MAX_OUTPUT_BYTES: usize = 65_536;
+pub const MAX_OUTPUT_BYTES: usize = rustflow_core::MAX_OUTPUT_BYTES;
 
 /// A stored task instance.
 #[derive(Debug, Clone, PartialEq, Eq)]

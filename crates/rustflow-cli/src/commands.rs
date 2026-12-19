@@ -204,12 +204,29 @@ pub(crate) fn worker(
     state_flag: Option<PathBuf>,
 ) -> Outcome {
     let stop = shutdown_on_signal()?;
+    // `serve` creates the store; a worker started at the same time waits.
+    let db = state_dir(state_flag.clone()).join(DB_FILE);
+    let mut said = false;
+    while !db.exists() {
+        if stop.load(Ordering::SeqCst) {
+            return Ok(ExitCode::SUCCESS);
+        }
+        if !said {
+            eprintln!(
+                "waiting for the store at {} (start `rustflow serve`)",
+                db.display()
+            );
+            said = true;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
     let mut store = open_existing_store(state_flag)?;
     let id = format!(
         "worker-{}-{}",
         std::process::id(),
         rustflow_core::random_hex(4)
     );
+    store.set_actor(&id);
     let mut runner = Runner::new(RunnerConfig {
         worker_id: id.clone(),
         parallel: parallel.unwrap_or_else(default_parallel),
@@ -236,9 +253,33 @@ pub(crate) fn worker(
     match runner.shutdown(&mut store, now()) {
         Ok(0) => {}
         Ok(n) => eprintln!("stopped {}", plural(n, "task")),
-        Err(e) => eprintln!("recording stopped tasks failed: {e}"),
+        Err(e) => eprintln!("recording stopped tasks failed, retrying: {e}"),
     }
-    Ok(ExitCode::SUCCESS)
+    if flush_results(&mut runner, &mut store) {
+        Ok(ExitCode::SUCCESS)
+    } else {
+        Err(failed(format!(
+            "{} could not be recorded; their leases expire and serve recovers them",
+            plural(runner.active(), "result")
+        )))
+    }
+}
+
+/// Keep writing results that could not be written yet, for up to ten
+/// seconds (the store may be busy while other processes stop too). Returns
+/// whether everything was written.
+fn flush_results(runner: &mut Runner, store: &mut Store) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while runner.active() > 0 {
+        if runner.flush(store, now()).is_ok() && runner.active() == 0 {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(SERVE_STEP);
+    }
+    true
 }
 
 // ---- validate ----
@@ -1056,7 +1097,13 @@ pub(crate) fn serve(
     drain(&mut runner, &mut store, execution.drain_seconds);
     match runner.shutdown(&mut store, now()) {
         Ok(n) => eprintln!("stopped {}", plural(n, "task")),
-        Err(e) => eprintln!("recording stopped tasks failed: {e}"),
+        Err(e) => eprintln!("recording stopped tasks failed, retrying: {e}"),
+    }
+    if !flush_results(&mut runner, &mut store) {
+        eprintln!(
+            "{} could not be recorded; their leases expire and are recovered at the next start",
+            plural(runner.active(), "result")
+        );
     }
     // Let runs follow their stopped tasks now rather than at the next start.
     if let Err(e) = tick(&mut store, now()) {

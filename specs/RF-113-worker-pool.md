@@ -33,7 +33,9 @@ directory. Claims go through the fenced claim path (RF-003): two runners
 never start the same attempt, whichever process they are in.
 
 A worker starts tasks only after `serve` has made them `ready`; without a
-running `serve`, a worker waits. If a worker dies, its leases expire and
+running `serve`, a worker waits, and a worker started before `serve` has
+created the store waits for it. A worker records its claims and results
+under its own ID in the event log. If a worker dies, its leases expire and
 `serve` recovers the attempts (RF-005: retried if the task is `idempotent`,
 otherwise `needs_review`).
 
@@ -67,10 +69,19 @@ On SIGTERM or SIGINT a runner stops claiming, lets running tasks go on for
 up to `--drain-seconds` (worker default 60, `serve` default 0), keeps
 renewing their leases and recording their output and results, then stops
 whatever still runs. A stopped task ends with an unknown outcome (RF-005):
-retried if `idempotent`, otherwise `needs_review`. A second signal exits at
-once, as before.
+retried if `idempotent`, otherwise `needs_review`. Results the store could
+not take at that moment (for example while other processes stop too) are
+retried for up to ten seconds; a worker that still could not record them
+exits with code 1, and their leases expire and are recovered by `serve`.
 
-`serve --no-execute` cannot be combined with `--pool` or `--parallel`.
+A second signal exits at once, as before, without stopping running task
+processes: they run on unwatched, and once their leases expire `serve`
+retries an `idempotent` one while the first may still be running. Prefer
+waiting for the drain, and keep tasks that must never run twice
+non-idempotent.
+
+`serve --no-execute` cannot be combined with `--pool`, `--parallel` or
+`--drain-seconds`.
 
 On Kubernetes, set the pod's termination grace period longer than
 `--drain-seconds`, and use a PodDisruptionBudget so voluntary evictions do
@@ -108,3 +119,8 @@ for a native binary, and would give up crash and memory isolation.
 - Versioned task bundles recorded on the run; deploy task binaries so that a
   path keeps meaning the same program while runs use it.
 - Workers on several hosts: needs the shared store (RF-101).
+- No warning when a task waits for a pool no worker serves (for example a
+  misspelled pool name); `status` shows it as `ready`.
+- With tick and claims in separate processes, each dependency adds up to two
+  poll intervals (about 0.4 s) between one task ending and the next
+  starting; the benchmark measures it.
