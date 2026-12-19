@@ -257,23 +257,48 @@ fn to_pg(p: &Param) -> rustflow_pg::Value {
     }
 }
 
-/// Rewrite SQLite-flavored SQL for PostgreSQL.
+/// Rewrite SQLite-flavored SQL for PostgreSQL: `?N` becomes `$N`, a bare
+/// `?` the next number (as SQLite numbers it), `instr(` becomes `strpos(`,
+/// `char(10)` becomes `chr(10)`, and `INDEXED BY name` (a SQLite planner
+/// hint) is dropped.
 pub(crate) fn pg_sql(sql: &str) -> String {
     let mut out = String::with_capacity(sql.len() + 8);
     let mut chars = sql.chars().peekable();
     let mut in_str = false;
+    let mut highest = 0u32;
     while let Some(c) = chars.next() {
         if c == '\'' {
             in_str = !in_str;
             out.push(c);
-        } else if c == '?' && !in_str && chars.peek().is_some_and(char::is_ascii_digit) {
+        } else if c == '?' && !in_str {
+            let mut digits = String::new();
+            while let Some(d) = chars.peek().copied().filter(char::is_ascii_digit) {
+                digits.push(d);
+                chars.next();
+            }
+            let n = if digits.is_empty() {
+                highest + 1
+            } else {
+                digits.parse().unwrap_or(0)
+            };
+            highest = highest.max(n);
             out.push('$');
+            out.push_str(&n.to_string());
         } else {
             out.push(c);
         }
     }
-    out.replace("instr(", "strpos(")
-        .replace("char(10)", "chr(10)")
+    let mut out = out
+        .replace("instr(", "strpos(")
+        .replace("char(10)", "chr(10)");
+    while let Some(at) = out.find(" INDEXED BY ") {
+        let rest = &out[at + " INDEXED BY ".len()..];
+        let name_len = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        out.replace_range(at..at + " INDEXED BY ".len() + name_len, "");
+    }
+    out
 }
 
 /// A column position (only numbers: the store reads columns by place).
@@ -421,7 +446,39 @@ pub struct Conn(ConnInner);
 
 enum ConnInner {
     Sqlite(rusqlite::Connection),
-    Pg(RefCell<rustflow_pg::Client>),
+    Pg(Box<RefCell<PgConn>>),
+}
+
+/// A PostgreSQL connection that reconnects when the old one broke, but
+/// never inside a transaction: a transaction whose connection broke fails
+/// and rolls back.
+struct PgConn {
+    config: rustflow_pg::Config,
+    client: Option<rustflow_pg::Client>,
+    in_transaction: bool,
+}
+
+impl PgConn {
+    fn client(&mut self) -> Result<&mut rustflow_pg::Client> {
+        if self
+            .client
+            .as_ref()
+            .is_some_and(rustflow_pg::Client::is_broken)
+        {
+            self.client = None;
+        }
+        if self.client.is_none() {
+            if self.in_transaction {
+                return Err(DbError::Postgres(rustflow_pg::Error::Io(
+                    "the connection broke during a transaction".to_owned(),
+                )));
+            }
+            self.client = Some(rustflow_pg::Client::connect(&self.config)?);
+        }
+        self.client
+            .as_mut()
+            .ok_or_else(|| DbError::Conversion("no connection".into()))
+    }
 }
 
 impl fmt::Debug for Conn {
@@ -445,9 +502,60 @@ impl Conn {
         Self(ConnInner::Sqlite(c))
     }
 
-    /// Wrap a PostgreSQL connection.
-    pub fn postgres(c: rustflow_pg::Client) -> Self {
-        Self(ConnInner::Pg(RefCell::new(c)))
+    /// Connect to PostgreSQL. A connection that breaks later is opened
+    /// again on the next statement outside a transaction.
+    pub fn postgres(config: rustflow_pg::Config) -> Result<Self> {
+        let client = rustflow_pg::Client::connect(&config)?;
+        Ok(Self(ConnInner::Pg(Box::new(RefCell::new(PgConn {
+            config,
+            client: Some(client),
+            in_transaction: false,
+        })))))
+    }
+
+    fn with_pg<T>(
+        &self,
+        f: impl FnOnce(&mut rustflow_pg::Client) -> std::result::Result<T, rustflow_pg::Error>,
+    ) -> Result<T> {
+        let ConnInner::Pg(c) = &self.0 else {
+            return Err(DbError::Conversion("not a PostgreSQL connection".into()));
+        };
+        let mut pg = c
+            .try_borrow_mut()
+            .map_err(|_| DbError::Conversion("connection is in use".into()))?;
+        Ok(f(pg.client()?)?)
+    }
+
+    /// BEGIN, COMMIT or ROLLBACK, keeping track of whether a transaction
+    /// is open.
+    fn control(&self, sql: &str, opens: bool) -> Result<()> {
+        if let ConnInner::Pg(c) = &self.0 {
+            let mut pg = c
+                .try_borrow_mut()
+                .map_err(|_| DbError::Conversion("connection is in use".into()))?;
+            if !opens
+                && pg
+                    .client
+                    .as_ref()
+                    .is_none_or(rustflow_pg::Client::is_broken)
+            {
+                // Nothing to end: the server rolled back when the
+                // connection broke.
+                pg.in_transaction = false;
+                pg.client = None;
+                return if sql == "ROLLBACK" {
+                    Ok(())
+                } else {
+                    Err(DbError::Postgres(rustflow_pg::Error::Io(
+                        "the connection broke during a transaction".to_owned(),
+                    )))
+                };
+            }
+            let result = pg.client().and_then(|c| Ok(c.batch(sql)?));
+            pg.in_transaction = opens && result.is_ok();
+            return result;
+        }
+        self.execute_batch(sql)
     }
 
     /// The engine.
@@ -467,14 +575,9 @@ impl Conn {
     }
 
     fn pg_run(&self, sql: &str, params: &[Param]) -> Result<rustflow_pg::Outcome> {
-        let ConnInner::Pg(c) = &self.0 else {
-            return Err(DbError::Conversion("not a PostgreSQL connection".into()));
-        };
         let values: Vec<_> = params.iter().map(to_pg).collect();
-        let mut client = c
-            .try_borrow_mut()
-            .map_err(|_| DbError::Conversion("connection is in use".into()))?;
-        Ok(client.run(&pg_sql(sql), &values)?)
+        let sql = pg_sql(sql);
+        self.with_pg(|c| c.run(&sql, &values))
     }
 
     /// Run a statement; returns the number of rows changed.
@@ -495,11 +598,9 @@ impl Conn {
     pub fn execute_batch(&self, sql: &str) -> Result<()> {
         match &self.0 {
             ConnInner::Sqlite(c) => Ok(c.execute_batch(sql)?),
-            ConnInner::Pg(c) => {
-                let mut client = c
-                    .try_borrow_mut()
-                    .map_err(|_| DbError::Conversion("connection is in use".into()))?;
-                Ok(client.batch(&pg_sql(sql))?)
+            ConnInner::Pg(_) => {
+                let sql = pg_sql(sql);
+                self.with_pg(|c| c.batch(&sql))
             }
         }
     }
@@ -554,14 +655,14 @@ impl Conn {
                 self.execute_batch("BEGIN DEFERRED")?;
             }
             (ConnInner::Pg(_), b) => {
-                self.execute_batch("BEGIN")?;
+                self.control("BEGIN", true)?;
                 if b == TransactionBehavior::Immediate {
                     let locked =
                         self.query_row("SELECT pg_advisory_xact_lock(?1)", [PG_WRITE_LOCK], |_| {
                             Ok(())
                         });
                     if let Err(e) = locked {
-                        let _ = self.execute_batch("ROLLBACK");
+                        let _ = self.control("ROLLBACK", false);
                         return Err(e);
                     }
                 }
@@ -634,14 +735,20 @@ impl Transaction<'_> {
     /// Commit.
     pub fn commit(mut self) -> Result<()> {
         self.done = true;
-        self.conn.execute_batch("COMMIT")
+        let committed = self.conn.control("COMMIT", false);
+        if committed.is_err() {
+            // A failed COMMIT on PostgreSQL leaves nothing open; on
+            // SQLite the transaction may still be open, so end it.
+            let _ = self.conn.control("ROLLBACK", false);
+        }
+        committed
     }
 }
 
 impl Drop for Transaction<'_> {
     fn drop(&mut self) {
         if !self.done {
-            let _ = self.conn.execute_batch("ROLLBACK");
+            let _ = self.conn.control("ROLLBACK", false);
         }
     }
 }
@@ -662,6 +769,14 @@ mod tests {
         assert_eq!(
             pg_sql("SELECT ?1, '?2', instr(char(10) || x, ?12) WHERE a = ?3"),
             "SELECT $1, '?2', strpos(chr(10) || x, $12) WHERE a = $3"
+        );
+        assert_eq!(
+            pg_sql("UPDATE t SET a = ?, b = ? WHERE c = ?"),
+            "UPDATE t SET a = $1, b = $2 WHERE c = $3"
+        );
+        assert_eq!(
+            pg_sql("SELECT r.id FROM run r INDEXED BY run_by_end WHERE x"),
+            "SELECT r.id FROM run r WHERE x"
         );
     }
 }

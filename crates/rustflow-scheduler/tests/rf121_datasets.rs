@@ -63,7 +63,7 @@ fn dataset_runs(store: &Store) -> Vec<String> {
 
 #[test]
 fn a_successful_producer_records_an_event_and_starts_the_consumer() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "all"), now()).unwrap();
     assert!(
         evaluate_datasets(&mut store, now())
@@ -110,7 +110,7 @@ fn a_successful_producer_records_an_event_and_starts_the_consumer() {
 
 #[test]
 fn a_failed_producer_records_nothing() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     assert_eq!(
         run(&mut store, &producer("load", "orders", "exit 3")),
@@ -127,7 +127,7 @@ fn a_failed_producer_records_nothing() {
 
 #[test]
 fn all_waits_for_every_dataset_and_any_does_not() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("a, b", "all"), now()).unwrap();
     run(&mut store, &producer("pa", "a", "exit 0"));
     run(&mut store, &producer("pa", "a", "exit 0"));
@@ -151,7 +151,7 @@ fn all_waits_for_every_dataset_and_any_does_not() {
             .is_empty()
     );
 
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("a, b", "any"), now()).unwrap();
     run(&mut store, &producer("pa", "a", "exit 0"));
     assert_eq!(
@@ -168,7 +168,7 @@ fn all_waits_for_every_dataset_and_any_does_not() {
 
 #[test]
 fn events_from_before_the_trigger_existed_are_ignored() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     run(&mut store, &producer("load", "orders", "exit 0"));
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     assert!(
@@ -181,7 +181,7 @@ fn events_from_before_the_trigger_existed_are_ignored() {
 
 #[test]
 fn a_paused_trigger_holds_events_and_uses_them_once_resumed() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     assert!(pause_dataset_trigger(&mut store, "report", now()).unwrap());
     assert!(!pause_dataset_trigger(&mut store, "report", now()).unwrap());
@@ -218,7 +218,7 @@ fn a_paused_trigger_holds_events_and_uses_them_once_resumed() {
 
 #[test]
 fn removing_the_trigger_from_the_pipeline_unregisters_it() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     let plain = "version: 1\nname: report\ntasks:\n  build:\n    command: [\"true\"]\n";
     assert!(
@@ -238,7 +238,7 @@ fn removing_the_trigger_from_the_pipeline_unregisters_it() {
 
 #[test]
 fn old_events_are_pruned_only_once_every_trigger_used_them() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     pause_dataset_trigger(&mut store, "report", now()).unwrap();
     for _ in 0..3 {
@@ -259,7 +259,7 @@ fn old_events_are_pruned_only_once_every_trigger_used_them() {
 
 #[test]
 fn a_retried_producer_records_one_event() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let flaky = "version: 1\nname: load\ntasks:\n  write:\n    max_attempts: 2\n    retry_delay_seconds: 0\n    command: [sh, -c, 'test -e \"$0\" || { touch \"$0\"; exit 1; }', MARK]\n    produces: [orders]\n";
     let dir = std::env::temp_dir().join(format!("rf121-mark-{}-{}", std::process::id(), now().0));
     let flaky = flaky.replace("MARK", dir.to_str().unwrap());
@@ -270,7 +270,7 @@ fn a_retried_producer_records_one_event() {
 
 #[test]
 fn changing_the_datasets_or_mode_starts_the_trigger_afresh() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     for _ in 0..3 {
         run(&mut store, &producer("pb", "b", "exit 0"));
@@ -294,7 +294,7 @@ fn changing_the_datasets_or_mode_starts_the_trigger_afresh() {
 
 #[test]
 fn pausing_a_pipeline_covers_a_trigger_or_schedule_added_later() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let scheduled = "version: 1\nname: report\nschedule: '0 * * * *'\ntasks:\n  build:\n    command: [\"true\"]\n";
     register_schedule(&mut store, scheduled, now()).unwrap();
     pause_schedule(&mut store, "report", now()).unwrap();
@@ -309,7 +309,7 @@ fn pausing_a_pipeline_covers_a_trigger_or_schedule_added_later() {
             .is_empty()
     );
 
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     pause_dataset_trigger(&mut store, "report", now()).unwrap();
     let with_schedule = "version: 1\nname: report\nschedule: '0 * * * *'\ntrigger: { datasets: [orders], mode: any }\ntasks:\n  build:\n    command: [\"true\"]\n";
@@ -319,7 +319,7 @@ fn pausing_a_pipeline_covers_a_trigger_or_schedule_added_later() {
 
 #[test]
 fn an_idle_trigger_holds_back_only_its_own_datasets() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     // Waits for `orders` and a dataset nobody produces: its cursor never moves.
     let idle = "version: 1\nname: idle\ntrigger: { datasets: [orders, never] }\ntasks:\n  t:\n    command: [\"true\"]\n";
     register_dataset_trigger(&mut store, idle, now()).unwrap();
@@ -340,7 +340,7 @@ fn an_idle_trigger_holds_back_only_its_own_datasets() {
 
 #[test]
 fn a_key_taken_by_another_version_counts_as_that_run() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     run(&mut store, &producer("load", "orders", "exit 0"));
     let key = dataset_run_key(store.datasets().unwrap()[0].last.event_id);
@@ -370,7 +370,7 @@ fn a_key_taken_by_another_version_counts_as_that_run() {
 
 #[test]
 fn evaluation_can_be_limited_to_loaded_pipelines() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_dataset_trigger(&mut store, &consumer("orders", "any"), now()).unwrap();
     run(&mut store, &producer("load", "orders", "exit 0"));
     assert!(

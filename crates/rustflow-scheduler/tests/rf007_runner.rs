@@ -67,7 +67,7 @@ const CHAIN: &str = "version: 1\nname: chain\ntasks:\n  extract:\n    command: [
 
 #[test]
 fn runs_a_pipeline_to_success_in_dependency_order_and_stores_output() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = manual(&mut store, CHAIN);
     let mut runner = Runner::new(config(4));
     assert_eq!(
@@ -92,7 +92,7 @@ fn runs_a_pipeline_to_success_in_dependency_order_and_stores_output() {
 
 #[test]
 fn a_failing_task_is_retried_then_fails_the_run() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: f\ntasks:\n  bad:\n    command: [sh, -c, 'echo try; exit 4']\n    max_attempts: 2\n    retry_delay_seconds: 0\n  after:\n    command: [\"true\"]\n    depends_on: [bad]\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(config(2));
@@ -116,7 +116,7 @@ fn a_failing_task_is_retried_then_fails_the_run() {
 
 #[test]
 fn the_parallel_limit_caps_running_processes() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let mut p = String::from("version: 1\nname: wide\ntasks:\n");
     for i in 0..6 {
         p.push_str(&format!("  t{i}:\n    command: [sleep, '0.3']\n"));
@@ -150,7 +150,7 @@ fn the_parallel_limit_caps_running_processes() {
 
 #[test]
 fn cancel_request_stops_the_running_process() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: slow\ntasks:\n  wait:\n    command: [sleep, '30']\n  after:\n    command: [\"true\"]\n    depends_on: [wait]\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(config(1));
@@ -176,7 +176,7 @@ fn cancel_request_stops_the_running_process() {
 
 #[test]
 fn timeout_from_the_pipeline_is_enforced() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: t\ntasks:\n  slow:\n    command: [sleep, '30']\n    timeout_seconds: 1\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(config(1));
@@ -197,7 +197,7 @@ fn environment_literals_and_runner_variables_reach_the_task() {
     fn lookup(name: &str) -> Option<String> {
         (name == "RF007_SECRET_SOURCE").then(|| "from-runner".to_owned())
     }
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: env\ntasks:\n  show:\n    command: [sh, -c, 'test \"$SECRET\" = from-runner && echo \"$PLAIN/ok\"']\n    env:\n      PLAIN: literal\n      SECRET:\n        from_env: RF007_SECRET_SOURCE\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(RunnerConfig {
@@ -218,7 +218,7 @@ fn a_missing_runner_variable_fails_the_attempt_without_starting_it() {
     fn lookup(_: &str) -> Option<String> {
         None
     }
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: env\ntasks:\n  show:\n    command: [sh, -c, 'echo started > /dev/null']\n    env:\n      SECRET:\n        from_env: RF007_NOT_SET\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(RunnerConfig {
@@ -238,7 +238,7 @@ fn a_missing_runner_variable_fails_the_attempt_without_starting_it() {
 
 #[test]
 fn only_run_restricts_which_runs_are_started() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let mine = manual(&mut store, CHAIN);
     let other = manual(&mut store, CHAIN);
     let mut runner = Runner::new(RunnerConfig {
@@ -257,7 +257,7 @@ fn only_run_restricts_which_runs_are_started() {
 
 #[test]
 fn shutdown_stops_processes_and_records_an_unknown_outcome() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: s\ntasks:\n  plain:\n    command: [sleep, '30']\n  safe:\n    command: [sleep, '30']\n    idempotent: true\n    max_attempts: 2\n    retry_delay_seconds: 0\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(config(2));
@@ -283,7 +283,7 @@ fn shutdown_stops_processes_and_records_an_unknown_outcome() {
 
 #[test]
 fn a_fenced_out_attempt_is_stopped() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: lease\ntasks:\n  slow:\n    command: [sleep, '30']\n    idempotent: true\n    max_attempts: 2\n    retry_delay_seconds: 600\n";
     let run_id = manual(&mut store, p);
     // Tiny lease and heartbeat so the lease runs out between steps.
@@ -321,7 +321,7 @@ fn a_fenced_out_attempt_is_stopped() {
 
 #[test]
 fn heartbeats_keep_a_long_task_alive_past_its_lease() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = "version: 1\nname: hb\ntasks:\n  slow:\n    command: [sleep, '1.2']\n";
     let run_id = manual(&mut store, p);
     let mut runner = Runner::new(RunnerConfig {
@@ -337,7 +337,7 @@ fn heartbeats_keep_a_long_task_alive_past_its_lease() {
 
 #[test]
 fn output_over_the_cap_is_marked_truncated() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     // 1.5 MiB of output; the RF-004 cap keeps 1 MiB.
     let p = "version: 1\nname: big\ntasks:\n  loud:\n    command: [sh, -c, 'head -c 1572864 /dev/zero']\n";
     let run_id = manual(&mut store, p);

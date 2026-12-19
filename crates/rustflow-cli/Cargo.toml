@@ -27,3 +27,4 @@ nix.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
+rustflow-pg.workspace = true

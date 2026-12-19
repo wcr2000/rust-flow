@@ -70,7 +70,7 @@ tasks:
 
 #[test]
 fn from_env_values_and_patterns_are_redacted_before_storing() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = create_manual_run(&mut store, PIPELINE, None, now())
         .unwrap()
         .run_id()
@@ -98,7 +98,7 @@ fn from_env_values_and_patterns_are_redacted_before_storing() {
 
 #[test]
 fn output_past_the_cap_keeps_its_marker_after_the_held_line() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     // 1.5 MiB on one line, then the process ends: the cap is 1 MiB.
     let p = "version: 1\nname: big\ntasks:\n  t:\n    command: [sh, -c, 'head -c 1572864 /dev/zero | tr \"\\0\" a']\n";
     let run_id = create_manual_run(&mut store, p, None, now())

@@ -25,7 +25,7 @@ const ETL: &str = "version: 1\nname: etl\nschedule: \"0 * * * *\"\ntasks:\n  ext
 const ADHOC: &str = "version: 1\nname: adhoc\ntasks:\n  only:\n    command: [\"true\"]\n";
 
 fn state() -> ApiState {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     rustflow_scheduler::register_schedule(&mut store, ETL, T0).unwrap();
     let state = ApiState::new(store, Token::new(TOKEN).unwrap());
     let mut w = BTreeMap::new();

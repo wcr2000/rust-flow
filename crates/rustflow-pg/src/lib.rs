@@ -232,6 +232,9 @@ pub struct Config {
     pub application_name: String,
     /// Connect timeout.
     pub connect_timeout: Duration,
+    /// Server settings sent at startup (`options`, as in libpq), for
+    /// example `-c search_path=rustflow`.
+    pub options: Option<String>,
 }
 
 impl fmt::Debug for Config {
@@ -272,7 +275,8 @@ impl Config {
     /// Parse `postgres://user:password@host:port/dbname?options`. Options:
     /// `sslmode` (`disable`, `allow` or `prefer`; this client never uses
     /// TLS, so `require` and stronger are refused), `host` (a Unix socket
-    /// directory), `application_name`, `connect_timeout` (seconds).
+    /// directory), `application_name`, `connect_timeout` (seconds),
+    /// `options` (server settings, for example `-c search_path=rustflow`).
     pub fn parse(url: &str) -> Result<Self, Error> {
         let rest = url
             .strip_prefix("postgres://")
@@ -316,6 +320,7 @@ impl Config {
             dbname: percent_decode(dbname)?,
             application_name: "rustflow".to_owned(),
             connect_timeout: Duration::from_secs(10),
+            options: None,
         };
         for kv in query.split('&').filter(|s| !s.is_empty()) {
             let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
@@ -331,6 +336,7 @@ impl Config {
                 },
                 "host" => host = v,
                 "application_name" => cfg.application_name = v,
+                "options" => cfg.options = Some(v),
                 "connect_timeout" => {
                     let secs: u64 = v
                         .parse()
@@ -498,7 +504,7 @@ impl Client {
             Box::new(s)
         };
         // Reader and writer share one socket through a duplicated handle.
-        let (r, w): (Box<dyn Stream>, Box<dyn Stream>) = split(stream)?;
+        let (r, w): Halves = split(stream)?;
         let mut c = Self {
             reader: BufReader::new(r),
             writer: BufWriter::new(w),
@@ -547,6 +553,10 @@ impl Client {
         ] {
             put_cstr(&mut body, k);
             put_cstr(&mut body, v);
+        }
+        if let Some(options) = &cfg.options {
+            put_cstr(&mut body, "options");
+            put_cstr(&mut body, options);
         }
         body.push(0);
         self.writer
@@ -821,7 +831,10 @@ impl Drop for Client {
     }
 }
 
-fn split(s: Box<dyn Stream>) -> Result<(Box<dyn Stream>, Box<dyn Stream>), Error> {
+/// A connection's reading and writing halves.
+type Halves = (Box<dyn Stream>, Box<dyn Stream>);
+
+fn split(s: Box<dyn Stream>) -> Result<Halves, Error> {
     // A boxed stream cannot be cloned generally; share it behind a lock.
     let shared = Arc::new(std::sync::Mutex::new(s));
     Ok((
@@ -964,6 +977,10 @@ mod tests {
 
         let c = Config::parse("postgres://rf@db").unwrap();
         assert_eq!(c.dbname, "rf");
+        assert_eq!(c.options, None);
+
+        let c = Config::parse("postgres://rf@db/x?options=-c%20search_path%3Drf").unwrap();
+        assert_eq!(c.options.as_deref(), Some("-c search_path=rf"));
         for bad in [
             "mysql://x",
             "postgres://db/x",

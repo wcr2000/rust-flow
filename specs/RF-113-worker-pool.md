@@ -1,7 +1,6 @@
 # RF-113 — Standing workers, pools, draining and native Rust tasks
 
-Status: implemented (single host; workers on several hosts need a shared
-store, RF-101)
+Status: implemented (on several hosts with the PostgreSQL store, RF-101)
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #25); no Airflow code was consulted.
 Builds on: RF-003 (claims, fences, leases), RF-004 (executor), RF-005
@@ -29,6 +28,8 @@ rustflow worker --pool big --parallel 2 --state-dir /var/lib/rustflow
 ```
 
 With the SQLite store all processes must be on one host and share the state
+directory. With the PostgreSQL store (`RUSTFLOW_DATABASE_URL`, RF-101) they
+can run on any hosts that reach the database, each with its own state
 directory. Claims go through the fenced claim path (RF-003): two runners
 never start the same attempt, whichever process they are in.
 
@@ -118,7 +119,6 @@ for a native binary, and would give up crash and memory isolation.
 - A worker registry in the API (which workers are up, their pools).
 - Versioned task bundles recorded on the run; deploy task binaries so that a
   path keeps meaning the same program while runs use it.
-- Workers on several hosts: needs the shared store (RF-101).
 - No warning when a task waits for a pool no worker serves (for example a
   misspelled pool name); `status` shows it as `ready`.
 - With tick and claims in separate processes, each dependency adds up to two

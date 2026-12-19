@@ -20,3 +20,4 @@ rustflow-storage.workspace = true
 
 [dev-dependencies]
 rusqlite.workspace = true
+rustflow-storage = { workspace = true, features = ["test-support"] }

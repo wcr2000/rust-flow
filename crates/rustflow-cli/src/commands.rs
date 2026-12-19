@@ -106,7 +106,30 @@ fn state_dir(flag: Option<PathBuf>) -> PathBuf {
     resolve_state_dir(flag, env.as_deref())
 }
 
-/// Create the state directory (mode 0700) if missing and open the store.
+/// The PostgreSQL store's address from `$RUSTFLOW_DATABASE_URL`, if set
+/// (RF-101). It is read from the environment, not a flag, so its password
+/// is not visible in the process list.
+fn database_url() -> Option<String> {
+    std::env::var("RUSTFLOW_DATABASE_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+}
+
+/// Open the PostgreSQL store. The message never repeats the address,
+/// which may hold a password.
+fn open_postgres_store(url: &str, actor: &str) -> Result<Store, Failure> {
+    let mut store = Store::open_postgres(url).map_err(|e| {
+        failed(format!(
+            "cannot open the PostgreSQL store from RUSTFLOW_DATABASE_URL: {e}"
+        ))
+    })?;
+    store.set_actor(actor);
+    Ok(store)
+}
+
+/// Create the state directory (mode 0700) if missing and open the store:
+/// PostgreSQL if `$RUSTFLOW_DATABASE_URL` is set, else the directory's
+/// SQLite file.
 fn open_store(flag: Option<PathBuf>, actor: &str) -> Result<(PathBuf, Store), Failure> {
     let dir = state_dir(flag);
     if !dir.exists() {
@@ -121,6 +144,9 @@ fn open_store(flag: Option<PathBuf>, actor: &str) -> Result<(PathBuf, Store), Fa
                 ))
             })?;
     }
+    if let Some(url) = database_url() {
+        return Ok((dir, open_postgres_store(&url, actor)?));
+    }
     let db = dir.join(DB_FILE);
     let mut store = Store::open(&db)
         .map_err(|e| failed(format!("cannot open the store {}: {e}", db.display())))?;
@@ -130,6 +156,9 @@ fn open_store(flag: Option<PathBuf>, actor: &str) -> Result<(PathBuf, Store), Fa
 
 /// Open the store of an existing state directory without creating one.
 fn open_existing_store(flag: Option<PathBuf>) -> Result<Store, Failure> {
+    if let Some(url) = database_url() {
+        return open_postgres_store(&url, "cli");
+    }
     let dir = state_dir(flag);
     let db = dir.join(DB_FILE);
     if !db.exists() {
@@ -263,9 +292,10 @@ pub(crate) fn worker(
 ) -> Outcome {
     let stop = shutdown_on_signal()?;
     // `serve` creates the store; a worker started at the same time waits.
+    // (A PostgreSQL store is created by whichever opens it first.)
     let db = state_dir(state_flag.clone()).join(DB_FILE);
     let mut said = false;
-    while !db.exists() {
+    while database_url().is_none() && !db.exists() {
         if stop.load(Ordering::SeqCst) {
             return Ok(ExitCode::SUCCESS);
         }

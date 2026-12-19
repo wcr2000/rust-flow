@@ -61,3 +61,7 @@ model"). PostgreSQL and separate workers are P1 (RF-101).
 - Backups: copy the database with SQLite's online backup or while RustFlow is
   stopped; a plain file copy of a WAL database while running is not safe.
 - PostgreSQL (RF-101) needs its own claim strategy (row locks) and ADR-007.
+  Update (RF-101): the PostgreSQL store kept this ADR's model instead. An
+  immediate transaction takes one transaction-level advisory lock, so
+  writes are serialized as on SQLite and the claim logic is shared; see
+  `specs/RF-101-postgres-store.md`.

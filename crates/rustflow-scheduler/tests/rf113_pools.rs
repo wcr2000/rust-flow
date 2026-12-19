@@ -62,7 +62,7 @@ fn the_pool_field_decodes_and_defaults() {
 
 #[test]
 fn a_runner_starts_only_tasks_of_its_pools() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, TWO_POOLS);
     let mut default_only = runner(&["default"], true);
     step_until(&mut store, &mut [&mut default_only], |s| {
@@ -88,7 +88,7 @@ fn a_runner_starts_only_tasks_of_its_pools() {
 
 #[test]
 fn a_runner_without_a_tick_needs_a_scheduler() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, TWO_POOLS);
     let mut worker = runner(&[], false);
     for _ in 0..10 {
@@ -105,7 +105,7 @@ fn a_runner_without_a_tick_needs_a_scheduler() {
 
 #[test]
 fn a_draining_runner_starts_nothing_but_finishes_what_runs() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let slow = "version: 1\nname: s\ntasks:\n  a:\n    command: [sleep, '0.5']\n  b:\n    depends_on: [a]\n    command: [\"true\"]\n";
     let run = start(&mut store, slow);
     let mut r = runner(&[], true);

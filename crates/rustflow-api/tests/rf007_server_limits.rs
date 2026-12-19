@@ -17,7 +17,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef-test";
 
 fn start(read_timeout: Duration, max: usize) -> (SocketAddr, Arc<AtomicBool>, JoinHandle<()>) {
     let state = Arc::new(ApiState::new(
-        Store::open_in_memory().unwrap(),
+        Store::open_for_tests().unwrap(),
         Token::new(TOKEN).unwrap(),
     ));
     let server = Server::bind("127.0.0.1:0".parse().unwrap(), false, state)

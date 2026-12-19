@@ -143,7 +143,7 @@ fn newer_schema_is_refused_and_left_unchanged() {
 
 #[test]
 fn new_run_starts_queued_with_pending_tasks_and_snapshot() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let created = store
         .create_run(&new_run("manual:etl:1", SNAPSHOT), T0)
         .expect("create");
@@ -174,7 +174,7 @@ fn new_run_starts_queued_with_pending_tasks_and_snapshot() {
 
 #[test]
 fn run_key_is_unique_and_idempotent() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let first = store
         .create_run(&new_run("sched:etl:0 8 * * *:1766000000000", SNAPSHOT), T0)
         .expect("create");
@@ -237,7 +237,7 @@ fn run_key_is_unique_and_idempotent() {
 
 #[test]
 fn identical_snapshots_share_a_version_but_changes_do_not_touch_old_runs() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let r1 = store.create_run(&new_run("k1", SNAPSHOT), T0).expect("r1");
     let r2 = store.create_run(&new_run("k2", SNAPSHOT), T0).expect("r2");
     let changed = SNAPSHOT.replace("true", "false");
@@ -257,7 +257,7 @@ fn identical_snapshots_share_a_version_but_changes_do_not_touch_old_runs() {
 
 #[test]
 fn transitions_are_compare_and_set_and_follow_the_table() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")
@@ -348,7 +348,7 @@ fn transitions_are_compare_and_set_and_follow_the_table() {
 
 #[test]
 fn claim_requires_ready_and_rejects_a_second_claim() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")
@@ -475,7 +475,7 @@ fn concurrent_claims_from_two_connections_yield_one_attempt() {
 
 #[test]
 fn claim_refuses_when_attempts_are_exhausted() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")
@@ -520,7 +520,7 @@ fn claim_refuses_when_attempts_are_exhausted() {
 
 #[test]
 fn finish_checks_fence_and_rejects_stale_results() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")
@@ -606,7 +606,7 @@ fn finish_checks_fence_and_rejects_stale_results() {
 
 #[test]
 fn finish_rejects_a_task_state_the_table_forbids() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")
@@ -638,7 +638,7 @@ fn finish_rejects_a_task_state_the_table_forbids() {
 
 #[test]
 fn heartbeat_extends_only_the_current_lease() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")
@@ -776,7 +776,7 @@ fn cancel_request_is_durable_and_only_for_live_runs() {
 
 #[test]
 fn runs_are_listed_newest_first_and_filtered_by_workflow() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let a = store
         .create_run(&new_run("k1", SNAPSHOT), UnixMillis(T0.0))
         .expect("a");
@@ -798,7 +798,7 @@ fn runs_are_listed_newest_first_and_filtered_by_workflow() {
 
 #[test]
 fn running_is_entered_only_by_claim_and_left_only_by_finish() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")
@@ -842,7 +842,7 @@ fn running_is_entered_only_by_claim_and_left_only_by_finish() {
 
 #[test]
 fn finish_requires_a_task_outcome_that_fits_the_attempt() {
-    let mut store = Store::open_in_memory().expect("open");
+    let mut store = Store::open_for_tests().expect("open");
     let run_id = store
         .create_run(&new_run("k", SNAPSHOT), T0)
         .expect("create")

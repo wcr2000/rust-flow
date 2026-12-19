@@ -83,7 +83,7 @@ tasks:
 
 #[test]
 fn outputs_flow_downstream_with_params_and_run_fields() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let pairs = vec![("who".to_owned(), "team".to_owned())];
     let run = start(&mut store, FLOW, ParamInput::Text(&pairs));
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
@@ -121,7 +121,7 @@ fn bad_outputs_fail_the_attempt_and_retry() {
         let pipeline = format!(
             "version: 1\nname: bad\ntasks:\n  t:\n    max_attempts: 2\n    retry_delay_seconds: 0\n    command: [sh, -c, 'printf %s \"$0\" > \"$RUSTFLOW_OUTPUT_FILE\"', '{body}']\n"
         );
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = Store::open_for_tests().unwrap();
         let run = start(&mut store, &pipeline, ParamInput::None);
         assert_eq!(drive(&mut store, &run), RunState::Failed, "{body}");
         let attempts = store.attempts(&run).unwrap();
@@ -143,7 +143,7 @@ fn bad_outputs_fail_the_attempt_and_retry() {
 #[test]
 fn an_oversized_output_is_refused() {
     let pipeline = "version: 1\nname: big\ntasks:\n  t:\n    command: [sh, -c, 'head -c 70000 /dev/zero | tr \"\\\\0\" a | sed \"s/^/\\\"/;s/$/\\\"/\" > \"$RUSTFLOW_OUTPUT_FILE\"']\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     assert_eq!(drive(&mut store, &run), RunState::Failed);
     let a = store.attempts(&run).unwrap().pop().unwrap();
@@ -160,7 +160,7 @@ fn an_oversized_output_is_refused() {
 fn only_the_succeeding_attempt_keeps_its_output() {
     // Attempt 1 writes an output and exits 1; attempt 2 writes another and succeeds.
     let pipeline = "version: 1\nname: retry\ntasks:\n  t:\n    max_attempts: 2\n    retry_delay_seconds: 0\n    command: [sh, -c, 'echo \"{\\\"attempt\\\": $RUSTFLOW_ATTEMPT}\" > \"$RUSTFLOW_OUTPUT_FILE\"; test \"$RUSTFLOW_ATTEMPT\" = 2']\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
     let out = store.output(&run, "t").unwrap().unwrap();
@@ -172,7 +172,7 @@ fn only_the_succeeding_attempt_keeps_its_output() {
 #[test]
 fn a_missing_output_path_stops_the_task_before_it_starts() {
     let pipeline = "version: 1\nname: miss\ntasks:\n  a:\n    command: [sh, -c, 'echo \"{\\\"x\\\":1}\" > \"$RUSTFLOW_OUTPUT_FILE\"']\n  b:\n    depends_on: [a]\n    command: [echo, '${output.a.y}']\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     assert_eq!(drive(&mut store, &run), RunState::Failed);
     let b = store
@@ -194,7 +194,7 @@ fn a_missing_output_path_stops_the_task_before_it_starts() {
 #[test]
 fn an_upstream_without_output_renders_empty() {
     let pipeline = "version: 1\nname: none\ntasks:\n  a:\n    command: [sh, -c, 'exit 1']\n  b:\n    depends_on: [a]\n    trigger_rule: all_done\n    command: [sh, -c, 'echo \"[$0]\"', '${output.a.anything}']\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     drive(&mut store, &run);
     assert_eq!(
@@ -220,7 +220,7 @@ tasks:
     env:
       S: {from_env: RF111_SECRET}
 "#;
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
     let out = store.output(&run, "t").unwrap().unwrap();
@@ -238,7 +238,7 @@ tasks:
 #[test]
 fn a_fifo_at_the_output_path_is_refused_without_blocking() {
     let pipeline = "version: 1\nname: fifo\ntasks:\n  t:\n    command: [sh, -c, 'mkfifo \"$RUSTFLOW_OUTPUT_FILE\"']\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     assert_eq!(drive(&mut store, &run), RunState::Failed);
     let a = store.attempts(&run).unwrap().pop().unwrap();
@@ -254,7 +254,7 @@ fn a_fifo_at_the_output_path_is_refused_without_blocking() {
 #[test]
 fn shutdown_keeps_the_output_of_a_finished_process() {
     let pipeline = "version: 1\nname: sd\ntasks:\n  t:\n    command: [sh, -c, 'echo \"{\\\"done\\\": 1}\" > \"$RUSTFLOW_OUTPUT_FILE\"']\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     let mut runner = Runner::new(RunnerConfig::default());
     runner.step(&mut store, now()).unwrap();
@@ -285,7 +285,7 @@ tasks:
     depends_on: [a, a.b]
     command: [echo, "${output.a.b.k}"]
 "#;
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
     assert!(logs(&store, &run, "c").0.contains("from-a.b"));
@@ -294,7 +294,7 @@ tasks:
 #[test]
 fn secrets_are_redacted_from_outputs() {
     let pipeline = "version: 1\nname: sec\ntasks:\n  t:\n    command: [sh, -c, 'printf \"{\\\"k\\\":\\\"%s\\\"}\" \"$S\" > \"$RUSTFLOW_OUTPUT_FILE\"']\n    env:\n      S: {from_env: RF111_SECRET}\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, pipeline, ParamInput::None);
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
     let out = store.output(&run, "t").unwrap().unwrap();
@@ -367,7 +367,7 @@ fn json_and_text_parameters_are_checked_by_type() {
 
 #[test]
 fn the_same_key_with_other_parameters_is_a_conflict() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let a = vec![("i".to_owned(), "2".to_owned())];
     let b = vec![("i".to_owned(), "3".to_owned())];
     let first =

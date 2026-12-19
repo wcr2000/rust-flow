@@ -11,6 +11,7 @@ mod db;
 mod error;
 mod logs;
 mod migrations;
+mod pg_schema;
 mod schedule;
 
 use std::path::Path;
@@ -419,9 +420,48 @@ impl Store {
         Self::init(conn)
     }
 
+    /// Connect to a PostgreSQL database (`postgres://user:password@host/db`,
+    /// RF-101) and apply pending migrations. Many processes on many hosts
+    /// can share it. Fails with [`StoreError::SchemaTooNew`] if a newer
+    /// RustFlow wrote it.
+    pub fn open_postgres(url: &str) -> Result<Self> {
+        let config = rustflow_pg::Config::parse(url).map_err(DbError::from)?;
+        Self::init(Conn::postgres(config)?)
+    }
+
+    /// Whether this store talks to PostgreSQL rather than a SQLite file.
+    pub fn is_postgres(&self) -> bool {
+        self.conn.engine() == Engine::Postgres
+    }
+
     /// Open a private in-memory database (tests and dry runs).
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Conn::sqlite(rusqlite::Connection::open_in_memory()?))
+    }
+
+    /// Tests only (feature `test-support`): a fresh, empty store. With
+    /// `RUSTFLOW_TEST_POSTGRES_URL` set, a new schema in that PostgreSQL
+    /// database; otherwise a private in-memory SQLite database. Lets one
+    /// test suite cover both engines.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn open_for_tests() -> Result<Self> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let Ok(url) = std::env::var("RUSTFLOW_TEST_POSTGRES_URL") else {
+            return Self::open_in_memory();
+        };
+        let schema = format!(
+            "rf_test_{}_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+            wall_clock_ms()
+        );
+        let admin = Conn::postgres(rustflow_pg::Config::parse(&url).map_err(DbError::from)?)?;
+        admin.execute_batch(&format!("CREATE SCHEMA {schema}"))?;
+        drop(admin);
+        let sep = if url.contains('?') { '&' } else { '?' };
+        Self::open_postgres(&format!("{url}{sep}options=-c%20search_path%3D{schema}"))
     }
 
     fn init(conn: Conn) -> Result<Self> {
@@ -447,6 +487,9 @@ impl Store {
         let current = check_not_too_new(read_schema_version(&self.conn)?)?;
         if current >= LATEST_SCHEMA_VERSION {
             return Ok(());
+        }
+        if self.conn.engine() == Engine::Postgres {
+            return self.migrate_postgres();
         }
         // A migration that rebuilds tables holds the write lock for as long
         // as the copy takes; wait for it (or let it wait for others) longer
@@ -474,6 +517,51 @@ impl Store {
             } else {
                 applied?;
             }
+        }
+        Ok(())
+    }
+
+    fn migrate_postgres(&mut self) -> Result<()> {
+        for m in pg_schema::PG_MIGRATIONS {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute_batch(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (
+                     version    BIGINT PRIMARY KEY,
+                     name       TEXT NOT NULL DEFAULT '',
+                     applied_at BIGINT NOT NULL
+                 );",
+            )?;
+            // Re-check inside the write lock: another process may have
+            // migrated.
+            let now_version = check_not_too_new(read_schema_version(&tx)?)?;
+            if now_version >= m.version {
+                continue;
+            }
+            if m.version == pg_schema::PG_BASELINE_VERSION && now_version != 0 {
+                return Err(StoreError::Corrupt(format!(
+                    "PostgreSQL schema at version {now_version}, which RustFlow never creates"
+                )));
+            }
+            tx.execute_batch(m.sql)?;
+            // The baseline stands for every version up to it.
+            let from = if m.version == pg_schema::PG_BASELINE_VERSION {
+                1
+            } else {
+                m.version
+            };
+            for version in from..=m.version {
+                let name = MIGRATIONS
+                    .iter()
+                    .find(|x| x.version == version)
+                    .map_or("", |x| x.name);
+                tx.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?1, ?2, ?3)",
+                    params![version, name, wall_clock_ms()],
+                )?;
+            }
+            tx.commit()?;
         }
         Ok(())
     }
@@ -851,7 +939,7 @@ impl Store {
             "UPDATE run SET state = ?2,
                  started_at = CASE WHEN ?2 = 'running' AND started_at IS NULL
                                    THEN ?3 ELSE started_at END,
-                 ended_at = CASE WHEN ?4 THEN ?3 ELSE ended_at END
+                 ended_at = CASE WHEN ?4 = 1 THEN ?3 ELSE ended_at END
              WHERE run_id = ?1",
             params![run_id, to.as_str(), now.0, to.is_terminal()],
         )?;
