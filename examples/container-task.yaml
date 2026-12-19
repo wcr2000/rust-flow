@@ -1,0 +1,23 @@
+# A heavy step in its own container. By hand:
+#   rustflow run examples/container-task.yaml --container-backend docker
+# Under serve, a worker for pool `heavy` runs it:
+#   rustflow worker --pool heavy --container-backend docker
+# (or podman, or kubernetes with --kube-namespace NS), while serve and the
+# other workers are started with --pool default, since a runner without
+# --pool takes every pool and has no container backend.
+version: 1
+name: container_task
+tasks:
+  prepare:
+    command: [echo, "prepare inputs"]
+  train:
+    depends_on: [prepare]
+    runtime: container
+    pool: heavy
+    image: docker.io/library/busybox:1.37
+    resources: { cpu: "1", memory: 256Mi }
+    timeout_seconds: 3600
+    command: [sh, -c, 'echo "training inside the container"']
+  publish:
+    depends_on: [train]
+    command: [echo, "publish the model"]

@@ -1,0 +1,7 @@
+# The smallest pipeline: one task, run by hand.
+#   rustflow run examples/hello.yaml
+version: 1
+name: hello
+tasks:
+  greet:
+    command: [echo, "hello from RustFlow"]

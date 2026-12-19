@@ -1,0 +1,29 @@
+# A daily extract -> transform -> load chain with parameters, shared
+# defaults, retries and the run's scheduled interval.
+#   rustflow run examples/daily-etl.yaml --param target=staging
+version: 1
+name: daily_etl
+schedule: "0 2 * * *"          # 02:00 every day
+timezone: Asia/Bangkok
+catchup: false
+max_active_runs: 1
+params:
+  target: { type: string, default: staging, allowed: [staging, production] }
+  batch_size: { type: integer, default: 1000, min: 1, max: 100000 }
+defaults:
+  timeout_seconds: 900
+  max_attempts: 3
+  retry_delay_seconds: 60
+tasks:
+  extract:
+    idempotent: true
+    # ${run.logical_start} / ${run.logical_end} are the scheduled interval in
+    # Unix milliseconds; both are empty in a manual run.
+    command: [sh, -c, 'echo "extract window ${run.logical_start}..${run.logical_end}"']
+  transform:
+    depends_on: [extract]
+    idempotent: true
+    command: [sh, -c, 'echo "transform in batches of ${params.batch_size}"']
+  load:
+    depends_on: [transform]
+    command: [sh, -c, 'echo "load into ${params.target}"']

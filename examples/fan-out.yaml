@@ -1,0 +1,21 @@
+# Dynamic mapping: one copy of `process` for each element of a list that an
+# earlier task produced, at most 4 at a time, then one combining step that
+# runs whatever happened to the copies.
+#   rustflow run examples/fan-out.yaml
+version: 1
+name: fan_out
+tasks:
+  list_files:
+    command: [sh, -c, 'printf "{\"files\": [\"a.csv\", \"b.csv\", \"c.csv\"]}" > "$RUSTFLOW_OUTPUT_FILE"']
+  process:
+    depends_on: [list_files]
+    map: { over: list_files, path: files }
+    max_concurrency: 4
+    max_attempts: 2
+    # The item is passed as an argument ($1), not pasted into the script.
+    command: [sh, -c, 'echo "copy ${map.index}: $1"; printf "{\"file\": \"%s\"}" "$1" > "$RUSTFLOW_OUTPUT_FILE"', sh, "${map.item}"]
+  combine:
+    depends_on: [process]
+    trigger_rule: all_done
+    # ${output.process} is the list of the copies' outputs, in order.
+    command: [echo, "processed: ${output.process}"]

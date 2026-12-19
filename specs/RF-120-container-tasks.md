@@ -29,6 +29,9 @@ accepted with `runtime: container`. Keys starting with `rustflow.` are
 RustFlow's own and refused. `command` is the container's full
 command: it replaces the image's entrypoint. `env`, placeholders (RF-111),
 `timeout_seconds`, retries, `pool` and everything else work as for any task.
+Placeholders are substituted in `command` and literal `env` values only, as
+for any task: `${...}` in `image`, `resources`, `node_selector`, `labels` or
+`annotations` stays literal text.
 
 ```yaml
 tasks:

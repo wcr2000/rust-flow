@@ -1,0 +1,9 @@
+# Runs after dataset-producer.yaml has updated `example.orders`, not on a
+# clock. Load both files in the same `serve --pipelines` directory.
+version: 1
+name: dataset_consumer
+trigger:
+  datasets: [example.orders]
+tasks:
+  summarize:
+    command: [echo, "summarize the new orders"]

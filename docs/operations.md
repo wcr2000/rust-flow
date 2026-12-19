@@ -1,0 +1,179 @@
+# Operations guide
+
+How to run RustFlow beyond a laptop: the processes, the store, security,
+monitoring, upgrades and housekeeping. Deployment files for Kubernetes and a
+single host are in [`deploy/`](../deploy/README.md).
+
+## Processes
+
+| Process | What it does |
+|---|---|
+| `rustflow serve --pipelines DIR` | Loads the pipeline files in `DIR` at start, runs cron schedules and dataset triggers, serves the API, `/metrics` and the dashboard, and runs tasks unless `--no-execute` is given. |
+| `rustflow worker` | Claims ready tasks from the store and runs them. Serves no HTTP. |
+
+`serve` reads the pipeline directory once, when it starts: restart it after
+you add or change a file. Files that fail validation are reported and
+skipped; the rest load.
+
+Useful `serve` options:
+
+- `--bind IP:PORT` (default `127.0.0.1:8080`); a non-loopback address also
+  needs `--allow-remote`.
+- `--parallel N`: task slots in this process (default: the number of CPUs,
+  at most 16; at most 256).
+- `--pool NAME` (repeatable): run only tasks of these worker pools.
+  Without it, the process runs tasks of every pool, so when some pools need
+  special workers (for example container tasks on a `heavy` pool), start
+  the other runners with `--pool default`.
+- `--drain-seconds N`: on SIGTERM or SIGINT, let running tasks finish for up
+  to `N` seconds before stopping them (default 0 for `serve`, 60 for
+  `worker`).
+- `--log-retention-days N`, `--history-retention-days N`: see
+  [Housekeeping](#housekeeping).
+- `--token-file FILE`: where the API token comes from (see
+  [Access](#access)).
+
+Workers take `--parallel`, `--pool` and `--drain-seconds` too. A task
+without `pool` is in `default`. Tasks with `runtime: container` also need
+`--container-backend docker|podman|kubernetes` on the process that runs them
+(for Kubernetes, `--kube-namespace NS` picks the namespace; it defaults to
+`default`). A runner without a container backend fails a container task it
+claims, so keep container tasks in their own pool. With `--no-execute`,
+`serve` refuses the options that only matter for running tasks (`--pool`,
+`--parallel`, `--drain-seconds` and the container options).
+
+## The store
+
+All state (runs, tasks, attempts, logs, schedules, leases) lives in one
+store.
+
+- **SQLite** (default): `rustflow.db` in the state directory
+  (`--state-dir`, else `$RUSTFLOW_HOME`, else `./.rustflow`). Every process
+  must be on the same host and use the same directory.
+- **PostgreSQL**: set `RUSTFLOW_DATABASE_URL=postgres://USER:PASSWORD@HOST:PORT/DB`
+  for every process. Then `serve` and workers can run on many hosts. The URL
+  is read from the environment only, never from a flag, so it does not show
+  in process lists. The client does not use TLS: reach the database over a
+  private network or through a local TLS proxy. Authentication is
+  SCRAM-SHA-256 or MD5; plain-text passwords over TCP are refused.
+  Specification: `specs/RF-101-postgres-store.md`.
+
+The state directory is still used with PostgreSQL for the generated API
+token, unless the token comes from the environment or `--token-file`.
+
+### Backups
+
+- SQLite: use SQLite's online backup (`sqlite3 rustflow.db ".backup FILE"`)
+  or, with every RustFlow process stopped, copy `rustflow.db` together with
+  any `rustflow.db-wal` and `rustflow.db-shm` beside it. A plain copy while
+  RustFlow runs is not safe (ADR-002).
+- PostgreSQL: your usual `pg_dump` or physical backups.
+
+## High availability
+
+Run two or more `serve` processes on the same store (PostgreSQL for
+several hosts, or one SQLite state directory on one host). One holds a lease
+and schedules; the others answer the API and stand by. Standby processes
+still run tasks unless started with `--no-execute`. The lease lasts 15
+seconds and is renewed every 5. A leader that stops normally hands over in
+about 2 seconds; one that crashes or hangs is replaced within about 17.
+Even if two processes briefly both act as leader, the store does not let
+them create the same run twice. Workers can run anywhere and in any number.
+When a worker disappears, its running attempts end as `lost` once their
+lease expires: a task marked `idempotent: true` is retried if it has
+attempts left, any other task waits in `needs_review` for a person (RF-005).
+Details: `specs/RF-130-scheduler-failover.md`.
+
+## Access
+
+- Every API endpoint and `/metrics` need `Authorization: Bearer TOKEN`; the
+  dashboard asks for the same token. The health checks do not.
+- The token comes from `--token-file FILE`, else `RUSTFLOW_API_TOKEN`, else
+  `STATE_DIR/api-token`, which `serve` creates (mode 0600) on first start.
+  It must be at least 32 characters.
+- There is one token with full access; there are no users or roles yet
+  (ADR-006). Put the API behind your SSO proxy if you need more.
+- The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
+  `prune-history`, `db`) read and write the store directly and need no
+  token. Whoever can read the state directory, or holds the PostgreSQL
+  credentials, has full access: protect those like the token (ADR-006).
+- TLS ends at a reverse proxy or ingress in front of RustFlow (ADR-008).
+  `serve` listens on loopback by default; `--allow-remote` is for when the
+  proxy is on another host or pod.
+- Secrets that tasks need come from the environment of the process that
+  runs them, with `env: { NAME: { from_env: VAR } }` in the pipeline.
+  Task output is redacted best-effort before it is stored (RF-008). For
+  container tasks on Kubernetes, these values are written into the pod
+  spec, so anyone who can read pods in that namespace can read them
+  (RF-120).
+
+## Monitoring
+
+- `GET /api/v1/health/live`: the process answers.
+- `GET /api/v1/health/ready`: the store answers and its schema is the one
+  this build expects. Use it as the readiness check.
+- `GET /metrics`: Prometheus text format, from `serve`. It covers runs, task
+  instances and attempts by state, the age of the oldest ready task, the
+  scheduler leader and lease, schedules, dataset triggers, and the `serve`
+  process's memory and CPU (on Linux; these two come from `/proc`). Every series: `specs/RF-131-metrics-and-logs.md`.
+  Workers have no HTTP port; take their CPU and memory from your host or
+  container metrics.
+
+Signs worth an alert:
+
+- `rustflow_store_up` is 0.
+- No `rustflow_scheduler_leader` series is 1 for more than a minute.
+- `rustflow_ready_oldest_age_seconds` keeps growing: tasks are ready but no
+  worker takes them (no worker for that pool, or all slots busy).
+- `rustflow_runs{state="failed"}` rises.
+
+## Logs
+
+`serve` and `worker` write one line per event to standard output and
+standard error. With `RUSTFLOW_LOG_FORMAT=json` each line is a JSON object
+with the keys `ts`, `level`, `pid` and `msg`, for a log collector. What tasks print is
+not in these logs; it is stored per attempt and read with
+`rustflow logs RUN_ID`, the API or the dashboard.
+
+## Upgrades
+
+`serve`, `worker` and `run` upgrade the store's schema when they open it.
+To see where a store stands, or to upgrade it as a separate step before rolling out a new
+version:
+
+```sh
+rustflow db status
+rustflow db upgrade
+```
+
+Take a backup first. An older binary refuses a store whose schema is newer
+than it knows, so rolling back past a schema change means restoring the
+backup. Details: `specs/RF-132-schema-upgrades.md`.
+
+## Housekeeping
+
+- `serve --log-retention-days N` removes the stored output of attempts whose
+  run finished more than `N` days ago, at start and then hourly.
+  `rustflow prune-logs --older-than-days N` does it once.
+- `serve --history-retention-days N` deletes finished runs older than `N`
+  days (the newest run of each pipeline is kept), at start and then hourly.
+  `rustflow prune-history --older-than-days N [--dry-run]` does it once. A
+  run key (idempotency key) is reserved only while its run exists, so keep
+  this longer than any client may retry a request.
+- `rustflow export RUN_ID --out DIR` writes a run's record and output to
+  files, for keeping outside the store.
+
+Without the retention options, everything is kept.
+
+## Day-to-day commands
+
+```sh
+rustflow status --workflow daily_etl --limit 20
+rustflow status RUN_ID
+rustflow logs RUN_ID --task load --attempt 2
+rustflow cancel RUN_ID
+```
+
+Exit codes: 0 success, 1 the operation did not succeed (for example a
+failed run), 2 usage or configuration error. A second SIGINT or SIGTERM
+during shutdown exits at once with 128 plus the signal number.
