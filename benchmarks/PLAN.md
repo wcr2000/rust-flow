@@ -1,7 +1,9 @@
 # Comparison plan: RustFlow vs Apache Airflow
 
-Airflow version: 3.4.1, the project's pinned upstream baseline
-([upstream/BASELINE.md](../upstream/BASELINE.md)). Re-pin both together.
+Airflow version: 3.1.7. The project's upstream baseline is newer
+([upstream/BASELINE.md](../upstream/BASELINE.md), 3.4.1), but `scripts/collect.py` reads
+Airflow 3.1's metadata tables, which changed by 3.4.1. Move the suite to the baseline once the
+collector reads the newer tables.
 
 Status: **plan; nothing has been run.** Every result cell in this document is "not run" until a run
 under [BENCHMARK_PROTOCOL](../docs/sop/BENCHMARK_PROTOCOL.md) fills it with data, versions and raw files.
@@ -31,10 +33,10 @@ operations (question 3), not latency.
 | ID | Engine and setup | Profile | Config |
 |---|---|---|---|
 | RF-S | RustFlow, one process (scheduler, API, executor), SQLite | single host | `config/rustflow/compose.yaml` |
-| AF-L | Airflow 3.4.1, LocalExecutor, PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile local` |
-| AF-C | Airflow 3.4.1, CeleryExecutor (1 worker, Redis), PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile celery` |
-| AF-K | Airflow 3.4.1, KubernetesExecutor (pod per task), DAGs baked into the image | kind | `config/airflow/kind/values-kubernetes.yaml` |
-| AF-M | Airflow 3.4.1, `executor = LocalExecutor,KubernetesExecutor` (short tasks local, isolation per task on request) | kind | `values-kubernetes.yaml` + `values-multi.yaml` |
+| AF-L | Airflow 3.1.7, LocalExecutor, PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile local` |
+| AF-C | Airflow 3.1.7, CeleryExecutor (1 worker, Redis), PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile celery` |
+| AF-K | Airflow 3.1.7, KubernetesExecutor (pod per task), DAGs baked into the image | kind | `config/airflow/kind/values-kubernetes.yaml` |
+| AF-M | Airflow 3.1.7, `executor = LocalExecutor,KubernetesExecutor` (short tasks local, isolation per task on request) | kind | `values-kubernetes.yaml` + `values-multi.yaml` |
 | RF-K | RustFlow in one pod on the same kind cluster | kind | `config/rustflow/k8s.yaml` |
 
 Matched across all setups: the same payload binary (`payload/`, built from the same source in both

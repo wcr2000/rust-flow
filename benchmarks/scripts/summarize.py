@@ -2,7 +2,7 @@
 """Turn one measured window into metrics, a correctness verdict and a CSV row.
 
   summarize.py --results RESULTS_DIR --sink SINK_DIR \
-      --engine-version 3.4.1 --commit SHA --profile single-host-local [--samples samples.csv]
+      --engine-version 3.1.7 --commit SHA --profile single-host-local [--samples samples.csv]
 
 Reads RESULTS_DIR/{window.json, runs.jsonl, attempts.csv} and SINK/effects.jsonl.
 Writes RESULTS_DIR/summary.json and appends one line in the

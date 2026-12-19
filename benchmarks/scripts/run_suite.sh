@@ -93,7 +93,7 @@ build_images() {
   [[ "$BUILD" == 1 ]] || return 0
   log "building images"
   docker build -q -f "$BENCH/config/rustflow/Dockerfile" -t rustflow-bench/rustflow:dev "$REPO" >/dev/null
-  docker build -q -f "$BENCH/config/airflow/Dockerfile" -t rustflow-bench/airflow:3.4.1 "$REPO" >/dev/null
+  docker build -q -f "$BENCH/config/airflow/Dockerfile" -t rustflow-bench/airflow:3.1.7 "$REPO" >/dev/null
   BUILD=0
 }
 
@@ -165,7 +165,7 @@ kind_setup() {
     sed "s#\${BENCH_ROOT}#$WORK#" "$BENCH/config/airflow/kind/cluster.yaml" > "$WORK/cluster.yaml"
     kind create cluster --config "$WORK/cluster.yaml" --wait 120s
   fi
-  kind load docker-image --name rfbench rustflow-bench/rustflow:dev rustflow-bench/airflow:3.4.1
+  kind load docker-image --name rfbench rustflow-bench/rustflow:dev rustflow-bench/airflow:3.1.7
   helm repo add apache-airflow https://airflow.apache.org >/dev/null 2>&1 || true
 }
 
@@ -288,7 +288,7 @@ for ((r = 0; r < REPEATS; r++)); do
     if [[ -f "$d/window.json" ]]; then
       if [[ "$PROFILE" == kind ]]; then kind_collect "$e" "$d"; else sh_collect "$e" "$d"; fi
       cp "$SINK/effects.jsonl" "$d/effects.jsonl" 2>/dev/null || touch "$d/effects.jsonl"
-      version=3.4.1; [[ "$engine_kind" == rustflow ]] && version="$COMMIT"
+      version=3.1.7; [[ "$engine_kind" == rustflow ]] && version="$COMMIT"
       python3 "$HERE/summarize.py" --results "$d" --sink "$d" --engine-version "$version" \
         --commit "$COMMIT" --profile "$PROFILE/$e" --samples "$d/samples.csv" --status "$STATUS" \
         | tee "$d/summary.log" || { FAILED=1; log "summarize failed for $d"; }

@@ -1,9 +1,9 @@
-# Airflow image for the benchmark: the official 3.4.1 image plus the benchmark
+# Airflow image for the benchmark: the official 3.1.7 image plus the benchmark
 # DAGs baked in (no git-sync) and the same native payload binary RustFlow runs.
 # Build from the repository root:
-#   docker build -f benchmarks/config/airflow/Dockerfile -t rustflow-bench/airflow:3.4.1 .
+#   docker build -f benchmarks/config/airflow/Dockerfile -t rustflow-bench/airflow:3.1.7 .
 ARG RUST_IMAGE=rust:1.97-bookworm
-ARG AIRFLOW_IMAGE=apache/airflow:3.4.1-python3.12
+ARG AIRFLOW_IMAGE=apache/airflow:3.1.7-python3.12
 FROM ${RUST_IMAGE} AS payload
 WORKDIR /src
 COPY benchmarks/payload/ /src/

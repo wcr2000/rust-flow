@@ -1,4 +1,4 @@
-# Apache Airflow 3.4.1 on one host, for the single-host profile.
+# Apache Airflow 3.1.7 on one host, for the single-host profile.
 # Two executor variants, chosen with a profile:
 #   docker compose -f compose.yaml --profile local  up -d   # LocalExecutor
 #   docker compose -f compose.yaml --profile celery up -d   # CeleryExecutor + Redis + 1 worker
@@ -7,7 +7,7 @@
 name: rfbench-airflow
 
 x-airflow: &airflow
-  image: ${AIRFLOW_BENCH_IMAGE:-rustflow-bench/airflow:3.4.1}
+  image: ${AIRFLOW_BENCH_IMAGE:-rustflow-bench/airflow:3.1.7}
   environment: &airflow-env
     AIRFLOW__CORE__EXECUTOR: ${AIRFLOW_EXECUTOR:-LocalExecutor}
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
