@@ -79,6 +79,7 @@ fn rustflow(d: &TempDir, args: &[&str], stale: &str) -> Output {
     Command::new(BIN)
         .args(args)
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .env("RF120_SECRET", SECRET)
         .output()
         .unwrap()

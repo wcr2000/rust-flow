@@ -53,6 +53,7 @@ fn cmd(args: &[&str]) -> Command {
     let mut c = Command::new(BIN);
     c.args(args)
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .env_remove("RUSTFLOW_API_TOKEN")
         .env("RF8_SECRET", SECRET);
     c

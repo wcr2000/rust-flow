@@ -43,6 +43,7 @@ fn rustflow(args: &[&str]) -> Output {
     Command::new(BIN)
         .args(args)
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .output()
         .unwrap()
 }

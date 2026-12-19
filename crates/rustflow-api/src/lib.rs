@@ -9,6 +9,7 @@
 mod handlers;
 mod http;
 mod json;
+mod metrics;
 mod server;
 mod token;
 mod ui;

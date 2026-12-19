@@ -176,7 +176,32 @@ pub fn handle(state: &ApiState, req: &Request, now: UnixMillis) -> Response {
             body: asset.body.to_owned(),
         };
     }
-    let result = dispatch(state, req, path, query, now);
+    // Prometheus metrics (RF-131): plain text, behind the token like the API.
+    let result = if path == "/metrics" {
+        let checked = authenticate(state, req)
+            .and_then(|()| only(req, "GET"))
+            .and_then(|()| no_query(query));
+        match checked {
+            Ok(()) => {
+                let body = state.with_store(|st| crate::metrics::render(st, now));
+                return Response {
+                    status: 200,
+                    headers: vec![
+                        (
+                            "Content-Type".to_owned(),
+                            "text/plain; version=0.0.4; charset=utf-8".to_owned(),
+                        ),
+                        ("X-Request-Id".to_owned(), request_id),
+                        ("Cache-Control".to_owned(), "no-store".to_owned()),
+                    ],
+                    body,
+                };
+            }
+            Err(e) => Err(e),
+        }
+    } else {
+        dispatch(state, req, path, query, now)
+    };
     let mut headers = vec![
         ("Content-Type".to_owned(), "application/json".to_owned()),
         ("X-Request-Id".to_owned(), request_id.clone()),

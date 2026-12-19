@@ -186,6 +186,13 @@ CREATE TABLE leader (
 );
 "#,
     },
+    PgMigration {
+        version: 9,
+        sql: r#"
+CREATE INDEX attempt_by_end ON attempt (ended_at) WHERE ended_at IS NOT NULL;
+CREATE INDEX task_instance_by_state_time ON task_instance (state, updated_at);
+"#,
+    },
 ];
 
 #[cfg(test)]
