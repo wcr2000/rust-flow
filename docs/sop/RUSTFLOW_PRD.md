@@ -32,7 +32,7 @@ Acceptance uses real tests, not checklist declarations. P0 UI must not clone Air
 |---|---|---|
 | RF-101 | PostgreSQL storage & separate workers | concurrent claims/fencing, heartbeat, crash and network partition tests |
 | RF-102 | Backfill, catchup, logical date/data interval | pinned upstream fixture semantics incl DST, unique historical keys, dry-run, bounded parallelism |
-| RF-103 | Python SDK/importer, XCom-like small outputs | isolated bridge, supported subset reports unsupported operators; no Python code in core |
+| RF-103 | XCom-like small task outputs | bounded size, per-attempt, readable by declared downstream tasks only. (Python SDK/importer dropped 2026-12-19: RustFlow is Rust-only, see #34) |
 | RF-104 | Sensors, branching/trigger rules | versioned semantics, timeout/retry, no busy looping |
 | RF-105 | Auth, RBAC, secrets, audit | per-project permissions, secret redaction, session/token revocation, test role boundaries |
 | RF-106 | Observability, log sinks and retention | structured logs, metrics, configurable retention and export, no sensitive labels |

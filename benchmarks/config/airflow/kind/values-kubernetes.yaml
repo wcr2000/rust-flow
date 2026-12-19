@@ -1,0 +1,56 @@
+# Official Airflow Helm chart values: Airflow 3.1.7 with KubernetesExecutor
+# (one pod per task). Status: written for the suite, not yet run.
+# Chart pinned by run_suite.sh (AIRFLOW_CHART_VERSION, default 1.22.0).
+# DAGs are baked into the image, so task pods have no git-sync init container.
+# To model a git-sync deployment, enable dags.gitSync instead and record it.
+airflowVersion: "3.1.7"
+images:
+  airflow:
+    repository: rustflow-bench/airflow
+    tag: "3.1.7"
+    pullPolicy: Never          # loaded into kind with `kind load docker-image`
+executor: KubernetesExecutor
+dags:
+  persistence:
+    enabled: false
+  gitSync:
+    enabled: false
+config:
+  core:
+    load_examples: "False"
+    dags_are_paused_at_creation: "True"
+    parallelism: "32"
+    # login admin/admin comes from the image (writable passwords file)
+env:
+  - name: BENCH_ENGINE_LABEL
+    value: airflow-k8s
+  - name: BENCH_SINK
+    value: /bench/sink
+  - name: PYTHONPATH
+    value: /opt/bench/harness
+  - name: BENCH_WORKLOADS_FILE
+    value: /opt/bench/config/workloads.json
+# Task pods (KubernetesExecutor pod template) take the workers.* settings.
+workers:
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}
+  extraVolumes:
+    - name: bench-sink
+      hostPath: {path: /bench/sink, type: DirectoryOrCreate}
+  extraVolumeMounts:
+    - name: bench-sink
+      mountPath: /bench/sink
+scheduler:
+  extraVolumes:
+    - name: bench-sink
+      hostPath: {path: /bench/sink, type: DirectoryOrCreate}
+  extraVolumeMounts:
+    - name: bench-sink
+      mountPath: /bench/sink
+triggerer:
+  enabled: false
+statsd:
+  enabled: false
+postgresql:
+  enabled: true

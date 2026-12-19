@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "comment": "Single source of truth for benchmark workloads. Both the Airflow DAG fixtures and the generated RustFlow pipelines read this file, so the two engines always run the same graph shapes, durations, retries and timeouts. All parameters are generic, round values chosen for this suite.",
+  "seed": "rf-bench-1",
+  "workloads": {
+    "w1_sequential": {
+      "protocol_ids": ["B03"],
+      "description": "Chain of tasks, one after another. Measures hand-off latency between dependent tasks.",
+      "chain_length": 20,
+      "task_seconds": [0.1, 1, 3],
+      "runs_per_repeat": 5,
+      "arrival": {"kind": "serial"},
+      "rustflow": "supported"
+    },
+    "w2_fanout_static": {
+      "protocol_ids": ["B04"],
+      "description": "One task, then N independent tasks, then one fan-in task. Static graph (N known when the pipeline is written).",
+      "width": 100,
+      "task_seconds": [1],
+      "concurrency": [4, 16],
+      "runs_per_repeat": 3,
+      "arrival": {"kind": "serial"},
+      "rustflow": "supported"
+    },
+    "w2_fanout_mapped": {
+      "protocol_ids": ["B04"],
+      "description": "Same as w2_fanout_static, but N comes from the first task's output at run time (dynamic task mapping) and the fan-in runs even if some mapped tasks fail.",
+      "width": 100,
+      "task_seconds": [1],
+      "concurrency": [4, 16],
+      "runs_per_repeat": 3,
+      "arrival": {"kind": "serial"},
+      "rustflow": "not_supported_until RF-117 (#29), RF-111 (#23), RF-112 (#24)"
+    },
+    "w3_retry_timeout": {
+      "protocol_ids": ["B07"],
+      "description": "A task that fails its first attempt and succeeds on the retry, a downstream task, and a task that exceeds its timeout.",
+      "retry_delay_seconds": 5,
+      "max_attempts": 3,
+      "flaky_task_seconds": 1,
+      "timeout_seconds": 2,
+      "timeout_task_sleep_seconds": 30,
+      "runs_per_repeat": 5,
+      "arrival": {"kind": "serial"},
+      "rustflow": "supported"
+    },
+    "w4_short_tasks_load": {
+      "protocol_ids": ["B06"],
+      "description": "Many small pipelines (3 short tasks in a chain) triggered manually at a controlled random arrival rate. Models a busy deployment where most tasks run a few seconds.",
+      "pipelines": 20,
+      "chain_length": 3,
+      "task_seconds": [3],
+      "arrival": {"kind": "poisson", "runs_per_minute": [6, 30], "duration_minutes": 30},
+      "rustflow": "supported"
+    },
+    "w5_cron_fleet": {
+      "protocol_ids": ["B06"],
+      "description": "Scheduled pipelines: some every minute, some every 5 minutes, each a chain of 3 short tasks. Measures due time to first task start with the engine's own scheduler.",
+      "every_minute": 10,
+      "every_5_minutes": 10,
+      "chain_length": 3,
+      "task_seconds": [3],
+      "observe_minutes": 30,
+      "rustflow": "supported"
+    },
+    "w6_notify_branches": {
+      "protocol_ids": ["B07"],
+      "description": "A chain of 3 tasks followed by a success-notification task (runs only if all succeeded) and a failure-notification task (runs if any failed). One of the two is always skipped. The last chain task fails on every 10th run (deterministic counter), with no retries.",
+      "chain_length": 3,
+      "task_seconds": [1],
+      "fail_every_nth_run": 10,
+      "runs_per_repeat": 20,
+      "arrival": {"kind": "serial"},
+      "rustflow": "not_supported_until RF-112 (#24)"
+    }
+  }
+}

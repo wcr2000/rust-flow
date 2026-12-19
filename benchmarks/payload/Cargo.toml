@@ -1,0 +1,20 @@
+# Benchmark payload: the task body that both RustFlow and Airflow run.
+# Standalone crate (own [workspace]) so it never becomes part of the product.
+[package]
+name = "rf-bench-payload"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "rf-bench-payload"
+path = "src/main.rs"
+
+[dependencies]
+
+[workspace]
+
+[profile.release]
+strip = true

@@ -1,0 +1,22 @@
+# Overlay on values-kubernetes.yaml: Airflow 3 multiple executors.
+# LocalExecutor is listed first, so it is the default and short tasks run in a
+# standing process without a per-task pod; a task (or DAG default_args) can
+# still choose executor="KubernetesExecutor" for isolation.
+# Status: written for the suite, not yet run. If the chart refuses a
+# comma-separated executor value, set config.core.executor instead and record
+# the change in the run manifest.
+executor: "LocalExecutor,KubernetesExecutor"
+config:
+  core:
+    executor: "LocalExecutor,KubernetesExecutor"
+env:
+  - name: BENCH_ENGINE_LABEL
+    value: airflow-multi
+  - name: BENCH_SINK
+    value: /bench/sink
+  - name: PYTHONPATH
+    value: /opt/bench/harness
+  - name: BENCH_WORKLOADS_FILE
+    value: /opt/bench/config/workloads.json
+  - name: BENCH_TASK_EXECUTOR
+    value: LocalExecutor

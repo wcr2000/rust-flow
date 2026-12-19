@@ -1,0 +1,28 @@
+# RustFlow on one host, for the single-host profile. State in SQLite on a
+# named volume (removed between cold repeats by run_suite.sh).
+name: rfbench-rustflow
+services:
+  rustflow:
+    image: ${RUSTFLOW_BENCH_IMAGE:-rustflow-bench/rustflow:dev}
+    container_name: rfbench-rustflow
+    command:
+      - serve
+      - --pipelines
+      - /pipelines
+      - --bind
+      - 0.0.0.0:8080
+      - --allow-remote
+      - --parallel
+      - "${BENCH_PARALLELISM:-32}"
+      - --state-dir
+      - /state
+      - --token-file
+      - /run/bench/api-token
+    ports: ["127.0.0.1:18081:8080"]
+    volumes:
+      - ${BENCH_PIPELINES_HOST:?set BENCH_PIPELINES_HOST}:/pipelines:ro
+      - ${BENCH_SINK_HOST:?set BENCH_SINK_HOST}:/bench/sink
+      - ${BENCH_TOKEN_FILE:?set BENCH_TOKEN_FILE}:/run/bench/api-token:ro
+      - rfstate:/state
+volumes:
+  rfstate: {}

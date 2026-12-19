@@ -1,0 +1,13 @@
+# kind cluster for the Kubernetes profile. One control-plane node that also
+# runs workloads, so pod start-up cost is measured without node provisioning
+# (a cloud autoscaler adds more on top; see benchmarks/PLAN.md).
+# BENCH_ROOT on the host is mounted into the node at /bench so task pods can
+# write effect records (hostPath) and RustFlow can read generated pipelines.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: rfbench
+nodes:
+  - role: control-plane
+    extraMounts:
+      - hostPath: ${BENCH_ROOT}
+        containerPath: /bench

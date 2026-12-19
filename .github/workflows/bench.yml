@@ -1,0 +1,120 @@
+name: Benchmark tooling
+
+# Checks that the benchmark suite works end to end. Runs on shared GitHub
+# runners, so the numbers it prints are smoke output for debugging the
+# scripts, never benchmark results (BENCHMARK_PROTOCOL requires dedicated,
+# recorded hardware).
+
+on:
+  pull_request:
+    paths:
+      - "benchmarks/**"
+      - ".github/workflows/bench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tooling:
+    name: tooling unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: payload fmt, clippy, test, build
+        working-directory: benchmarks/payload
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+      - name: harness unit tests (with the payload binary)
+        run: python3 --version && python3 -m unittest discover -s benchmarks/tests -v
+      - name: shell syntax
+        run: bash -n benchmarks/scripts/run_suite.sh && bash -n benchmarks/scripts/env_manifest.sh
+
+  airflow-dags:
+    name: Airflow 3.1.7 imports the benchmark DAGs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install apache-airflow 3.1.7 (official constraints)
+        run: |
+          PYV="$(python3 -c 'import sys; print(f"{sys.version_info[0]}.{sys.version_info[1]}")')"
+          python3 -m venv /tmp/af
+          /tmp/af/bin/pip install --quiet "apache-airflow==3.1.7" \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.1.7/constraints-${PYV}.txt"
+      - name: check DAGs against workloads.json
+        env:
+          AIRFLOW_HOME: /tmp/af-home
+        run: PYTHONPATH=benchmarks/payload /tmp/af/bin/python benchmarks/scripts/check_airflow_dags.py
+
+  smoke-single-host:
+    name: single-host smoke (RustFlow, Airflow Local and Celery)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build images
+        run: |
+          docker build -q -f benchmarks/config/rustflow/Dockerfile -t rustflow-bench/rustflow:dev .
+          docker build -q -f benchmarks/config/airflow/Dockerfile -t rustflow-bench/airflow:3.1.7 .
+      - name: w1 sequential (2 runs, 0.1 s tasks)
+        run: >
+          benchmarks/scripts/run_suite.sh --no-build --status smoke --repeats 1
+          --results "$RUNNER_TEMP/bench" --engines rustflow,airflow-local,airflow-celery
+          --run-timeout 300 --workload w1_sequential --pipelines w1_seq_d100ms --runs 2
+      - name: w3 retry and timeout (1 run)
+        run: >
+          benchmarks/scripts/run_suite.sh --no-build --status smoke --repeats 1
+          --results "$RUNNER_TEMP/bench" --engines rustflow,airflow-local
+          --run-timeout 300 --workload w3_retry_timeout --runs 1
+      - name: w4 short tasks under load (1 minute at 30 runs/min)
+        run: >
+          benchmarks/scripts/run_suite.sh --no-build --status smoke --repeats 1
+          --results "$RUNNER_TEMP/bench" --engines rustflow,airflow-local
+          --run-timeout 300 --workload w4_short_tasks_load --rate 30 --minutes 1
+      - name: print smoke output
+        if: always()
+        run: |
+          {
+            echo "## Benchmark smoke output (shared CI runner, not a benchmark result)"
+            find "$RUNNER_TEMP/bench" -name summary.json | sort | while read -r f; do
+              echo "### ${f#"$RUNNER_TEMP/bench/"}"
+              python3 - "$f" <<'PY'
+          import json, sys
+          s = json.load(open(sys.argv[1]))
+          m = s["metrics_ms"]
+          print(f"- correctness pass: {s['correctness']['pass']} ({s['correctness']})")
+          print(f"- runs triggered/seen: {s['runs_triggered']}/{s['runs_seen']}, states {s['run_states']}")
+          for k in ("first_task_ms", "first_user_ms", "dispatch_ms", "handoff_ms", "retry_gap_ms", "timeout_ms"):
+              d = m[k]
+              print(f"- {k}: n={d['n']} p50={d['p50']} p95={d['p95']} max={d['max']}")
+          PY
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: fail if any smoke run broke correctness
+        run: |
+          python3 - "$RUNNER_TEMP/bench" <<'PY'
+          import json, pathlib, sys
+          files = sorted(pathlib.Path(sys.argv[1]).rglob("summary.json"))
+          bad = [str(f) for f in files if not json.loads(f.read_text())["correctness"]["pass"]]
+          print(f"{len(files)} summaries, {len(bad)} failed correctness")
+          for b in bad:
+              print("FAIL", b)
+          sys.exit(1 if bad or not files else 0)
+          PY

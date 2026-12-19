@@ -1,0 +1,155 @@
+# Pilot comparison plan: RustFlow vs Apache Airflow 3.1.7
+
+Status: **plan; nothing has been run.** Every result cell in this document is "not run" until a run
+under [BENCHMARK_PROTOCOL](../docs/sop/BENCHMARK_PROTOCOL.md) fills it with data, versions and raw files.
+
+## The question
+
+Typical Airflow deployments on Kubernetes start one pod per task. For short tasks, pod start-up
+(placement, image checks, code sync, interpreter start, imports) can be several times the task itself.
+
+RustFlow is Rust-only: its tasks are executables or containers. So the payload in this suite is a
+small native binary (`payload/`, Rust, std only), and Airflow runs **the same binary** from its tasks
+(a TaskFlow task that starts it as a subprocess with the same argv). Airflow's own per-task Python
+start-up stays in Airflow's numbers, because that is how Airflow runs any task.
+The pilot has to answer three things honestly:
+
+1. How much of the delay between "a run is due" and "user code runs" does RustFlow remove for short
+   tasks, compared with Airflow's KubernetesExecutor?
+2. Does RustFlow still win when Airflow is configured *not* to start a pod per short task (LocalExecutor,
+   CeleryExecutor, or Airflow 3's multiple-executor setup)?
+3. What does each setup cost in memory and CPU for the same work, with the same correctness?
+
+If question 2 comes out "no", that is reported plainly and the case for RustFlow rests on footprint and
+operations (question 3), not latency.
+
+## Setups compared
+
+| ID | Engine and setup | Profile | Config |
+|---|---|---|---|
+| RF-S | RustFlow, one process (scheduler, API, executor), SQLite | single host | `config/rustflow/compose.yaml` |
+| AF-L | Airflow 3.1.7, LocalExecutor, PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile local` |
+| AF-C | Airflow 3.1.7, CeleryExecutor (1 worker, Redis), PostgreSQL 17 | single host | `config/airflow/compose.yaml --profile celery` |
+| AF-K | Airflow 3.1.7, KubernetesExecutor (pod per task), DAGs baked into the image | kind | `config/airflow/kind/values-kubernetes.yaml` |
+| AF-M | Airflow 3.1.7, `executor = LocalExecutor,KubernetesExecutor` (short tasks local, isolation per task on request) | kind | `values-kubernetes.yaml` + `values-multi.yaml` |
+| RF-K | RustFlow in one pod on the same kind cluster | kind | `config/rustflow/k8s.yaml` |
+
+Matched across all setups: the same payload binary (`payload/`, built from the same source in both
+images), the same graphs, durations, retries and timeouts (`config/workloads.json`), engine-wide task
+concurrency 32, authentication on, default log handling, no metrics exporters.
+
+Disclosed differences (not hidden by the setup):
+
+- RustFlow stores state in SQLite; Airflow requires PostgreSQL, whose memory and CPU count in Airflow's
+  totals. A RustFlow + PostgreSQL setup is added when RF-101 exists.
+- Airflow stores every task's return value (XCom; here the payload's one-line JSON); RustFlow stores
+  no task outputs until RF-111 (#23).
+- RustFlow adds 0–25 % deterministic jitter to retry delays (RF-005); Airflow's delay is fixed.
+- Each Airflow task also starts Airflow's Python task runner before it starts the payload binary;
+  each RustFlow task starts the binary directly. That difference is the comparison, not a flaw in it.
+- RustFlow runs everything in one process today; separate standing workers (RF-113, #25) are not
+  built. When they are, the comparisons are run again and reported separately.
+- kind runs on one host with images already loaded, so AF-K's pod start here is a **lower bound**: a
+  cloud cluster that must add nodes, pull images or sync code per pod is slower. An optional cloud
+  profile (managed Kubernetes with an autoscaling node pool) can be added only with the maintainer's
+  account and approval.
+
+## Hardware
+
+One dedicated machine for both profiles, recorded by `scripts/env_manifest.sh`:
+
+- x86_64, 8 physical cores or vCPUs, 32 GiB RAM, local NVMe SSD, Ubuntu 24.04 LTS, cgroup v2.
+- CPU governor `performance`; swap off; no other jobs during a run; the same machine for every setup.
+- Shared CI runners are only used for the smoke job (`.github/workflows/bench.yml`); their numbers are
+  never results.
+
+## Workloads
+
+| ID | Shape | Protocol | Setups | RustFlow today |
+|---|---|---|---|---|
+| w1 | chain of 20 tasks, 0.1 s / 1 s / 3 s | B03 | all | supported |
+| w2 static | 1 → 100 parallel → 1, 1 s, concurrency 4 and 16 | B04 | all | supported |
+| w2 mapped | same, width from the first task's output; fan-in runs even after failures | B04 | Airflow only | N/A until #29, #23, #24 |
+| w3 | fail-then-retry task, downstream task, task that exceeds a 2 s timeout | B07 | all | supported |
+| w4 | 20 pipelines × 3 tasks × 3 s, random arrivals at 6 and 30 runs/min for 30 min | B06 | all | supported |
+| w5 | 10 pipelines every minute + 10 every 5 minutes, 3 × 3 s, 30 min, engine's own scheduler | B06 | all | supported |
+| w6 | 3-task chain + success and failure notification tasks (trigger rules) | B07 | Airflow only | N/A until #24 |
+| B01 | idle 10 min after start | B01 | all | supported |
+| B02 | cold start to ready; warm restart | B02 | all | supported |
+| B08 | kill the scheduler / worker mid-run, restart | B08 | later | planned after RF-101 |
+
+N/A workloads are run on Airflow only, to record what RustFlow must match later; they are never put
+side by side with a different RustFlow graph.
+
+## What is measured
+
+Per task attempt (from each engine's own state, `scripts/collect.py`) and per payload call (the payload's
+own clock, engine-neutral):
+
+| Metric | Definition | Why |
+|---|---|---|
+| `first_user_ms` | run due → first payload line of user code runs | the headline: what a short pipeline waits |
+| `first_task_ms` | run due → first attempt start, engine timestamps | cross-check |
+| `handoff_user_ms` | upstream payload end → downstream payload start | cost per dependency step |
+| `dispatch_ms` | task ready → attempt start | queue time inside the engine |
+| `overhead_ms` | run elapsed − payload time on the longest path | total orchestration cost per run |
+| `retry_gap_ms`, `timeout_ms` | retry delay and timeout enforcement as observed | semantics check |
+| memory, CPU | per component, 1 s cgroup samples (single host); metrics-server, about 15 s (kind) | footprint |
+| correctness | result hashes, no duplicate or missing effects, expected run states, no lost runs | gate: a run that fails it is not a result |
+
+RustFlow stamps task transitions with the time of its scheduler step (every 200 ms in `serve`), so an
+attempt that starts in the same step its upstream finished reads `handoff_ms = 0`. The payload-clock
+metrics (`first_user_ms`, `handoff_user_ms`) do not have that granularity and are the ones to compare.
+
+For each metric: median and IQR across repeats of the per-repeat p50/p95/p99, plus the pooled raw
+distribution with n. Bootstrap 95 % intervals when there are at least 10 repeats.
+
+## Procedure
+
+1. Freeze sources and images; record the manifest.
+2. Correctness preflight: one short run of every workload on every setup; a failure stops the run.
+3. Each workload: at least 5 cold repeats per setup (10 preferred), engine order rotated each repeat
+   (`run_suite.sh` does this), state wiped between repeats.
+4. Keep every raw file; exclusions only for documented invalid runs, with both raw and excluded data
+   published.
+5. A second person reproduces at least w1 and w4 on one setup before anything is shared.
+
+## Pilot win criteria (agreed by the maintainer on 2026-12-19, before any run)
+
+Fixed in advance so they can't be tuned after seeing results. Changing them needs a recorded maintainer
+decision made before the run it applies to.
+
+1. **Short-task latency.** On the kind profile, RF-K's `first_user_ms` p95 for w4 and w5 is at most one
+   fifth of AF-K's, **and** not worse than AF-M's by more than 20 %. On the single-host profile, RF-S is
+   not worse than AF-L or AF-C by more than 20 %.
+2. **Footprint.** For the same workload, RustFlow's whole-deployment median memory and CPU-seconds per
+   1,000 completed tasks are at least 50 % lower than the Airflow setup whose `first_user_ms` p95 is
+   within 20 % of RustFlow's.
+3. **Correctness.** Every repeat passes the correctness gate; w3 outcomes match Airflow's (retry then
+   success, timeout ends the task as failed, run failed); no lost or duplicated runs.
+4. **Idle and start.** RustFlow core idle RSS below 50 MiB and start-to-ready below 1 s (PRD stretch
+   targets), reported next to Airflow's idle footprint.
+
+Reading the result: if criterion 1 fails only against AF-M, the latency argument goes to Airflow's
+multiple-executor setup and the pilot case is criterion 2 plus operational simplicity. If criterion 3
+fails anywhere, no performance number is published until it is fixed.
+
+## Results
+
+| Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |
+|---|---|---|---|---|---|---|
+| w1 | not run | not run | not run | not run | not run | not run |
+| w2 static | not run | not run | not run | not run | not run | not run |
+| w2 mapped | N/A | not run | not run | not run | not run | N/A |
+| w3 | not run | not run | not run | not run | not run | not run |
+| w4 | not run | not run | not run | not run | not run | not run |
+| w5 | not run | not run | not run | not run | not run | not run |
+| w6 | N/A | not run | not run | not run | not run | N/A |
+| B01/B02 | not run | not run | not run | not run | not run | not run |
+
+## Order of work
+
+1. This PR: suite, configs, unit tests and a CI smoke job (shared runner; smoke output only).
+2. Single-host runs on the dedicated machine.
+3. kind runs (the kind configs are written but have not been run yet).
+4. Re-run after RF-113 (#25), and add w2 mapped / w6 after #29, #23 and #24.
