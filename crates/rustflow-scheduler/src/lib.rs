@@ -39,7 +39,10 @@ pub use policy::{
 };
 pub use resolve::{Resolution, resolve_task};
 pub use rules::resolve_rule;
-pub use runner::{FinishedAttempt, Runner, RunnerConfig, StartedAttempt, StepReport};
+pub use runner::{
+    ContainerConfig, FinishedAttempt, Runner, RunnerConfig, StartedAttempt, StepReport,
+    container_task_key,
+};
 pub use rustflow_storage::WaitReason;
 pub use rustflow_storage::{MissedBatch, MissedReason, ScheduleRecord};
 pub use schedule::schedule_run_key;

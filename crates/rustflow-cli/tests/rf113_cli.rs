@@ -186,6 +186,7 @@ fn worker_and_serve_options_parse() {
             parallel: Some(3),
             pools: vec!["big".into(), "gpu".into()],
             drain_seconds: 60,
+            container: None,
             state_dir: None,
         }
     );
@@ -205,6 +206,7 @@ fn worker_and_serve_options_parse() {
             no_execute: false,
             pools: vec!["big".into()],
             drain_seconds: 30,
+            container: None,
         }
     );
     let scheduler_only =

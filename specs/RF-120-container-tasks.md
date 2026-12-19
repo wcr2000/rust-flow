@@ -1,0 +1,137 @@
+# RF-120 — Container and Kubernetes pod tasks
+
+Status: implemented
+Upstream reference: none. Behavior comes from RustFlow's own requirements
+(issue #32); no Airflow code was consulted.
+Builds on: RF-004 (executor: timeout, cancel, output capture), RF-005
+(leases), RF-111 (outputs), RF-113 (workers and pools).
+
+## Why
+
+Most tasks run as processes on standing workers (RF-113). A few need their
+own image, a large memory limit, a particular node, or stronger isolation.
+Those run as containers on a local engine or as pods on Kubernetes.
+
+## Pipeline fields
+
+| Key | Where | Type | Default | Meaning |
+|---|---|---|---|---|
+| `runtime` | task | `process` or `container` | `process` | how the task runs |
+| `image` | task | image reference | required for `container` | image to run |
+| `resources.cpu` | task | `"2"`, `"0.5"`, `"500m"` (1m to 1000 cores) | none | CPU limit (also the Kubernetes request) |
+| `resources.memory` | task | `"512Mi"`, `"4Gi"`, `"1G"` (1Mi to 16Ti) | none | memory limit (also the Kubernetes request) |
+| `node_selector` | task | mapping of label keys to values | none | Kubernetes node selector |
+| `labels` | task | mapping of label keys to values | none | labels on the container or pod |
+| `annotations` | task | mapping of keys to strings | none | Kubernetes pod annotations |
+
+`image`, `resources`, `node_selector`, `labels` and `annotations` are only
+accepted with `runtime: container`. `command` is the container's full
+command: it replaces the image's entrypoint. `env`, placeholders (RF-111),
+`timeout_seconds`, retries, `pool` and everything else work as for any task.
+
+```yaml
+tasks:
+  train:
+    runtime: container
+    image: registry.example.com/train:2.3
+    resources: { cpu: "4", memory: 16Gi }
+    node_selector: { node.kubernetes.io/instance-type: m6i.4xlarge }
+    annotations: { karpenter.sh/do-not-disrupt: "true" }
+    pool: heavy
+    timeout_seconds: 7200
+    command: [train, --date, "${params.date}"]
+```
+
+## Backends
+
+A runner (`serve`, `worker` or `run`) is given a backend:
+
+```
+rustflow worker --pool heavy --container-backend kubernetes --kube-namespace etl
+rustflow serve --pipelines dags --container-backend docker
+rustflow run p.yaml --container-backend podman --container-cli /usr/bin/podman
+```
+
+| Option | Values |
+|---|---|
+| `--container-backend` | `docker`, `podman`, `kubernetes` |
+| `--container-cli` | path of the engine's tool; `docker`, `podman` or `kubectl` by default (found on `PATH`) |
+| `--kube-namespace` | Kubernetes namespace, `default` by default (Kubernetes only) |
+
+A runner without a backend fails a container task at once with a message
+saying so. `serve --no-execute` takes no container options.
+
+RustFlow drives each engine through its own command-line tool, with the
+worker's credentials for it (for example the service account of the worker's
+pod, or `KUBECONFIG`). Only these variables of the worker's environment reach
+the tool: `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DOCKER_HOST`,
+`DOCKER_CONFIG`, `DOCKER_CONTEXT`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`,
+`CONTAINER_HOST`, `CONTAINERS_CONF`, `KUBECONFIG`.
+
+## Lifecycle
+
+The runner starts a container runner process (the hidden
+`rustflow __container-run`) in place of the task's command. It:
+
+1. removes any container or pod left by an earlier attempt of the same task
+   instance (found by the label `rustflow.task-key` / `rustflow.dev/task-key`,
+   a hash of run and task ID), so two attempts never run at once;
+2. creates the container (`docker run` / `podman run`, named
+   `rf-<attempt>-<key>`) or the pod (`kubectl create -f -`, restart policy
+   `Never`, container `task`);
+3. streams its output to the attempt's log (RF-007 capture, redaction and
+   size limits apply);
+4. waits for it to end and exits with its exit code, which the runner
+   records as for any process (retry policy, `allow_failure`, …);
+5. hands back its output (below) and removes the container or pod.
+
+A pod that cannot start (`ErrImagePull`, `ImagePullBackOff`,
+`InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, or
+a failed pod with no container status, such as an eviction) fails the
+attempt with exit code 125 and the reason in its log. Runner failures (the
+tool cannot be run, the pod cannot be created) also exit with 125.
+
+### Cancel, timeout and stop
+
+The runner stops a container task as any process: SIGTERM, then SIGKILL
+after the grace period (RF-004). The container runner catches SIGTERM and
+removes the container (`rm -f`) or deletes the pod (5 s grace) before it
+exits with 143. If the container runner itself is killed, the container or
+pod is removed by the next attempt of the task (step 1); until then it may
+keep running.
+
+Reattaching to a running container after the runner restarts is not done:
+a lost attempt follows RF-005 (retry if `idempotent`, else `needs_review`),
+and a retry first removes the old container.
+
+## Environment and secrets
+
+Only the task's own `env` and the `RUSTFLOW_*` variables (RF-111, RF-117) go
+into the container; the worker's `PATH`, `HOME` and the like do not.
+
+- Local engines get each variable as `--env NAME` with its value in the
+  tool's environment, so values never appear in a process listing.
+- On Kubernetes, values are written into the pod spec, sent to `kubectl` on
+  standard input. Anyone who can read pods in the namespace can read them;
+  use a namespace only RustFlow and its operators can read, or keep secrets
+  in Kubernetes and have the task read them (RF-116 will add references).
+
+## Output (RF-111)
+
+- Local engines: a directory next to the attempt's output file is mounted
+  at `/rustflow-output` (writable by any user ID, inside the runner's
+  private directory), `RUSTFLOW_OUTPUT_FILE` is
+  `/rustflow-output/output.json` inside the container, and the file is
+  copied back when the container ends.
+- Kubernetes: `RUSTFLOW_OUTPUT_FILE` is `/dev/termination-log`, and the
+  container's termination message becomes the output. Kubernetes keeps at
+  most 4096 bytes of it, so outputs on Kubernetes are limited to 4 KiB; a
+  longer one is cut and then fails JSON parsing.
+
+## Not in this change
+
+- Kubernetes Jobs, init containers, volumes, service accounts per task,
+  image pull secrets, GPU resources and tolerations.
+- Separate requests and limits.
+- A cap on how many pods a worker creates beyond its `--parallel` slots.
+- Talking to the engines' APIs directly instead of through their tools.

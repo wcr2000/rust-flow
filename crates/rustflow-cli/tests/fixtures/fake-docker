@@ -1,0 +1,51 @@
+#!/bin/sh
+# A stand-in for `docker` in RF-120 tests: logs every call (one line per
+# call, arguments separated by spaces) to $FAKE_LOG and runs the container's
+# entrypoint as a local process. Only the options the container runner uses
+# are understood.
+log="${FAKE_LOG:?}"
+printf '%s\n' "$*" >> "$log"
+cmd="$1"
+shift
+case "$cmd" in
+ps)
+    # Containers left by earlier attempts: $FAKE_STALE (space separated).
+    for id in ${FAKE_STALE:-}; do echo "$id"; done
+    exit 0
+    ;;
+rm)
+    exit 0
+    ;;
+run)
+    volume_host=""
+    entry=""
+    names=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+        --name|--label|--cpus|--memory) shift 2 ;;
+        --volume) volume_host="${2%%:*}"; shift 2 ;;
+        --env)
+            case "$2" in
+            *=*) export "${2%%=*}=${2#*=}" ;;
+            esac
+            names="$names ${2%%=*}"
+            shift 2
+            ;;
+        --entrypoint) entry="$2"; shift 2 ;;
+        *) break ;;
+        esac
+    done
+    shift # image
+    if [ -n "$volume_host" ]; then
+        RUSTFLOW_OUTPUT_FILE="$volume_host/output.json"
+        export RUSTFLOW_OUTPUT_FILE
+    fi
+    # Only variables named with --env reach the "container".
+    printf 'env-names:%s\n' "$names" >> "$log"
+    exec "$entry" "$@"
+    ;;
+*)
+    echo "fake-docker: unknown command $cmd" >&2
+    exit 64
+    ;;
+esac

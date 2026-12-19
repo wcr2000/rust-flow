@@ -6,13 +6,16 @@
 
 mod args;
 mod commands;
+mod container;
 
 use std::process::ExitCode;
 
+pub use container::{Backend, CONTAINER_RUN, container_run};
+
 pub use args::{
-    Command, DEFAULT_BIND, DEFAULT_WORKER_DRAIN_SECONDS, Execution, HELP, Invocation,
-    MAX_DRAIN_SECONDS, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS, UsageError, parse_args,
-    parse_invocation, resolve_state_dir,
+    Command, ContainerArgs, DEFAULT_BIND, DEFAULT_WORKER_DRAIN_SECONDS, Execution, HELP,
+    Invocation, MAX_DRAIN_SECONDS, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS, UsageError,
+    parse_args, parse_invocation, resolve_state_dir,
 };
 
 /// Hidden first argument that makes `rustflow` the task launcher: `rustflow
@@ -65,7 +68,14 @@ pub fn run(args: &[String]) -> ExitCode {
             key,
             parallel,
             state_dir,
-        } => commands::run(&file, &params, key.as_deref(), parallel, state_dir),
+        } => commands::run(
+            &file,
+            &params,
+            key.as_deref(),
+            parallel,
+            execution.container.as_ref(),
+            state_dir,
+        ),
         Command::Serve {
             pipelines,
             bind,
@@ -109,8 +119,9 @@ pub fn run(args: &[String]) -> ExitCode {
             parallel,
             pools,
             drain_seconds,
+            container,
             state_dir,
-        } => commands::worker(parallel, pools, drain_seconds, state_dir),
+        } => commands::worker(parallel, pools, drain_seconds, container, state_dir),
         Command::PruneHistory {
             older_than_days,
             dry_run,

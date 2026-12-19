@@ -299,6 +299,114 @@ pub struct TaskSpec {
     /// Worker pool that runs this task (RF-113); `None` means
     /// [`DEFAULT_POOL`].
     pub pool: Option<String>,
+    /// Run `command` in a container instead of as a process on the worker
+    /// (RF-120, `runtime: container`).
+    pub container: Option<ContainerSpec>,
+}
+
+/// How a `runtime: container` task runs (RF-120).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerSpec {
+    /// Image reference, for example `registry.example.com/etl:1.4`.
+    pub image: String,
+    /// CPU limit as written (`"2"`, `"0.5"`, `"500m"`).
+    pub cpu: Option<String>,
+    /// CPU limit in thousandths of a core.
+    pub cpu_millis: Option<u64>,
+    /// Memory limit as written (`"512Mi"`, `"4Gi"`, `"1G"`).
+    pub memory: Option<String>,
+    /// Memory limit in bytes.
+    pub memory_bytes: Option<u64>,
+    /// Kubernetes node selector (ignored by local engines).
+    pub node_selector: BTreeMap<String, String>,
+    /// Labels on the container or pod.
+    pub labels: BTreeMap<String, String>,
+    /// Kubernetes pod annotations (ignored by local engines).
+    pub annotations: BTreeMap<String, String>,
+}
+
+/// Parse a CPU quantity (`"2"`, `"0.5"`, `"250m"`) into thousandths of a
+/// core; `None` if malformed or outside 1m to 1000 cores (RF-120).
+pub fn parse_cpu(s: &str) -> Option<u64> {
+    let millis = if let Some(m) = s.strip_suffix('m') {
+        if m.is_empty() || !m.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        m.parse::<u64>().ok()?
+    } else {
+        let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+        if whole.is_empty() && frac.is_empty()
+            || !whole.bytes().all(|b| b.is_ascii_digit())
+            || !frac.bytes().all(|b| b.is_ascii_digit())
+            || frac.len() > 3
+        {
+            return None;
+        }
+        let w = if whole.is_empty() {
+            0
+        } else {
+            whole.parse::<u64>().ok()?
+        };
+        let f = format!("{frac:0<3}").parse::<u64>().ok()?;
+        w.checked_mul(1000)?.checked_add(f)?
+    };
+    (1..=1_000_000).contains(&millis).then_some(millis)
+}
+
+/// Parse a memory quantity (`"512Mi"`, `"4Gi"`, `"1G"`, `"1048576"`) into
+/// bytes; `None` if malformed or outside 1 MiB to 16 TiB (RF-120).
+pub fn parse_memory(s: &str) -> Option<u64> {
+    const UNITS: &[(&str, u64)] = &[
+        ("Ki", 1 << 10),
+        ("Mi", 1 << 20),
+        ("Gi", 1 << 30),
+        ("Ti", 1 << 40),
+        ("k", 1_000),
+        ("M", 1_000_000),
+        ("G", 1_000_000_000),
+        ("T", 1_000_000_000_000),
+    ];
+    let (digits, factor) = UNITS
+        .iter()
+        .find_map(|(suffix, f)| s.strip_suffix(suffix).map(|d| (d, *f)))
+        .unwrap_or((s, 1));
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let bytes = digits.parse::<u64>().ok()?.checked_mul(factor)?;
+    ((1 << 20)..=(1 << 44)).contains(&bytes).then_some(bytes)
+}
+
+/// Whether `s` is a valid label or node-selector key (RF-120): an optional
+/// DNS prefix and `/`, then 1 to 63 characters of `[A-Za-z0-9._-]` that
+/// start and end with a letter or digit.
+pub fn is_label_key(s: &str) -> bool {
+    let (prefix, name) = match s.rsplit_once('/') {
+        Some((p, n)) => (Some(p), n),
+        None => (None, s),
+    };
+    prefix.is_none_or(|p| {
+        !p.is_empty()
+            && p.len() <= 253
+            && p.split('.').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
+    }) && is_label_value(name)
+        && !name.is_empty()
+}
+
+/// Whether `s` is a valid label value (RF-120): empty, or 1 to 63
+/// characters of `[A-Za-z0-9._-]` starting and ending with a letter or digit.
+pub fn is_label_value(s: &str) -> bool {
+    s.is_empty()
+        || s.len() <= 63
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            && s.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            && s.as_bytes().last().is_some_and(u8::is_ascii_alphanumeric)
 }
 
 /// Pool of a task without `pool` (RF-113).
@@ -462,6 +570,21 @@ const TASK_FIELDS: &[&str] = &[
     "map",
     "produces",
     "pool",
+    "runtime",
+    "image",
+    "resources",
+    "node_selector",
+    "labels",
+    "annotations",
+];
+const RESOURCE_FIELDS: &[&str] = &["cpu", "memory"];
+/// Task fields that only `runtime: container` accepts (RF-120).
+const CONTAINER_FIELDS: &[&str] = &[
+    "image",
+    "resources",
+    "node_selector",
+    "labels",
+    "annotations",
 ];
 const MAP_FIELDS: &[&str] = &["over", "path", "max_copies"];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
@@ -1249,6 +1372,7 @@ impl Decoder {
                 None
             }
         };
+        let container = self.container(&f, path);
         let produces = match f.get("produces") {
             None => Some(Vec::new()),
             Some(v) => self.dataset_list(v, &join(path, "produces"), MAX_PRODUCES),
@@ -1279,7 +1403,203 @@ impl Decoder {
             map: map?,
             produces: produces?,
             pool: pool?,
+            container: container?,
         })
+    }
+
+    /// `runtime` and the container fields of a task (RF-120).
+    fn container(
+        &mut self,
+        f: &BTreeMap<&str, &Value>,
+        path: &str,
+    ) -> Option<Option<ContainerSpec>> {
+        let is_container = match f.get("runtime") {
+            None => false,
+            Some(Value::Str(s)) if s == "process" => false,
+            Some(Value::Str(s)) if s == "container" => true,
+            Some(Value::Str(s)) => {
+                self.push(
+                    K::InvalidValue,
+                    join(path, "runtime"),
+                    format!("unknown runtime `{s}`; expected `process` or `container`"),
+                );
+                return None;
+            }
+            Some(other) => {
+                self.wrong_type(&join(path, "runtime"), "`process` or `container`", other);
+                return None;
+            }
+        };
+        if !is_container {
+            let mut ok = true;
+            for key in CONTAINER_FIELDS {
+                if f.contains_key(*key) {
+                    self.push(
+                        K::InvalidValue,
+                        join(path, key),
+                        format!("`{key}` needs `runtime: container`"),
+                    );
+                    ok = false;
+                }
+            }
+            return ok.then_some(None);
+        }
+        let errors_before = self.diags.len();
+        let image = self.required(f, path, "image").and_then(|v| match v {
+            Value::Str(s)
+                if !s.is_empty()
+                    && s.len() <= 512
+                    && !s.starts_with('-')
+                    && s.bytes().all(|b| b.is_ascii_graphic()) =>
+            {
+                Some(s.clone())
+            }
+            Value::Str(s) => {
+                self.push(
+                    K::InvalidValue,
+                    join(path, "image"),
+                    format!("`{s}` is not a valid image reference"),
+                );
+                None
+            }
+            other => {
+                self.wrong_type(&join(path, "image"), "an image reference", other);
+                None
+            }
+        });
+        let (mut cpu, mut memory) = (None, None);
+        if let Some(v) = f.get("resources") {
+            let rp = join(path, "resources");
+            match v {
+                Value::Map(entries) => {
+                    let rf = self.fields(entries, &rp, RESOURCE_FIELDS);
+                    cpu = self.quantity(
+                        rf.get("cpu").copied(),
+                        &join(&rp, "cpu"),
+                        parse_cpu,
+                        "a CPU amount such as \"2\", \"0.5\" or \"500m\" (1m to 1000)",
+                    );
+                    memory = self.quantity(
+                        rf.get("memory").copied(),
+                        &join(&rp, "memory"),
+                        parse_memory,
+                        "a memory amount such as \"512Mi\" or \"4Gi\" (1Mi to 16Ti)",
+                    );
+                }
+                other => self.wrong_type(&rp, "a mapping with `cpu` and `memory`", other),
+            }
+        }
+        let node_selector = self.string_map(
+            f.get("node_selector").copied(),
+            &join(path, "node_selector"),
+            true,
+        );
+        let labels = self.string_map(f.get("labels").copied(), &join(path, "labels"), true);
+        let annotations = self.string_map(
+            f.get("annotations").copied(),
+            &join(path, "annotations"),
+            false,
+        );
+        if self.diags.len() != errors_before {
+            return None;
+        }
+        Some(Some(ContainerSpec {
+            image: image?,
+            cpu_millis: cpu.as_ref().map(|(_, n)| *n),
+            cpu: cpu.map(|(s, _)| s),
+            memory_bytes: memory.as_ref().map(|(_, n)| *n),
+            memory: memory.map(|(s, _)| s),
+            node_selector: node_selector?,
+            labels: labels?,
+            annotations: annotations?,
+        }))
+    }
+
+    /// An optional quantity written as a string (or a plain number).
+    fn quantity(
+        &mut self,
+        v: Option<&Value>,
+        path: &str,
+        parse: fn(&str) -> Option<u64>,
+        what: &str,
+    ) -> Option<(String, u64)> {
+        let text = match v? {
+            Value::Str(s) => s.clone(),
+            Value::Int(n) => n.to_string(),
+            Value::Float(x) => x.to_string(),
+            other => {
+                self.wrong_type(path, what, other);
+                return None;
+            }
+        };
+        match parse(&text) {
+            Some(n) => Some((text, n)),
+            None => {
+                self.push(K::InvalidValue, path, format!("`{text}` is not {what}"));
+                None
+            }
+        }
+    }
+
+    /// A mapping of label-style keys to string values; with
+    /// `label_values`, values must be valid label values too.
+    fn string_map(
+        &mut self,
+        v: Option<&Value>,
+        path: &str,
+        label_values: bool,
+    ) -> Option<BTreeMap<String, String>> {
+        let Some(v) = v else {
+            return Some(BTreeMap::new());
+        };
+        let Value::Map(entries) = v else {
+            self.wrong_type(path, "a mapping of names to strings", v);
+            return None;
+        };
+        let mut out = BTreeMap::new();
+        let mut ok = true;
+        if entries.len() > 64 {
+            self.push(
+                K::InvalidValue,
+                path,
+                "at most 64 entries are allowed".into(),
+            );
+            ok = false;
+        }
+        for (key, value) in entries {
+            let p = join(path, key);
+            if !is_label_key(key) {
+                self.push(K::InvalidValue, &p, format!("`{key}` is not a valid key"));
+                ok = false;
+                continue;
+            }
+            match value {
+                Value::Str(s) if label_values && !is_label_value(s) => {
+                    self.push(
+                        K::InvalidValue,
+                        &p,
+                        format!("`{s}` is not a valid label value ([A-Za-z0-9._-], at most 63 characters)"),
+                    );
+                    ok = false;
+                }
+                Value::Str(s) if s.len() > 4096 || s.contains('\0') => {
+                    self.push(
+                        K::InvalidValue,
+                        &p,
+                        "must be at most 4096 characters without NUL".into(),
+                    );
+                    ok = false;
+                }
+                Value::Str(s) => {
+                    out.insert(key.clone(), s.clone());
+                }
+                other => {
+                    self.wrong_type(&p, "a string", other);
+                    ok = false;
+                }
+            }
+        }
+        ok.then_some(out)
     }
 
     fn map(&mut self, v: &Value, path: &str) -> Option<MapSpec> {
