@@ -7,6 +7,7 @@
 mod args;
 mod commands;
 mod container;
+mod log;
 
 use std::process::ExitCode;
 

@@ -11,6 +11,7 @@ mod db;
 mod error;
 mod leader;
 mod logs;
+mod metrics;
 mod migrations;
 mod pg_schema;
 mod schedule;
@@ -29,6 +30,7 @@ pub use leader::Leadership;
 pub use logs::{
     HistoryReport, LOG_CHUNK_BYTES, LogChunk, LogStream, PruneReport, RETENTION_MARKER,
 };
+pub use metrics::MetricsSnapshot;
 pub use migrations::LATEST_SCHEMA_VERSION;
 pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 

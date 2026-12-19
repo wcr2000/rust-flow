@@ -23,6 +23,7 @@ use rustflow_scheduler::{
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
 use crate::args::{ContainerArgs, Execution, resolve_state_dir};
+use crate::log::{notice, say};
 
 /// Exit code: the operation ran but did not succeed.
 pub(crate) const FAILED: u8 = 1;
@@ -76,7 +77,7 @@ fn launcher() -> Vec<std::ffi::OsString> {
     match std::env::current_exe() {
         Ok(exe) => vec![exe.into_os_string(), crate::EXEC_TASK.into()],
         Err(e) => {
-            eprintln!(
+            notice!(
                 "warning: cannot locate the rustflow binary ({e}); tasks start with \
                  SIGINT and SIGTERM blocked and are stopped only by SIGKILL"
             );
@@ -203,7 +204,7 @@ fn shutdown_on_signal() -> Result<Arc<AtomicBool>, Failure> {
                 if let Ok(sig) = set.wait()
                     && raised.swap(true, Ordering::SeqCst)
                 {
-                    eprintln!("second signal: exiting without waiting for tasks");
+                    notice!("second signal: exiting without waiting for tasks");
                     std::process::exit(128 + sig as i32);
                 }
             }
@@ -244,9 +245,7 @@ fn container_config(args: Option<&ContainerArgs>) -> Option<ContainerConfig> {
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => {
-            eprintln!(
-                "warning: cannot locate the rustflow binary ({e}); container tasks will fail"
-            );
+            notice!("warning: cannot locate the rustflow binary ({e}); container tasks will fail");
             return None;
         }
     };
@@ -277,19 +276,19 @@ fn drain(runner: &mut Runner, store: &mut Store, seconds: u32) {
     if seconds == 0 || runner.active() == 0 {
         return;
     }
-    eprintln!(
+    notice!(
         "draining: waiting up to {seconds}s for {}",
         plural(runner.active(), "running task")
     );
     let deadline = std::time::Instant::now() + Duration::from_secs(u64::from(seconds));
     while runner.active() > 0 && std::time::Instant::now() < deadline {
         if let Err(e) = runner.step(store, now()) {
-            eprintln!("step failed, retrying: {e}");
+            notice!("step failed, retrying: {e}");
         }
         std::thread::sleep(SERVE_STEP);
     }
     if runner.active() == 0 {
-        eprintln!("drained");
+        notice!("drained");
     }
 }
 
@@ -300,6 +299,7 @@ pub(crate) fn worker(
     container: Option<ContainerArgs>,
     state_flag: Option<PathBuf>,
 ) -> Outcome {
+    crate::log::configure().map_err(config)?;
     let stop = shutdown_on_signal()?;
     // `serve` creates the store; a worker started at the same time waits.
     // (A PostgreSQL store is created by whichever opens it first.)
@@ -310,7 +310,7 @@ pub(crate) fn worker(
             return Ok(ExitCode::SUCCESS);
         }
         if !said {
-            eprintln!(
+            notice!(
                 "waiting for the store at {} (start `rustflow serve`)",
                 db.display()
             );
@@ -339,20 +339,20 @@ pub(crate) fn worker(
     } else {
         format!("pools {}", pools.join(", "))
     };
-    println!("worker {id} ready ({pools})");
+    say!("worker {id} ready ({pools})");
     let _ = io::stdout().flush();
     while !stop.load(Ordering::SeqCst) {
         if let Err(e) = runner.step(&mut store, now()) {
-            eprintln!("step failed, retrying: {e}");
+            notice!("step failed, retrying: {e}");
         }
         std::thread::sleep(SERVE_STEP);
     }
-    eprintln!("stopping worker {id}");
+    notice!("stopping worker {id}");
     drain(&mut runner, &mut store, drain_seconds);
     match runner.shutdown(&mut store, now()) {
         Ok(0) => {}
-        Ok(n) => eprintln!("stopped {}", plural(n, "task")),
-        Err(e) => eprintln!("recording stopped tasks failed, retrying: {e}"),
+        Ok(n) => notice!("stopped {}", plural(n, "task")),
+        Err(e) => notice!("recording stopped tasks failed, retrying: {e}"),
     }
     if flush_results(&mut runner, &mut store) {
         Ok(ExitCode::SUCCESS)
@@ -396,7 +396,7 @@ pub(crate) fn validate(files: &[PathBuf]) -> Outcome {
     let mut all_ok = true;
     for f in files {
         match load_file(f) {
-            Ok((_, spec)) => println!(
+            Ok((_, spec)) => say!(
                 "ok: {}: {} ({})",
                 f.display(),
                 spec.name,
@@ -404,7 +404,7 @@ pub(crate) fn validate(files: &[PathBuf]) -> Outcome {
             ),
             Err(msg) => {
                 all_ok = false;
-                eprintln!("{msg}");
+                notice!("{msg}");
             }
         }
     }
@@ -419,11 +419,11 @@ pub(crate) fn validate(files: &[PathBuf]) -> Outcome {
 
 fn print_step(report: &StepReport) {
     for s in &report.started {
-        println!("{} running (attempt {})", s.task_id, s.number);
+        say!("{} running (attempt {})", s.task_id, s.number);
     }
     for f in &report.finished {
         if let Some(state) = f.task_state {
-            println!("{} {}", f.task_id, state.as_str());
+            say!("{} {}", f.task_id, state.as_str());
         }
     }
 }
@@ -452,7 +452,7 @@ pub(crate) fn run(
                 e => failed(format!("cannot create the run: {e}")),
             })?;
     let run_id = created.run_id().to_owned();
-    println!("run {run_id}");
+    say!("run {run_id}");
     let mut runner = Runner::new(RunnerConfig {
         worker_id: format!("cli-{}", std::process::id()),
         parallel: parallel.unwrap_or_else(default_parallel),
@@ -470,7 +470,7 @@ pub(crate) fn run(
             let stopped = runner
                 .shutdown(&mut store, now())
                 .map_err(|e| failed(format!("stopping tasks: {e}")))?;
-            eprintln!("interrupted; stopped {}", plural(stopped, "task"));
+            notice!("interrupted; stopped {}", plural(stopped, "task"));
             // A run that never started (RF-115) would otherwise wait in the
             // queue and hold up later runs of the pipeline: cancel it.
             if store
@@ -482,7 +482,7 @@ pub(crate) fn run(
                 store
                     .request_cancel(&run_id, now())
                     .map_err(|e| failed(format!("canceling the queued run: {e}")))?;
-                eprintln!("run {run_id} had not started; canceled it");
+                notice!("run {run_id} had not started; canceled it");
             }
             tick(&mut store, now()).map_err(|e| failed(format!("recording the stop: {e}")))?;
             break;
@@ -495,14 +495,14 @@ pub(crate) fn run(
                 {
                     let text = reason.to_string();
                     if waiting_said.as_deref() != Some(text.as_str()) {
-                        eprintln!("run {run_id} is waiting to start: {text}");
+                        notice!("run {run_id} is waiting to start: {text}");
                         waiting_said = Some(text);
                     }
                 }
             }
             Err(e) => {
                 failures += 1;
-                eprintln!("step failed, retrying: {e}");
+                notice!("step failed, retrying: {e}");
                 if failures >= MAX_STEP_FAILURES {
                     let _ = runner.shutdown(&mut store, now());
                     return Err(failed(format!(
@@ -517,7 +517,7 @@ pub(crate) fn run(
             Ok(state) => state.map(|r| r.state),
             Err(e) => {
                 failures += 1;
-                eprintln!("reading run {run_id} failed, retrying: {e}");
+                notice!("reading run {run_id} failed, retrying: {e}");
                 if failures >= MAX_STEP_FAILURES {
                     let _ = runner.shutdown(&mut store, now());
                     return Err(failed(format!(
@@ -546,7 +546,7 @@ pub(crate) fn run(
         .run(&run_id)
         .map_err(|e| failed(format!("reading run {run_id}: {e}")))?
         .ok_or_else(|| failed(format!("run {run_id} disappeared")))?;
-    println!("run {run_id} {}", run.state.as_str());
+    say!("run {run_id} {}", run.state.as_str());
     Ok(if run.state == RunState::Succeeded && !interrupted {
         ExitCode::SUCCESS
     } else {
@@ -623,7 +623,7 @@ pub(crate) fn cancel(run_id: &str, state_flag: Option<PathBuf>) -> Outcome {
         .request_cancel(run_id, now())
         .map_err(|e| failed(format!("cannot cancel run {run_id}: {e}")))?;
     if changed {
-        println!("cancel requested for run {run_id}");
+        say!("cancel requested for run {run_id}");
         Ok(ExitCode::SUCCESS)
     } else {
         Err(failed(format!("run {run_id} has already finished")))
@@ -782,7 +782,7 @@ fn prune_history_all(
             Ok(r) => add(&mut total, r),
             Err(e) => {
                 if total.runs > 0 {
-                    println!("{}", history_line(total, false));
+                    say!("{}", history_line(total, false));
                 }
                 return Err(e);
             }
@@ -794,7 +794,7 @@ pub(crate) fn prune_history(days: u32, dry_run: bool, state_flag: Option<PathBuf
     let mut store = open_existing_store(state_flag)?;
     let report = prune_history_all(&mut store, days, dry_run, now())
         .map_err(|e| failed(format!("deleting old runs failed: {e}")))?;
-    println!("{}", history_line(report, dry_run));
+    say!("{}", history_line(report, dry_run));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -802,7 +802,7 @@ pub(crate) fn prune_logs(days: u32, state_flag: Option<PathBuf>) -> Outcome {
     let mut store = open_existing_store(state_flag)?;
     let report = prune(&mut store, days, now())
         .map_err(|e| failed(format!("removing old output failed: {e}")))?;
-    println!("{}", prune_line(report));
+    say!("{}", prune_line(report));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -871,7 +871,7 @@ pub(crate) fn export(run_id: &str, out: &Path, state_flag: Option<PathBuf>) -> O
         let _ = fs::remove_dir_all(&root);
         return Err(failure);
     }
-    println!("{}", root.display());
+    say!("{}", root.display());
     Ok(ExitCode::SUCCESS)
 }
 
@@ -944,7 +944,7 @@ fn load_dir(dir: &Path) -> Result<BTreeMap<String, String>, Failure> {
         match load_file(&f) {
             Ok((text, spec)) => {
                 if let Some(first) = origin.get(&spec.name) {
-                    eprintln!(
+                    notice!(
                         "skipping {}: pipeline `{}` is already loaded from {}",
                         f.display(),
                         spec.name,
@@ -952,11 +952,11 @@ fn load_dir(dir: &Path) -> Result<BTreeMap<String, String>, Failure> {
                     );
                     continue;
                 }
-                eprintln!("loaded {}: {}", f.display(), spec.name);
+                notice!("loaded {}: {}", f.display(), spec.name);
                 origin.insert(spec.name.clone(), f);
                 loaded.insert(spec.name, text);
             }
-            Err(msg) => eprintln!("skipping {msg}"),
+            Err(msg) => notice!("skipping {msg}"),
         }
     }
     Ok(loaded)
@@ -979,7 +979,7 @@ fn read_token_file(path: &Path) -> io::Result<String> {
         ));
     }
     if meta.permissions().mode() & 0o077 != 0 {
-        eprintln!(
+        notice!(
             "warning: {} can be read by other users; chmod 600 it",
             path.display()
         );
@@ -1051,16 +1051,17 @@ pub(crate) fn serve(
         execution,
     } = opts;
     check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
+    crate::log::configure().map_err(config)?;
     let stop = shutdown_on_signal()?;
     let (dir, mut store) = open_store(state_flag, "scheduler")?;
     let (token, source) = load_token(token_file, &dir)?;
     let workflows = load_dir(pipelines)?;
     for (name, text) in &workflows {
         if let Err(e) = register_schedule(&mut store, text, now()) {
-            eprintln!("cannot register the schedule of {name}: {e}");
+            notice!("cannot register the schedule of {name}: {e}");
         }
         if let Err(e) = register_dataset_trigger(&mut store, text, now()) {
-            eprintln!("cannot register the dataset trigger of {name}: {e}");
+            notice!("cannot register the dataset trigger of {name}: {e}");
         }
     }
     // A dataset trigger whose pipeline is not loaded (file removed, or it
@@ -1069,7 +1070,7 @@ pub(crate) fn serve(
     let loaded: std::collections::BTreeSet<String> = workflows.keys().cloned().collect();
     if let Ok(all) = store.consumers() {
         for c in all.iter().filter(|c| !loaded.contains(&c.workflow)) {
-            eprintln!(
+            notice!(
                 "dataset trigger of {} is ignored: its pipeline is not loaded",
                 c.workflow
             );
@@ -1086,9 +1087,9 @@ pub(crate) fn serve(
         }
     })?;
     let addr = server.local_addr();
-    eprintln!("API token: {source}");
-    println!("listening on {addr}");
-    println!("dashboard at http://{addr}/ui/");
+    notice!("API token: {source}");
+    say!("listening on {addr}");
+    say!("dashboard at http://{addr}/ui/");
     let _ = io::stdout().flush();
 
     let stop_api = Arc::new(AtomicBool::new(false));
@@ -1111,7 +1112,7 @@ pub(crate) fn serve(
         // Schedules, triggers, ticks and the API only; standing workers
         // start the tasks (RF-113).
         runner.drain();
-        println!("not running tasks: start `rustflow worker` with the same state directory");
+        say!("not running tasks: start `rustflow worker` with the same state directory");
     }
     let mut retention_state = RetentionState::default();
     let mut dataset_errors: HashMap<String, String> = HashMap::new();
@@ -1137,11 +1138,11 @@ pub(crate) fn serve(
         runner.set_tick(leading);
         let t = now();
         if let Err(e) = runner.step(&mut store, t) {
-            eprintln!("step failed, retrying: {e}");
+            notice!("step failed, retrying: {e}");
         }
         std::thread::sleep(SERVE_STEP);
     }
-    eprintln!("shutting down");
+    notice!("shutting down");
     // Hand the scheduler role over first: a standby takes it within its
     // poll interval while this process drains its tasks.
     runner.set_tick(false);
@@ -1151,11 +1152,11 @@ pub(crate) fn serve(
     stop_api.store(true, Ordering::SeqCst);
     drain(&mut runner, &mut store, execution.drain_seconds);
     match runner.shutdown(&mut store, now()) {
-        Ok(n) => eprintln!("stopped {}", plural(n, "task")),
-        Err(e) => eprintln!("recording stopped tasks failed, retrying: {e}"),
+        Ok(n) => notice!("stopped {}", plural(n, "task")),
+        Err(e) => notice!("recording stopped tasks failed, retrying: {e}"),
     }
     if !flush_results(&mut runner, &mut store) {
-        eprintln!(
+        notice!(
             "{} could not be recorded; their leases expire and the leading serve recovers them",
             plural(runner.active(), "result")
         );
@@ -1163,7 +1164,7 @@ pub(crate) fn serve(
     // Let runs follow their stopped tasks now rather than at the next start
     // (harmless if another serve leads: every tick step is compare-and-set).
     if let Err(e) = tick(&mut store, now()) {
-        eprintln!("recording the stop failed: {e}");
+        notice!("recording the stop failed: {e}");
     }
     let _ = api.join();
     Ok(ExitCode::SUCCESS)
@@ -1229,13 +1230,13 @@ impl Lead {
             Ok(won) => won,
             Err(e) => {
                 if self.leading {
-                    eprintln!("cannot renew the scheduler lease, pausing scheduling: {e}");
+                    notice!("cannot renew the scheduler lease, pausing scheduling: {e}");
                 }
                 false
             }
         };
         if won && !self.leading {
-            println!("scheduling: this serve ({}) leads", self.holder);
+            say!("scheduling: this serve ({}) leads", self.holder);
             self.reported = None;
             let _ = io::stdout().flush();
         } else if !won {
@@ -1246,7 +1247,7 @@ impl Lead {
                 .map(|l| l.holder)
                 .filter(|h| *h != self.holder);
             if other.is_some() && other != self.reported {
-                println!(
+                say!(
                     "standby: {} schedules; this serve takes over if it stops",
                     other.as_deref().unwrap_or("?")
                 );
@@ -1263,7 +1264,7 @@ impl Lead {
     /// Give the role up (only if this process holds it; the store checks).
     fn release(&mut self, store: &mut Store) {
         if let Err(e) = store.release_leadership(SCHEDULER_ROLE, &self.holder) {
-            eprintln!("cannot release the scheduler lease (it runs out by itself): {e}");
+            notice!("cannot release the scheduler lease (it runs out by itself): {e}");
         }
         self.leading = false;
     }
@@ -1308,14 +1309,14 @@ fn schedule_pass(
                     if !*history_backlog {
                         match store.prune_dataset_events(cutoff(days, t), false) {
                             Ok(n) => r.dataset_events = n,
-                            Err(e) => eprintln!("deleting old dataset events failed: {e}"),
+                            Err(e) => notice!("deleting old dataset events failed: {e}"),
                         }
                     }
                     add(history_total, r);
                     if !*history_backlog
                         && (first || history_total.runs > 0 || history_total.dataset_events > 0)
                     {
-                        println!("{}", history_line(*history_total, false));
+                        say!("{}", history_line(*history_total, false));
                         let _ = io::stdout().flush();
                     }
                     if !*history_backlog {
@@ -1325,11 +1326,11 @@ fn schedule_pass(
                 Err(e) => {
                     *history_backlog = false;
                     if history_total.runs > 0 {
-                        println!("{}", history_line(*history_total, false));
+                        say!("{}", history_line(*history_total, false));
                         let _ = io::stdout().flush();
                     }
                     *history_total = HistoryReport::default();
-                    eprintln!("deleting old runs failed: {e}");
+                    notice!("deleting old runs failed: {e}");
                 }
             }
         }
@@ -1346,13 +1347,13 @@ fn schedule_pass(
                 Ok((r, more)) => {
                     *log_backlog = more;
                     if first || r.attempts > 0 {
-                        println!("{}", prune_line(r));
+                        say!("{}", prune_line(r));
                         let _ = io::stdout().flush();
                     }
                 }
                 Err(e) => {
                     *log_backlog = false;
-                    eprintln!("removing old output failed: {e}");
+                    notice!("removing old output failed: {e}");
                 }
             }
         }
@@ -1361,7 +1362,7 @@ fn schedule_pass(
         }
         let t = now();
         if let Err(e) = evaluate_schedules(store, t) {
-            eprintln!("schedule evaluation failed: {e}");
+            notice!("schedule evaluation failed: {e}");
         }
         if !lead.check(store) {
             return;
@@ -1373,12 +1374,12 @@ fn schedule_pass(
                 let now_failing: HashMap<String, String> = r.skipped.into_iter().collect();
                 for (workflow, why) in &now_failing {
                     if dataset_errors.get(workflow) != Some(why) {
-                        eprintln!("dataset trigger of {workflow} skipped: {why}");
+                        notice!("dataset trigger of {workflow} skipped: {why}");
                     }
                 }
                 *dataset_errors = now_failing;
             }
-            Err(e) => eprintln!("dataset trigger evaluation failed: {e}"),
+            Err(e) => notice!("dataset trigger evaluation failed: {e}"),
         }
     }
 }
