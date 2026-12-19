@@ -340,7 +340,7 @@ impl Store {
         }
         let mut created = Vec::with_capacity(runs.len());
         for run in runs {
-            match create_run_in(&tx, &self.actor, run, now) {
+            match create_run_in(&tx, &self.actor, run, None, now) {
                 Ok(c) => created.push(c),
                 Err(StoreError::Conflict(message)) => {
                     let taken: Option<(String, String)> = tx

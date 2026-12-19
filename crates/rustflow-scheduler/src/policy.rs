@@ -34,6 +34,9 @@ pub enum AttemptEnd {
     LeaseExpired,
     /// The process ran but its outcome is unknown.
     Unknown(String),
+    /// The process exited with 0 but its output (RF-111) was refused:
+    /// too large or not JSON. Decided like a failure.
+    BadOutput(String),
 }
 
 impl From<&ProcessEnd> for AttemptEnd {
@@ -157,6 +160,7 @@ pub fn decide(
             Some("lease expired without a result".to_owned()),
         ),
         AttemptEnd::Unknown(m) => (AttemptState::Lost, None, Some(m.clone())),
+        AttemptEnd::BadOutput(m) => (AttemptState::Failed, Some(0), Some(m.clone())),
     };
     let (task_state, eligible_at) = match attempt_state {
         AttemptState::Succeeded => (TaskState::Succeeded, None),

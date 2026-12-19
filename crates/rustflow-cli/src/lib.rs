@@ -58,10 +58,11 @@ pub fn run(args: &[String]) -> ExitCode {
         Command::Validate { files } => commands::validate(&files),
         Command::Run {
             file,
+            params,
             key,
             parallel,
             state_dir,
-        } => commands::run(&file, key.as_deref(), parallel, state_dir),
+        } => commands::run(&file, &params, key.as_deref(), parallel, state_dir),
         Command::Serve {
             pipelines,
             bind,

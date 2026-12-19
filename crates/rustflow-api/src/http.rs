@@ -8,7 +8,8 @@ pub const MAX_HEAD_BYTES: usize = 16 * 1024;
 /// Largest accepted request body, in bytes.
 pub const MAX_BODY_BYTES: u64 = 1024 * 1024;
 
-/// A parsed request. The body is read and discarded, because no endpoint
+/// A parsed request. The body (at most 1 MiB) is kept for endpoints that
+/// take one; no other endpoint reads it.
 /// uses one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -18,6 +19,8 @@ pub struct Request {
     pub target: String,
     /// Headers in the order sent, values with surrounding whitespace removed.
     pub headers: Vec<(String, String)>,
+    /// The body, as sent (empty if there is none).
+    pub body: Vec<u8>,
 }
 
 impl Request {
@@ -137,9 +140,9 @@ pub fn parse_request<R: Read>(input: &mut R) -> Result<Request, ParseError> {
         }
         headers.push((name.to_owned(), value.to_owned()));
     }
+    let mut body = Vec::new();
     if let Some(n) = length {
-        let copied =
-            io::copy(&mut input.by_ref().take(n), &mut io::sink()).map_err(ParseError::Io)?;
+        let copied = io::copy(&mut input.by_ref().take(n), &mut body).map_err(ParseError::Io)?;
         if copied != n {
             return Err(ParseError::Malformed(
                 "request body is shorter than Content-Length",
@@ -150,6 +153,7 @@ pub fn parse_request<R: Read>(input: &mut R) -> Result<Request, ParseError> {
         method: method.to_owned(),
         target: target.to_owned(),
         headers,
+        body,
     })
 }
 

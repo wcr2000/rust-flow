@@ -42,6 +42,7 @@ fn req(method: &str, target: &str, auth: bool) -> Request {
         method: method.to_owned(),
         target: target.to_owned(),
         headers,
+        body: Vec::new(),
     }
 }
 

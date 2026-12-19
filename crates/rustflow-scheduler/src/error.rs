@@ -24,6 +24,8 @@ pub enum SchedulerError {
     Timezone(TzError),
     /// A manual-run token has characters or a length that are not allowed.
     InvalidToken(String),
+    /// Run parameters do not match the pipeline's declarations (RF-119).
+    InvalidParams(String),
     /// A run's stored snapshot could not be used.
     Snapshot {
         /// Run ID.
@@ -44,6 +46,7 @@ impl fmt::Display for SchedulerError {
                 f,
                 "invalid run token {t:?}: use 1-128 characters from A-Z a-z 0-9 . _ : -"
             ),
+            Self::InvalidParams(why) => write!(f, "invalid run parameters: {why}"),
             Self::Snapshot { run_id, message } => {
                 write!(f, "snapshot of run {run_id}: {message}")
             }
@@ -58,7 +61,7 @@ impl std::error::Error for SchedulerError {
             Self::Pipeline(d) => Some(d),
             Self::Cron(e) => Some(e),
             Self::Timezone(e) => Some(e),
-            Self::InvalidToken(_) | Self::Snapshot { .. } => None,
+            Self::InvalidToken(_) | Self::InvalidParams(_) | Self::Snapshot { .. } => None,
         }
     }
 }

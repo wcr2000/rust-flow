@@ -16,8 +16,8 @@ use rustflow_api::{ApiState, Server, Token, check_bind, run_export_json};
 use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
-    Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run, evaluate_schedules,
-    register_schedule, tick,
+    ParamInput, Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run_with_params,
+    evaluate_schedules, register_schedule, tick,
 };
 use rustflow_storage::{AttemptRecord, PruneReport, Store, StoreError};
 
@@ -221,6 +221,7 @@ fn print_step(report: &StepReport) {
 
 pub(crate) fn run(
     file: &Path,
+    params: &[(String, String)],
     key: Option<&str>,
     parallel: Option<usize>,
     state_flag: Option<PathBuf>,
@@ -231,12 +232,15 @@ pub(crate) fn run(
     }
     let stop = shutdown_on_signal()?;
     let (_, mut store) = open_store(state_flag, "cli")?;
-    let created = create_manual_run(&mut store, &text, key, now()).map_err(|e| match e {
-        SchedulerError::InvalidToken(_) => {
-            config("--key must be 1-128 characters of [A-Za-z0-9._:-]")
-        }
-        e => failed(format!("cannot create the run: {e}")),
-    })?;
+    let created =
+        create_manual_run_with_params(&mut store, &text, key, ParamInput::Text(params), now())
+            .map_err(|e| match e {
+                SchedulerError::InvalidToken(_) => {
+                    config("--key must be 1-128 characters of [A-Za-z0-9._:-]")
+                }
+                SchedulerError::InvalidParams(why) => config(format!("--param: {why}")),
+                e => failed(format!("cannot create the run: {e}")),
+            })?;
     let run_id = created.run_id().to_owned();
     println!("run {run_id}");
     let mut runner = Runner::new(RunnerConfig {
