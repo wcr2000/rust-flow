@@ -433,6 +433,56 @@ impl Store {
         Self::init(Conn::postgres(config)?)
     }
 
+    /// Open the SQLite file at `path` to read it only: no migration, no
+    /// journal-mode change, and no file created; `None` if there is no
+    /// file. When no other process has the file open (no `-wal` or `-shm`
+    /// file next to it), it is opened as immutable, so not even those are
+    /// created. See [`Store::raw_schema_version`].
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Option<Self>> {
+        let path = path.as_ref();
+        let exists = path
+            .try_exists()
+            .map_err(|e| StoreError::Corrupt(format!("cannot look at {}: {e}", path.display())))?;
+        if !exists {
+            return Ok(None);
+        }
+        let sidecar = |ext: &str| {
+            let mut p = path.as_os_str().to_owned();
+            p.push(ext);
+            std::path::PathBuf::from(p).exists()
+        };
+        let in_use = sidecar("-wal") || sidecar("-shm");
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | rusqlite::OpenFlags::SQLITE_OPEN_URI;
+        let uri = format!(
+            "file:{}{}",
+            uri_path(path),
+            if in_use { "" } else { "?immutable=1" }
+        );
+        let raw = rusqlite::Connection::open_with_flags(uri, flags)?;
+        raw.busy_timeout(BUSY_TIMEOUT)?;
+        Ok(Some(Self {
+            conn: Conn::sqlite(raw),
+            actor: "cli".to_owned(),
+        }))
+    }
+
+    /// Connect to a PostgreSQL database to read it only: no migration.
+    pub fn open_postgres_read_only(url: &str) -> Result<Self> {
+        let config = rustflow_pg::Config::parse(url).map_err(DbError::from)?;
+        Ok(Self {
+            conn: Conn::postgres(config)?,
+            actor: "cli".to_owned(),
+        })
+    }
+
+    /// The highest applied migration, as stored: 0 when RustFlow's tables
+    /// are not there, and possibly newer than [`LATEST_SCHEMA_VERSION`].
+    pub fn raw_schema_version(&self) -> Result<i64> {
+        read_schema_version(&self.conn)
+    }
+
     /// Whether this store talks to PostgreSQL rather than a SQLite file.
     pub fn is_postgres(&self) -> bool {
         self.conn.engine() == Engine::Postgres
@@ -1626,6 +1676,20 @@ fn attempt_from_row(r: &Row<'_>) -> db::Result<AttemptRecord> {
         exit_code: r.get(10)?,
         error: r.get(11)?,
     })
+}
+
+/// `path` for a `file:` URI: every byte but letters, digits and `/._-~`
+/// percent-encoded.
+fn uri_path(path: &Path) -> String {
+    let mut out = String::new();
+    for b in path.as_os_str().as_encoded_bytes() {
+        if b.is_ascii_alphanumeric() || b"/._-~".contains(b) {
+            out.push(char::from(*b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Highest version in `schema_migrations`, or 0 if the table does not exist.

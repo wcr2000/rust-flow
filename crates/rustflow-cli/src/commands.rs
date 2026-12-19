@@ -610,6 +610,85 @@ pub(crate) fn status(
     Ok(ExitCode::SUCCESS)
 }
 
+/// `db status` and `db upgrade` (RF-132).
+pub(crate) fn db(upgrade: bool, state_flag: Option<PathBuf>) -> Outcome {
+    let latest = i64::from(rustflow_storage::LATEST_SCHEMA_VERSION);
+    let url = database_url();
+    let file = state_dir(state_flag.clone()).join(DB_FILE);
+    let place = if url.is_some() {
+        "PostgreSQL (RUSTFLOW_DATABASE_URL)".to_owned()
+    } else {
+        file.display().to_string()
+    };
+    // Read only: nothing is migrated, created or changed.
+    let reader = match &url {
+        Some(u) => Some(Store::open_postgres_read_only(u).map_err(|e| {
+            failed(format!(
+                "cannot read the PostgreSQL store from RUSTFLOW_DATABASE_URL: {e}"
+            ))
+        })?),
+        None => Store::open_read_only(&file)
+            .map_err(|e| failed(format!("cannot read the store {place}: {e}")))?,
+    };
+    let version = match &reader {
+        Some(r) => r
+            .raw_schema_version()
+            .map_err(|e| failed(format!("cannot read the store {place}: {e}")))?,
+        None => 0,
+    };
+    // Version 0: no RustFlow tables yet (no file, an empty file, or an
+    // empty PostgreSQL schema).
+    let before = Some(version).filter(|v| *v != 0);
+    if upgrade {
+        drop(reader);
+        if let Some(v) = before.filter(|v| *v > latest) {
+            return Err(failed(format!(
+                "the store at {place} is at schema version {v}, newer than this build ({latest}); upgrade RustFlow"
+            )));
+        }
+        let (_, store) = open_store(state_flag, "cli")?;
+        let after = store
+            .schema_version()
+            .map_err(|e| failed(format!("reading the store: {e}")))?;
+        match before {
+            Some(v) if v == i64::from(after) => {
+                say!("store: {place}\nschema: already at version {after}");
+            }
+            Some(v) => say!("store: {place}\nschema: now at version {after} (was {v})"),
+            None => say!("store: {place}\nschema: now at version {after} (was empty)"),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (Some(version), Some(reader)) = (before, reader) else {
+        say!(
+            "store: {place} (not created yet)\nschema: none; `rustflow db upgrade` or `rustflow serve` creates it"
+        );
+        return Ok(ExitCode::SUCCESS);
+    };
+    say!("store: {place}");
+    if version > latest {
+        say!("schema: version {version}, newer than this build ({latest}); upgrade RustFlow");
+        return Ok(ExitCode::from(1));
+    }
+    if version < latest {
+        say!(
+            "schema: version {version}, this build uses {latest}; run `rustflow db upgrade` (serve and worker also upgrade it when they start)"
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    say!("schema: version {version} (up to date)");
+    match reader.leadership(SCHEDULER_ROLE) {
+        Ok(Some(l)) if l.expires_at > now() => say!(
+            "scheduler: {} leads (lease until {})",
+            l.holder,
+            l.expires_at.to_rfc3339()
+        ),
+        Ok(_) => say!("scheduler: no serve holds the lease"),
+        Err(e) => notice!("cannot read the scheduler lease: {e}"),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(crate) fn cancel(run_id: &str, state_flag: Option<PathBuf>) -> Outcome {
     let mut store = open_existing_store(state_flag)?;
     if store
