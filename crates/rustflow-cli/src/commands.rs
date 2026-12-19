@@ -21,7 +21,7 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
-use crate::args::resolve_state_dir;
+use crate::args::{Execution, resolve_state_dir};
 
 /// Exit code: the operation ran but did not succeed.
 pub(crate) const FAILED: u8 = 1;
@@ -170,6 +170,75 @@ fn shutdown_on_signal() -> Result<Arc<AtomicBool>, Failure> {
         })
         .map_err(|e| failed(format!("cannot start the signal thread: {e}")))?;
     Ok(flag)
+}
+
+// ---- standing workers (RF-113) ----
+
+/// Stop starting tasks and let running ones finish for up to `seconds`,
+/// stepping the runner so their output and results are recorded.
+fn drain(runner: &mut Runner, store: &mut Store, seconds: u32) {
+    runner.drain();
+    if seconds == 0 || runner.active() == 0 {
+        return;
+    }
+    eprintln!(
+        "draining: waiting up to {seconds}s for {}",
+        plural(runner.active(), "running task")
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(u64::from(seconds));
+    while runner.active() > 0 && std::time::Instant::now() < deadline {
+        if let Err(e) = runner.step(store, now()) {
+            eprintln!("step failed, retrying: {e}");
+        }
+        std::thread::sleep(SERVE_STEP);
+    }
+    if runner.active() == 0 {
+        eprintln!("drained");
+    }
+}
+
+pub(crate) fn worker(
+    parallel: Option<usize>,
+    pools: Vec<String>,
+    drain_seconds: u32,
+    state_flag: Option<PathBuf>,
+) -> Outcome {
+    let stop = shutdown_on_signal()?;
+    let mut store = open_existing_store(state_flag)?;
+    let id = format!(
+        "worker-{}-{}",
+        std::process::id(),
+        rustflow_core::random_hex(4)
+    );
+    let mut runner = Runner::new(RunnerConfig {
+        worker_id: id.clone(),
+        parallel: parallel.unwrap_or_else(default_parallel),
+        launcher: launcher(),
+        pools: pools.clone(),
+        tick: false,
+        ..RunnerConfig::default()
+    });
+    let pools = if pools.is_empty() {
+        "every pool".to_owned()
+    } else {
+        format!("pools {}", pools.join(", "))
+    };
+    println!("worker {id} ready ({pools})");
+    let _ = io::stdout().flush();
+    while !stop.load(Ordering::SeqCst) {
+        if let Err(e) = runner.step(&mut store, now()) {
+            eprintln!("step failed, retrying: {e}");
+        }
+        std::thread::sleep(SERVE_STEP);
+    }
+    eprintln!("stopping worker {id}");
+    drain(&mut runner, &mut store, drain_seconds);
+    match runner.shutdown(&mut store, now()) {
+        Ok(0) => {}
+        Ok(n) => eprintln!("stopped {}", plural(n, "task")),
+        Err(e) => eprintln!("recording stopped tasks failed: {e}"),
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 // ---- validate ----
@@ -493,6 +562,15 @@ fn prune_line(r: PruneReport) -> String {
         "removed output of {} attempts ({} chunks)",
         r.attempts, r.chunks
     )
+}
+
+/// `serve` options that do not belong to [`crate::Command::Serve`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ServeOptions {
+    /// Retention (RF-008, RF-118).
+    pub(crate) retention: Retention,
+    /// How tasks are run (RF-113).
+    pub(crate) execution: Execution,
 }
 
 /// `serve` retention options (RF-008, RF-118).
@@ -819,13 +897,17 @@ pub(crate) fn serve(
     allow_remote: bool,
     token_file: Option<&Path>,
     parallel: Option<usize>,
-    retention: Retention,
+    opts: ServeOptions,
     state_flag: Option<PathBuf>,
 ) -> Outcome {
-    let Retention {
-        log_days: log_retention_days,
-        history_days: history_retention_days,
-    } = retention;
+    let ServeOptions {
+        retention:
+            Retention {
+                log_days: log_retention_days,
+                history_days: history_retention_days,
+            },
+        execution,
+    } = opts;
     check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
     let stop = shutdown_on_signal()?;
     let (dir, mut store) = open_store(state_flag, "scheduler")?;
@@ -878,8 +960,15 @@ pub(crate) fn serve(
         worker_id: format!("serve-{}", std::process::id()),
         parallel: parallel.unwrap_or_else(default_parallel),
         launcher: launcher(),
+        pools: execution.pools.clone(),
         ..RunnerConfig::default()
     });
+    if execution.no_execute {
+        // Schedules, triggers, ticks and the API only; standing workers
+        // start the tasks (RF-113).
+        runner.drain();
+        println!("not running tasks: start `rustflow worker` with the same state directory");
+    }
     let mut last_prune: Option<std::time::Instant> = None;
     // History: one batch per loop turn while a backlog remains (so a large
     // first cleanup never holds up the scheduler), then hourly.
@@ -964,6 +1053,7 @@ pub(crate) fn serve(
     // Stop accepting first, then stop the tasks; the accept loop notices
     // the flag within its poll interval and no client can delay it.
     stop_api.store(true, Ordering::SeqCst);
+    drain(&mut runner, &mut store, execution.drain_seconds);
     match runner.shutdown(&mut store, now()) {
         Ok(n) => eprintln!("stopped {}", plural(n, "task")),
         Err(e) => eprintln!("recording stopped tasks failed: {e}"),

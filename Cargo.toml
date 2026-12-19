@@ -9,6 +9,7 @@ members = [
     "crates/rustflow-api",
     "crates/rustflow-cli",
     "crates/rustflow-observability",
+    "crates/rustflow-task",
 ]
 
 [workspace.package]
@@ -27,6 +28,7 @@ rustflow-storage = { path = "crates/rustflow-storage" }
 rustflow-executor = { path = "crates/rustflow-executor" }
 rustflow-scheduler = { path = "crates/rustflow-scheduler" }
 rustflow-observability = { path = "crates/rustflow-observability" }
+rustflow-task = { path = "crates/rustflow-task" }
 rustflow-api = { path = "crates/rustflow-api" }
 
 # YAML 1.2 parser, MIT OR Apache-2.0. Default `encoding` feature off: input is &str.

@@ -11,7 +11,9 @@ pub const MAX_PARALLEL: usize = 256;
 /// Largest `--limit`.
 pub const MAX_LIMIT: u32 = 1000;
 /// Options that may be given more than once.
-const REPEATABLE: &[&str] = &["--param"];
+const REPEATABLE: &[&str] = &["--param", "--pool"];
+/// Largest `--drain-seconds` (one day).
+pub const MAX_DRAIN_SECONDS: u32 = 86_400;
 /// Largest `--log-retention-days`, `--history-retention-days` and
 /// `--older-than-days` (about 100 years).
 pub const MAX_RETENTION_DAYS: u32 = 36_500;
@@ -101,6 +103,19 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `worker` (RF-113): a standing worker that runs ready tasks of the
+    /// runs in the state directory.
+    Worker {
+        /// `--parallel`.
+        parallel: Option<usize>,
+        /// `--pool`, repeatable; empty for every pool.
+        pools: Vec<String>,
+        /// `--drain-seconds`: on a stop signal, how long to let running
+        /// tasks finish before stopping them.
+        drain_seconds: u32,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
     /// `export RUN_ID --out DIR` (RF-008).
     Export {
         /// Run to export.
@@ -125,6 +140,22 @@ pub struct Invocation {
     /// `serve --history-retention-days` (RF-118): delete finished runs that
     /// ended more than this many days ago, at start and then hourly.
     pub history_retention_days: Option<u32>,
+    /// `serve --no-execute`, `--pool` and `--drain-seconds` (RF-113).
+    pub execution: Execution,
+}
+
+/// How `serve` runs tasks (RF-113).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Execution {
+    /// `--no-execute`: schedule, trigger and serve the API, but start no
+    /// tasks (standing workers run them).
+    pub no_execute: bool,
+    /// `--pool`, repeatable: start only tasks of these pools; empty for
+    /// every pool.
+    pub pools: Vec<String>,
+    /// `--drain-seconds`: on a stop signal, how long to let running tasks
+    /// finish before stopping them (0 stops them at once).
+    pub drain_seconds: u32,
 }
 
 /// A usage error. The message names the offending word or option.
@@ -153,7 +184,10 @@ Usage:
                [--state-dir DIR]
   rustflow serve --pipelines DIR [--bind IP:PORT] [--allow-remote]
                  [--token-file FILE] [--parallel N] [--log-retention-days N]
-                 [--history-retention-days N] [--state-dir DIR]
+                 [--history-retention-days N] [--no-execute] [--pool NAME]...
+                 [--drain-seconds N] [--state-dir DIR]
+  rustflow worker [--parallel N] [--pool NAME]... [--drain-seconds N]
+                  [--state-dir DIR]
   rustflow status [RUN_ID] [--workflow NAME] [--limit N] [--state-dir DIR]
   rustflow cancel RUN_ID [--state-dir DIR]
   rustflow logs RUN_ID [--task TASK [--attempt N]] [--state-dir DIR]
@@ -170,6 +204,8 @@ Commands:
   status    show recent runs, or one run and its tasks
   cancel    request cancellation of a run
   logs      print the captured output of a run's tasks
+  worker    run ready tasks of the runs in the state directory, next to a
+            `serve --no-execute` (default drain 60 seconds)
   prune-logs  remove stored output of runs that ended more than N days ago
   prune-history  delete finished runs that ended more than N days ago (the
             newest run of each pipeline is kept)
@@ -294,6 +330,42 @@ fn parallel(p: &Parsed) -> Result<Option<usize>, UsageError> {
         .transpose()
 }
 
+/// `worker --drain-seconds` when not given.
+pub const DEFAULT_WORKER_DRAIN_SECONDS: u32 = 60;
+
+fn pools(p: &Parsed) -> Result<Vec<String>, UsageError> {
+    let mut out: Vec<String> = Vec::new();
+    for (name, v) in &p.values {
+        if *name != "--pool" {
+            continue;
+        }
+        if !rustflow_dag::is_pool_name(v) {
+            return Err(usage(format!(
+                "--pool `{v}` is not a valid pool name ([A-Za-z0-9_-], 1-64 characters)"
+            )));
+        }
+        if !out.contains(v) {
+            out.push(v.clone());
+        }
+    }
+    Ok(out)
+}
+
+fn drain_seconds(p: &Parsed) -> Result<Option<u32>, UsageError> {
+    p.value("--drain-seconds")
+        .map(|v| {
+            v.parse::<u32>()
+                .ok()
+                .filter(|n| *n <= MAX_DRAIN_SECONDS)
+                .ok_or_else(|| {
+                    usage(format!(
+                        "--drain-seconds must be a number from 0 to {MAX_DRAIN_SECONDS}"
+                    ))
+                })
+        })
+        .transpose()
+}
+
 fn days(p: &Parsed, name: &str) -> Result<Option<u32>, UsageError> {
     p.value(name)
         .map(|v| {
@@ -322,6 +394,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
     };
     let mut log_retention_days = None;
     let mut history_retention_days = None;
+    let mut execution = Execution::default();
     let command = match first.as_str() {
         "--version" | "-V" if rest.is_empty() => Ok(Command::Version),
         "help" | "--help" | "-h" => Ok(Command::Help),
@@ -378,9 +451,11 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         "--parallel",
                         "--log-retention-days",
                         "--history-retention-days",
+                        "--pool",
+                        "--drain-seconds",
                         "--state-dir",
                     ],
-                    flags: &["--allow-remote"],
+                    flags: &["--allow-remote", "--no-execute"],
                 },
             )?;
             if let Some(extra) = p.positionals.first() {
@@ -395,6 +470,18 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             })?;
             log_retention_days = days(&p, "--log-retention-days")?;
             history_retention_days = days(&p, "--history-retention-days")?;
+            execution = Execution {
+                no_execute: p.flag("--no-execute"),
+                pools: pools(&p)?,
+                drain_seconds: drain_seconds(&p)?.unwrap_or(0),
+            };
+            if execution.no_execute
+                && (!execution.pools.is_empty() || p.value("--parallel").is_some())
+            {
+                return Err(usage(
+                    "--no-execute cannot be used with --pool or --parallel",
+                ));
+            }
             Ok(Command::Serve {
                 pipelines,
                 bind,
@@ -490,6 +577,24 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 state_dir: p.path("--state-dir"),
             })
         }
+        "worker" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--parallel", "--pool", "--drain-seconds", "--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            if let Some(extra) = p.positionals.first() {
+                return Err(usage(format!("unexpected argument `{extra}`")));
+            }
+            Ok(Command::Worker {
+                parallel: parallel(&p)?,
+                pools: pools(&p)?,
+                drain_seconds: drain_seconds(&p)?.unwrap_or(DEFAULT_WORKER_DRAIN_SECONDS),
+                state_dir: p.path("--state-dir"),
+            })
+        }
         "prune-history" => {
             let p = split(
                 rest,
@@ -535,6 +640,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
         command,
         log_retention_days,
         history_retention_days,
+        execution,
     })
 }
 

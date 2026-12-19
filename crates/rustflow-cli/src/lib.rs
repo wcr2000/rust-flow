@@ -10,8 +10,9 @@ mod commands;
 use std::process::ExitCode;
 
 pub use args::{
-    Command, DEFAULT_BIND, HELP, Invocation, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS,
-    UsageError, parse_args, parse_invocation, resolve_state_dir,
+    Command, DEFAULT_BIND, DEFAULT_WORKER_DRAIN_SECONDS, Execution, HELP, Invocation,
+    MAX_DRAIN_SECONDS, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS, UsageError, parse_args,
+    parse_invocation, resolve_state_dir,
 };
 
 /// Hidden first argument that makes `rustflow` the task launcher: `rustflow
@@ -40,6 +41,7 @@ pub fn run(args: &[String]) -> ExitCode {
         command,
         log_retention_days,
         history_retention_days,
+        execution,
     } = match parse_invocation(args) {
         Ok(i) => i,
         Err(e) => {
@@ -77,9 +79,12 @@ pub fn run(args: &[String]) -> ExitCode {
             allow_remote,
             token_file.as_deref(),
             parallel,
-            commands::Retention {
-                log_days: log_retention_days,
-                history_days: history_retention_days,
+            commands::ServeOptions {
+                retention: commands::Retention {
+                    log_days: log_retention_days,
+                    history_days: history_retention_days,
+                },
+                execution,
             },
             state_dir,
         ),
@@ -100,6 +105,12 @@ pub fn run(args: &[String]) -> ExitCode {
             older_than_days,
             state_dir,
         } => commands::prune_logs(older_than_days, state_dir),
+        Command::Worker {
+            parallel,
+            pools,
+            drain_seconds,
+            state_dir,
+        } => commands::worker(parallel, pools, drain_seconds, state_dir),
         Command::PruneHistory {
             older_than_days,
             dry_run,

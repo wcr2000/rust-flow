@@ -48,6 +48,13 @@ pub struct RunnerConfig {
     /// `Executor::with_launcher`); empty for none. The CLI uses itself, so
     /// that tasks do not inherit its blocked signals.
     pub launcher: Vec<std::ffi::OsString>,
+    /// Start only tasks of these worker pools (RF-113); empty for every
+    /// pool.
+    pub pools: Vec<String>,
+    /// Also run the scheduler tick on each step (move tasks to ready,
+    /// finish runs, recover expired leases). A standing worker (RF-113)
+    /// leaves that to `serve`.
+    pub tick: bool,
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -63,6 +70,8 @@ impl Default for RunnerConfig {
             only_run: None,
             env_lookup: process_env,
             launcher: Vec::new(),
+            pools: Vec::new(),
+            tick: true,
         }
     }
 }
@@ -341,6 +350,9 @@ pub struct Runner {
     limited: BTreeSet<String>,
     /// Parsed lists that mapped tasks map over, by run and task (RF-117).
     map_lists: HashMap<(String, String), Json>,
+    /// Draining (RF-113): no new tasks start; running ones are supervised
+    /// and recorded as usual.
+    draining: bool,
 }
 
 impl std::fmt::Debug for Runner {
@@ -374,7 +386,25 @@ impl Runner {
             outputs_dir: None,
             limited: BTreeSet::new(),
             map_lists: HashMap::new(),
+            draining: false,
         }
+    }
+
+    /// Stop starting new tasks (RF-113). Running tasks go on, are renewed,
+    /// canceled and recorded by later steps; [`Runner::shutdown`] stops
+    /// whatever is still running.
+    pub fn drain(&mut self) {
+        self.draining = true;
+    }
+
+    /// Whether [`Runner::drain`] was called.
+    pub fn is_draining(&self) -> bool {
+        self.draining
+    }
+
+    /// The runner's ID, recorded on its claims.
+    pub fn worker_id(&self) -> &str {
+        &self.config.worker_id
     }
 
     /// The runner's private output directory, created (mode 0700) if needed.
@@ -420,13 +450,14 @@ impl Runner {
         };
         keep(self.collect_finished(store, now, &mut report));
         keep(self.supervise(store, now));
-        if first_error.is_none() {
+        if first_error.is_none() && self.config.tick {
             match tick_scoped(store, now, self.config.only_run.as_deref()) {
                 Ok(t) => report.tick = t,
                 Err(e) => first_error = Some(e),
             }
         }
         if first_error.is_none()
+            && !self.draining
             && let Err(e) = self.start_ready(store, now, &mut report)
         {
             first_error = Some(e);
@@ -867,6 +898,12 @@ impl Runner {
                     // A broken snapshot is reported by tick; leave the task.
                     continue;
                 };
+                if !self.config.pools.is_empty()
+                    && !self.config.pools.iter().any(|p| p == task.pool())
+                {
+                    // Another pool's worker runs it.
+                    continue;
+                }
                 self.start(store, &run.run_id, &task_id, &task, now, report)?;
             }
         }
