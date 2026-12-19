@@ -1,0 +1,131 @@
+# RF-111 / RF-119 — Task outputs and run parameters
+
+Status: implemented
+Upstream reference: none. Behavior comes from RustFlow's own requirements
+(issues #23 and #31); no Airflow code was consulted. RustFlow is
+Rust-only, so the Python-argument parts of those issues do not apply.
+Builds on: RF-004 (executor), RF-005 (results), RF-007 (runner, API, CLI),
+RF-008 (redaction).
+
+## Placeholders
+
+Task `command` elements and literal `env` values may contain placeholders.
+Only `${` directly followed by `params.`, `run.` or `output.` starts one,
+so shell syntax such as `${HOME}` or `${VAR%%-*}` passes through unchanged
+(a dot is not allowed in shell variable names).
+
+| Placeholder | Value |
+|---|---|
+| `${params.NAME}` | the run's value of a declared parameter |
+| `${run.id}`, `${run.key}`, `${run.trigger}` | the run's ID, run key and trigger (`manual`, `schedule`) |
+| `${run.logical_start}`, `${run.logical_end}` | the scheduled interval, in Unix milliseconds; empty for manual runs |
+| `${output.TASK}` | the whole output of upstream task `TASK` |
+| `${output.TASK.a.b.0}` | a field of it: object keys, or array indices as numbers |
+
+Values are written as text: strings as they are, numbers and booleans as
+written, `null` (or no output) as the empty string, arrays and objects as
+compact JSON. `$${params.` (likewise `$${run.`, `$${output.`) writes the
+text literally. There are no expressions, no nesting and no recursion: a
+substituted value is never scanned again.
+
+Checked when the pipeline is loaded (`invalid_value` at the element's path):
+the placeholder parses; `params.NAME` is declared; `output.TASK` names a
+task in this task's own `depends_on`.
+
+Checked when the task starts: a path into an output that does not exist
+fails the attempt before the process starts (`SpawnFailed`, message in the
+attempt's system log). An upstream task with no output (it reported none,
+or did not succeed and the task runs under a rule such as `all_done`)
+renders as the empty string.
+
+## Task outputs (RF-111)
+
+Every task process gets these environment variables. Pipeline `env` keys
+starting with `RUSTFLOW_` are refused (`invalid_value`).
+
+| Variable | Value |
+|---|---|
+| `RUSTFLOW_OUTPUT_FILE` | path of a file the task may write its output to |
+| `RUSTFLOW_RUN_ID` | the run's ID |
+| `RUSTFLOW_TASK_ID` | the task's ID |
+| `RUSTFLOW_ATTEMPT` | the attempt number, from 1 |
+
+The file is in a directory private to the runner (mode 0700), named per
+attempt, and removed after the attempt. If the process exits 0 and the file
+is present and not empty (whitespace only counts as empty):
+
+1. at most 65,536 bytes are read; more is refused;
+2. the bytes are redacted with the attempt's secrets and patterns (RF-008);
+3. the text must be one JSON value (RFC 8259, nesting at most 64, no
+   duplicate keys);
+4. it is stored as compact JSON in `task_output`, in the same transaction
+   that records the success, keyed by run and task.
+
+A refused output makes the attempt `failed` (exit code 0, the reason in its
+error and system log), and RF-005 retries it if attempts remain. Only the
+attempt that succeeds stores an output, so a retried task never shows a
+stale value. Outputs are metadata for passing small values (keys, counts,
+paths); bulk data belongs in storage, with its location as the output.
+
+API: `GET /api/v1/runs/{id}/tasks/{task}/output` returns
+`{"run_id","task_id","attempt_id","value","created_at"}`, or `"value": null`
+when the task has no output.
+
+## Run parameters (RF-119)
+
+```yaml
+params:
+  date:   { type: string,  default: "today" }
+  batch:  { type: integer, default: 500, min: 1, max: 10000 }
+  mode:   { type: string,  default: full, allowed: [full, incremental] }
+  dry:    { type: boolean, default: false }
+```
+
+| Key | Meaning |
+|---|---|
+| `type` | `string`, `integer` (64-bit), `number` or `boolean` (required) |
+| `default` | value used when a run does not give one; scheduled runs always use defaults (required) |
+| `allowed` | non-empty list; if given, the only values accepted |
+| `min`, `max` | bounds, for `integer` and `number` only |
+
+At most 64 parameters; names are 1–64 characters of `[A-Za-z0-9_-]`. The
+default must satisfy `allowed`, `min` and `max`.
+
+A manual run may give values:
+
+- API: `POST /api/v1/workflows/{name}/runs` with body
+  `{"params": {"batch": 100}}`. JSON types must match (`integer` takes an
+  integral number, `number` any finite number). An unknown or ill-typed
+  parameter, or a value outside its bounds, is `422 invalid_params`. Any
+  other top-level body field is `400`.
+- CLI: `rustflow run FILE --param batch=100 --param mode=incremental`.
+  The text is read by the declared type (`true`/`false` for booleans).
+
+The run stores every parameter's value as a JSON object sorted by name
+(`run.params`), or nothing when every value equals its default, so a run
+started without parameters and one started with exactly the defaults are
+the same for idempotency. Reusing an idempotency key with different
+parameters is a `409` conflict. The API shows `params` on runs (`null` for
+defaults).
+
+## Storage
+
+Migration 5 adds `run.params` (TEXT, NULL = defaults) and the
+`task_output` table (one row per task instance, value 1–65,536 bytes,
+referencing its attempt and task instance).
+
+## Tests
+
+- `crates/rustflow-dag/tests/rf111_schema.rs`: parameter declarations and
+  their errors; placeholder checks; shell syntax untouched; reserved names.
+- `crates/rustflow-scheduler/tests/rf111_outputs.rs`: end to end through
+  the runner: output stored and read downstream with paths, parameters and
+  run fields rendered, bad and oversized outputs fail the attempt, only the
+  succeeding attempt's output is kept, a missing path stops the task before
+  it starts, secrets are redacted in outputs; parameter checks from JSON and
+  text, normalization to defaults, and key reuse with other parameters.
+- `crates/rustflow-api/tests/rf111_api.rs`: run creation with params,
+  errors, `params` on runs, the output endpoint.
+- `crates/rustflow-cli/tests/rf007_args.rs`: `--param` parsing.
+- Unit tests: JSON parser (`rustflow-core`), template parser
+  (`rustflow-dag`).
