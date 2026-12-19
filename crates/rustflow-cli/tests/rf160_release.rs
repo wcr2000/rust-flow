@@ -6,6 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use yaml_rust2::{Yaml, YamlLoader};
+
 const BIN: &str = env!("CARGO_BIN_EXE_rustflow");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -58,31 +60,68 @@ fn deployment_files_use_this_version() {
     }
 }
 
+fn keys(y: &Yaml) -> Vec<String> {
+    let mut keys: Vec<String> = y
+        .as_hash()
+        .map(|h| {
+            h.keys()
+                .filter_map(|k| k.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    keys.sort();
+    keys
+}
+
 #[test]
 fn build_workflow_only_builds() {
-    let wf = read(".github/workflows/build.yml");
-    let code: String = wf
+    let text = read(".github/workflows/build.yml");
+    let doc = YamlLoader::load_from_str(&text).unwrap().remove(0);
+
+    // The token can read the repository and nothing else, and no job widens it.
+    let permissions = &doc["permissions"];
+    assert_eq!(keys(permissions), ["contents"], "{permissions:?}");
+    assert_eq!(permissions["contents"].as_str(), Some("read"));
+    let jobs = doc["jobs"].as_hash().unwrap();
+    for (name, job) in jobs {
+        assert!(
+            job["permissions"].is_badvalue(),
+            "job {name:?} sets permissions"
+        );
+    }
+
+    // Triggers: version tags, by hand, and pull requests (no pull_request_target
+    // or workflow_run, which run with more access).
+    let on = &doc["on"];
+    assert_eq!(keys(on), ["pull_request", "push", "workflow_dispatch"]);
+    assert_eq!(keys(&on["push"]), ["tags"], "push must be tags only");
+
+    // No step publishes, tags, pushes or uses a secret.
+    let code: String = text
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(code.contains("permissions:\n  contents: read"), "{code}");
     for forbidden in [
-        "contents: write",
         "gh release",
+        "gh api",
+        "repos/",
         "action-gh-release",
         "create-release",
         "upload-release-asset",
         "git push",
         "git tag",
         "secrets.",
+        "curl ",
     ] {
         assert!(
             !code.contains(forbidden),
             "build.yml contains `{forbidden}`"
         );
     }
+
     // Every action is pinned to a full commit SHA.
+    let mut pinned = 0;
     for line in code.lines().filter(|l| l.contains("uses: ")) {
         let pin = line.split('@').nth(1).unwrap_or("");
         let sha = pin.split_whitespace().next().unwrap_or("");
@@ -90,5 +129,7 @@ fn build_workflow_only_builds() {
             sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
             "not pinned to a commit: {line}"
         );
+        pinned += 1;
     }
+    assert!(pinned >= 2);
 }

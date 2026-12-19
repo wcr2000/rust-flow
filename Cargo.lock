@@ -150,6 +150,7 @@ dependencies = [
  "rustflow-pg",
  "rustflow-scheduler",
  "rustflow-storage",
+ "yaml-rust2",
 ]
 
 [[package]]

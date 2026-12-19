@@ -61,7 +61,9 @@ First pilot release. Draft notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0
 - Getting started guide, pipeline YAML reference, operations guide and
   example pipelines (RF-150; #51).
 - Benchmark tooling against Airflow; no results published yet (#35).
-- Release binaries built in CI as workflow artifacts (this release).
+- Release binaries for Linux (x86_64, aarch64) and macOS (aarch64), with
+  third-party notices and a CycloneDX SBOM, built in CI as workflow
+  artifacts (RF-160).
 
 [Unreleased]: https://github.com/ferrunox/rustflow/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/ferrunox/rustflow/releases/tag/v0.1.0

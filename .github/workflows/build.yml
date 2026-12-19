@@ -2,10 +2,11 @@ name: Build binaries
 
 # Builds release binaries and keeps them as workflow artifacts. It never
 # creates a GitHub release, pushes a tag or uploads anywhere else: publishing
-# is a separate, manual step that a maintainer approves.
+# is a separate, manual step that a maintainer approves
+# (specs/RF-160-release-prep.md).
 #
 # Runs when a version tag (v*) is pushed, when started by hand, and on pull
-# requests that change this file or the release files (Linux only there).
+# requests that change the release files (Linux targets only there).
 
 on:
   push:
@@ -14,16 +15,18 @@ on:
   pull_request:
     paths:
       - .github/workflows/build.yml
+      - scripts/release_notices.py
       - CHANGELOG.md
       - Cargo.toml
       - Cargo.lock
+      - rust-toolchain.toml
 
 permissions:
   contents: read
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -36,67 +39,88 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Ubuntu 22.04 so the binaries need glibc 2.35 or newer only.
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, every: true }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04, every: true, cross: aarch64-linux-gnu }
-          - { target: aarch64-apple-darwin, os: macos-14, every: false }
+        # Linux on Ubuntu 22.04, so the binaries need glibc 2.35 or newer.
+        # macOS only outside pull requests, to save macOS runner minutes.
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-22.04"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-22.04","cross":"aarch64-linux-gnu"}]' || '[{"target":"x86_64-unknown-linux-gnu","os":"ubuntu-22.04"},{"target":"aarch64-unknown-linux-gnu","os":"ubuntu-22.04","cross":"aarch64-linux-gnu"},{"target":"aarch64-apple-darwin","os":"macos-15"}]') }}
+    env:
+      TARGET: ${{ matrix.target }}
+      CROSS: ${{ matrix.cross }}
+      EVENT: ${{ github.event_name }}
+      REF_TYPE: ${{ github.ref_type }}
+      REF_NAME: ${{ github.ref_name }}
+      SHA: ${{ github.sha }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      COPYFILE_DISABLE: "1"
     steps:
-      - name: Skip macOS on pull requests
-        id: gate
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = pull_request ] && [ "${{ matrix.every }}" != true ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.gate.outputs.run == 'true'
         with:
           persist-credentials: false
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="rustflow-cli") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = tag ]; then
+            # A tag build must match the crate version and the release files.
+            test "$REF_NAME" = "v$version" || { echo "tag $REF_NAME does not match version $version"; exit 1; }
+            grep -q "^## \[$version\] - [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}$" CHANGELOG.md || { echo "CHANGELOG.md has no dated $version section"; exit 1; }
+            ! grep -qi "draft" "docs/releases/v$version.md" || { echo "release notes still say draft"; exit 1; }
+            echo "name=rustflow-$version-$TARGET" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=rustflow-$version-${SHA:0:7}-$TARGET" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install pinned toolchain and target
-        if: steps.gate.outputs.run == 'true'
         shell: bash
         run: |
           rustup show active-toolchain || rustup toolchain install
-          rustup target add ${{ matrix.target }}
-      - name: Install cross compiler
-        if: steps.gate.outputs.run == 'true' && matrix.cross
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-${{ matrix.cross }}
+          rustup target add "$TARGET"
+      - name: Install cross compiler and emulator
+        if: matrix.cross
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          "gcc-$CROSS" "libc6-dev-arm64-cross" qemu-user
       - name: Build
-        if: steps.gate.outputs.run == 'true'
         shell: bash
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
-        run: cargo build --release --locked -p rustflow-cli --target ${{ matrix.target }}
-      - name: Check the binary
-        if: steps.gate.outputs.run == 'true' && !matrix.cross
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+        run: cargo build --release --locked -p rustflow-cli --target "$TARGET"
+      - name: Smoke test
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="rustflow-cli") | .version')
-          out=$(target/${{ matrix.target }}/release/rustflow --version)
+          bin="target/$TARGET/release/rustflow"
+          if [ -n "$CROSS" ]; then run() { qemu-aarch64 -L /usr/aarch64-linux-gnu "$@"; }; else run() { "$@"; }; fi
+          out=$(run "$bin" --version)
           echo "$out"
-          test "$out" = "rustflow $version"
-      - name: Package
-        if: steps.gate.outputs.run == 'true'
-        id: pkg
+          test "$out" = "rustflow $VERSION"
+          run "$bin" validate examples/*.yaml
+          run "$bin" run examples/pass-outputs.yaml --state-dir "$RUNNER_TEMP/smoke"
+      - name: Third-party notices and SBOM
         shell: bash
+        run: python3 scripts/release_notices.py "$TARGET" dist/notices
+      - name: Package
+        shell: bash
+        env:
+          NAME: ${{ steps.version.outputs.name }}
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="rustflow-cli") | .version')
-          name="rustflow-${version}-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/rustflow" LICENSE NOTICE README.md CHANGELOG.md "dist/$name/"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+          mkdir -p "dist/$NAME"
+          cp "target/$TARGET/release/rustflow" LICENSE NOTICE README.md CHANGELOG.md \
+            dist/notices/THIRD-PARTY-NOTICES.txt "dist/$NAME/"
+          cp dist/notices/sbom.cdx.json "dist/$NAME.cdx.json"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          (cd dist && shasum -a 256 "$NAME.tar.gz" "$NAME.cdx.json" > "$NAME.sha256")
+          cat "dist/$NAME.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.gate.outputs.run == 'true'
         with:
-          name: ${{ steps.pkg.outputs.name }}
+          name: ${{ steps.version.outputs.name }}
           path: |
-            dist/${{ steps.pkg.outputs.name }}.tar.gz
-            dist/${{ steps.pkg.outputs.name }}.tar.gz.sha256
+            dist/${{ steps.version.outputs.name }}.tar.gz
+            dist/${{ steps.version.outputs.name }}.cdx.json
+            dist/${{ steps.version.outputs.name }}.sha256
           if-no-files-found: error
           retention-days: 30
+          overwrite: true
