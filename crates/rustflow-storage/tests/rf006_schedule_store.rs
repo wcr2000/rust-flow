@@ -253,7 +253,7 @@ fn migration_2_adds_schedules_to_an_existing_database() {
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
         conn.execute_batch(
-            "DROP TABLE dataset_consumer; DROP TABLE dataset_event;
+            "DROP TABLE leader; DROP TABLE dataset_consumer; DROP TABLE dataset_event;
              DROP TABLE task_output; DROP TABLE log_chunk; DROP TABLE schedule;
              DROP INDEX workflow_version_owner;
              DELETE FROM schema_migrations WHERE version >= 2;",

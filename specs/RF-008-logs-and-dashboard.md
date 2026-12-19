@@ -98,7 +98,10 @@ itself (RF-004 already shows variable names only).
 - For each pruned attempt, all of its chunks are deleted in one transaction
   and a single `system` chunk takes their place, numbered after the last
   removed one, reading `output removed by log retention at TIME` (RFC 3339,
-  UTC). An attempt whose only chunk is that marker is not pruned again.
+  UTC). An attempt whose only chunk is a `system` chunk (that marker, or
+  a single message from RustFlow itself) is not looked at again. `serve`
+  replaces at most 500 attempts' output per loop turn until none is left
+  (RF-130), so a large first cleanup never holds up scheduling.
   Run, task and attempt records are kept.
 - The store has no migration for this; the marker is an ordinary chunk.
 
