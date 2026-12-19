@@ -171,9 +171,11 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version_id = version_for(&tx, &def.workflow, &def.snapshot, now)?;
         tx.execute(
-            "INSERT INTO schedule (workflow, version_id, cron, timezone, catchup, cursor,
+            "INSERT INTO schedule (workflow, version_id, cron, timezone, catchup, paused, cursor,
                                    created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?6)
+             VALUES (?1, ?2, ?3, ?4, ?5,
+                     COALESCE((SELECT paused FROM dataset_consumer WHERE workflow = ?1), 0),
+                     ?6, ?6, ?6)
              ON CONFLICT (workflow) DO UPDATE SET
                  version_id = excluded.version_id, cron = excluded.cron,
                  timezone = excluded.timezone, catchup = excluded.catchup,

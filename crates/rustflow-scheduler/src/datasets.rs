@@ -72,9 +72,19 @@ pub fn register_dataset_trigger(
 /// moving the cursor happen in one transaction that first checks the cursor
 /// is still the one this call read.
 pub fn evaluate_datasets(store: &mut Store, now: UnixMillis) -> Result<DatasetReport> {
+    evaluate_datasets_in(store, now, |_| true)
+}
+
+/// Like [`evaluate_datasets`], only for the pipelines `include` accepts
+/// (`serve` passes the pipelines it has loaded).
+pub fn evaluate_datasets_in(
+    store: &mut Store,
+    now: UnixMillis,
+    include: impl Fn(&str) -> bool,
+) -> Result<DatasetReport> {
     let mut report = DatasetReport::default();
     for record in store.consumers()? {
-        if record.paused {
+        if record.paused || !include(&record.workflow) {
             continue;
         }
         match evaluate_one(store, &record, now) {

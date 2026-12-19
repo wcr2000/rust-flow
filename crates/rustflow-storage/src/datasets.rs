@@ -183,11 +183,20 @@ impl Store {
             [],
             |r| r.get(0),
         )?;
+        // A new trigger starts paused if the pipeline's schedule is paused,
+        // so pausing a pipeline covers a trigger added later. Changing the
+        // datasets or the mode starts the trigger afresh: events from
+        // before it waited for them never start a run.
         tx.execute(
-            "INSERT INTO dataset_consumer (workflow, version_id, datasets, mode, cursor,
+            "INSERT INTO dataset_consumer (workflow, version_id, datasets, mode, paused, cursor,
                                            created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+             VALUES (?1, ?2, ?3, ?4,
+                     COALESCE((SELECT paused FROM schedule WHERE workflow = ?1), 0),
+                     ?5, ?6, ?6)
              ON CONFLICT (workflow) DO UPDATE SET
+                 cursor = CASE WHEN dataset_consumer.datasets = excluded.datasets
+                                AND dataset_consumer.mode = excluded.mode
+                               THEN dataset_consumer.cursor ELSE excluded.cursor END,
                  version_id = excluded.version_id, datasets = excluded.datasets,
                  mode = excluded.mode, updated_at = excluded.updated_at",
             params![
@@ -314,7 +323,27 @@ impl Store {
             Some((false, cursor)) if cursor == expected_cursor && new_cursor > cursor => {}
             _ => return Ok(None),
         }
-        let created = create_run_in(&tx, &self.actor, run, None, now)?;
+        let created = match create_run_in(&tx, &self.actor, run, None, now) {
+            Ok(c) => c,
+            Err(StoreError::Conflict(message)) => {
+                // The key is taken by a dataset run made from another
+                // version of the pipeline: that run stands for these events.
+                let taken: Option<(String, String)> = tx
+                    .query_row(
+                        "SELECT run_id, trigger_kind FROM run WHERE workflow = ?1 AND run_key = ?2",
+                        [&run.workflow, &run.run_key],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                match taken {
+                    Some((run_id, trigger)) if trigger == Trigger::Dataset.as_str() => {
+                        CreatedRun::Existing(run_id)
+                    }
+                    _ => return Err(StoreError::Conflict(message)),
+                }
+            }
+            Err(e) => return Err(e),
+        };
         tx.execute(
             "UPDATE dataset_consumer SET cursor = ?2, updated_at = ?3 WHERE workflow = ?1",
             params![run.workflow, new_cursor, now.0],
@@ -356,14 +385,18 @@ impl Store {
     }
 
     /// Delete dataset events created before `before` that no consumer still
-    /// needs: at or below every consumer's cursor, and not the newest event
-    /// of their dataset. Returns how many were deleted (or, with `dry_run`,
-    /// would be).
+    /// needs: every consumer waiting for that dataset has used it (event ID
+    /// at or below its cursor), and it is not the newest event of its
+    /// dataset. A consumer waiting for other datasets does not hold it back.
+    /// Returns how many were deleted (or, with `dry_run`, would be).
     pub fn prune_dataset_events(&mut self, before: UnixMillis, dry_run: bool) -> Result<u64> {
         let filter = "FROM dataset_event e
              WHERE e.created_at < ?1
-               AND e.event_id <= (SELECT COALESCE(MIN(cursor), 9223372036854775807)
-                                  FROM dataset_consumer)
+               AND NOT EXISTS (
+                   SELECT 1 FROM dataset_consumer c
+                   WHERE e.event_id > c.cursor
+                     AND instr(char(10) || c.datasets || char(10),
+                               char(10) || e.dataset || char(10)) > 0)
                AND e.event_id < (SELECT MAX(n.event_id) FROM dataset_event n
                                  WHERE n.dataset = e.dataset)";
         let n = if dry_run {

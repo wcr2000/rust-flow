@@ -75,7 +75,12 @@ record events. Consumers are only started by `serve`.
 
 `serve` registers the trigger of every pipeline it loads, next to its
 schedule. Registering again keeps the trigger's cursor and paused flag;
-a pipeline that no longer has `trigger` is unregistered.
+a pipeline that no longer has `trigger` is unregistered. If the datasets or
+the mode change, the cursor moves to the newest event ID, as for a new
+trigger, so events from before the trigger waited for them never start a
+run. A trigger whose pipeline `serve` did not load (its file was removed or
+failed to load) is kept but starts no runs, and `serve` says so at start;
+its cursor survives until the file is fixed.
 
 Each trigger has a cursor: the highest event ID it has already used. A new
 trigger starts at the newest event ID that exists, so events from before it
@@ -87,7 +92,10 @@ On every pass of the serve loop, for each trigger that is not paused:
 - `any`: if at least one listed dataset has,
 
 one run is created, with trigger `dataset`, run key `dataset:<N>` where N is
-the highest such event ID, and the cursor moves to N. Creating the run and
+the highest such event ID, and the cursor moves to N. If that key already
+names a dataset run of the pipeline (made from another version of it), that
+run stands for these events and the cursor still moves. A trigger that
+cannot be evaluated is reported once by `serve`, not on every pass. Creating the run and
 moving the cursor happen in one transaction that first checks the cursor is
 still the one read, so a restart, a second `serve` or a repeated evaluation
 never creates a second run for the same events. Several events that arrive
@@ -103,6 +111,8 @@ parameter defaults (RF-119), and no logical interval.
 
 `POST /api/v1/workflows/{name}/pause` and `resume` pause and resume the
 dataset trigger together with the schedule, whichever the pipeline has.
+A trigger added to a pipeline whose schedule is paused starts paused, and a
+schedule added to a pipeline whose trigger is paused starts paused.
 While paused, events are still recorded and kept; after `resume`, the next
 evaluation starts one run for all of them if they meet the condition.
 
@@ -117,10 +127,11 @@ has not used yet. `GET /api/v1/workflows` and `/workflows/{name}` show
 ## Retention
 
 `prune-history` and `serve --history-retention-days` (RF-118) also delete
-dataset events created before the cutoff that every trigger has already used
-(event ID at or below every trigger's cursor), always keeping the newest
-event of each dataset. A paused trigger's unused events are never deleted.
-The count is printed as `dataset events`.
+dataset events created before the cutoff that every trigger waiting for
+their dataset has already used (event ID at or below that trigger's
+cursor), always keeping the newest event of each dataset. A paused or idle
+trigger holds back only the events of its own datasets. The count is
+printed as `dataset events`.
 
 ## Storage
 

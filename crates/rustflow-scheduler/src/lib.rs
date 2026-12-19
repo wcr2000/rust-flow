@@ -23,8 +23,8 @@ mod tick;
 pub mod tz;
 
 pub use datasets::{
-    DatasetReport, DatasetRun, dataset_run_key, evaluate_datasets, pause_dataset_trigger,
-    register_dataset_trigger, resume_dataset_trigger,
+    DatasetReport, DatasetRun, dataset_run_key, evaluate_datasets, evaluate_datasets_in,
+    pause_dataset_trigger, register_dataset_trigger, resume_dataset_trigger,
 };
 pub use error::{Result, SchedulerError};
 pub use evaluate::{

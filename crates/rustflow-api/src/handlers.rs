@@ -638,12 +638,16 @@ fn set_paused(state: &ApiState, name: &str, pause: bool, now: UnixMillis) -> Api
         if let Some(changed) = trigger_changed
             && st.schedule(name)?.is_none()
         {
-            return Ok(Obj::new()
+            let obj = Obj::new()
                 .str("workflow", name)
                 .bool("paused", pause)
-                .bool("changed", changed)
-                .raw("missed", "null")
-                .finish());
+                .bool("changed", changed);
+            return Ok(if pause {
+                obj
+            } else {
+                obj.raw("missed", "null")
+            }
+            .finish());
         }
         let trigger_changed = trigger_changed.unwrap_or(false);
         if pause {

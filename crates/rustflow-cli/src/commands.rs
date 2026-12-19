@@ -1,6 +1,6 @@
 //! What each command does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
@@ -17,7 +17,7 @@ use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
     ParamInput, Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run_with_params,
-    evaluate_datasets, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
+    evaluate_datasets_in, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
@@ -839,6 +839,18 @@ pub(crate) fn serve(
             eprintln!("cannot register the dataset trigger of {name}: {e}");
         }
     }
+    // A dataset trigger whose pipeline is not loaded (file removed, or it
+    // failed to load) starts no runs; it is kept so its cursor survives a
+    // fix of the file (RF-121).
+    let loaded: std::collections::BTreeSet<String> = workflows.keys().cloned().collect();
+    if let Ok(all) = store.consumers() {
+        for c in all.iter().filter(|c| !loaded.contains(&c.workflow)) {
+            eprintln!(
+                "dataset trigger of {} is ignored: its pipeline is not loaded",
+                c.workflow
+            );
+        }
+    }
     let (_, api_store) = open_store(Some(dir.clone()), "api")?;
     let state = Arc::new(ApiState::new(api_store, token));
     state.set_workflows(workflows);
@@ -874,6 +886,7 @@ pub(crate) fn serve(
     let mut last_history: Option<std::time::Instant> = None;
     let mut history_backlog = false;
     let mut history_total = HistoryReport::default();
+    let mut dataset_errors: HashMap<String, String> = HashMap::new();
     while !stop.load(Ordering::SeqCst) {
         let t = now();
         if let Some(days) = history_retention_days
@@ -891,7 +904,9 @@ pub(crate) fn serve(
                         }
                     }
                     add(&mut history_total, r);
-                    if !history_backlog && (first || history_total.runs > 0) {
+                    if !history_backlog
+                        && (first || history_total.runs > 0 || history_total.dataset_events > 0)
+                    {
                         println!("{}", history_line(history_total, false));
                         let _ = io::stdout().flush();
                     }
@@ -927,11 +942,16 @@ pub(crate) fn serve(
         if let Err(e) = evaluate_schedules(&mut store, t) {
             eprintln!("schedule evaluation failed: {e}");
         }
-        match evaluate_datasets(&mut store, t) {
+        match evaluate_datasets_in(&mut store, t, |w| loaded.contains(w)) {
             Ok(r) => {
-                for (workflow, why) in r.skipped {
-                    eprintln!("dataset trigger of {workflow} skipped: {why}");
+                // Say each problem once, not on every pass.
+                let now_failing: HashMap<String, String> = r.skipped.into_iter().collect();
+                for (workflow, why) in &now_failing {
+                    if dataset_errors.get(workflow) != Some(why) {
+                        eprintln!("dataset trigger of {workflow} skipped: {why}");
+                    }
                 }
+                dataset_errors = now_failing;
             }
             Err(e) => eprintln!("dataset trigger evaluation failed: {e}"),
         }

@@ -119,3 +119,39 @@ fn a_workflow_shows_its_trigger_and_can_be_paused_without_a_schedule() {
         404
     );
 }
+
+#[test]
+fn pause_covers_both_a_schedule_and_a_trigger() {
+    let both = "version: 1\nname: both\nschedule: '0 * * * *'\ntrigger: { datasets: [x] }\ntasks:\n  t:\n    command: [\"true\"]\n";
+    let s = state();
+    let mut w = BTreeMap::new();
+    w.insert("both".to_owned(), both.to_owned());
+    s.set_workflows(w);
+    s.with_store(|st| {
+        rustflow_scheduler::register_schedule(st, both, T0).unwrap();
+        register_dataset_trigger(st, both, T0).unwrap();
+    });
+    let r = call(&s, &req("POST", "/api/v1/workflows/both/pause"));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""changed":true"#), "{}", r.body);
+    s.with_store(|st| {
+        assert!(st.schedule("both").unwrap().unwrap().paused);
+        assert!(st.consumer("both").unwrap().unwrap().paused);
+        // Only the trigger is resumed by hand; pausing again changes it.
+        rustflow_scheduler::resume_dataset_trigger(st, "both", T0).unwrap();
+    });
+    let r = call(&s, &req("POST", "/api/v1/workflows/both/pause"));
+    assert!(r.body.contains(r#""changed":true"#), "{}", r.body);
+    let r = call(&s, &req("POST", "/api/v1/workflows/both/pause"));
+    assert!(r.body.contains(r#""changed":false"#), "{}", r.body);
+    let r = call(&s, &req("POST", "/api/v1/workflows/both/resume"));
+    assert!(
+        r.body.contains(r#""paused":false,"changed":true"#),
+        "{}",
+        r.body
+    );
+    s.with_store(|st| {
+        assert!(!st.schedule("both").unwrap().unwrap().paused);
+        assert!(!st.consumer("both").unwrap().unwrap().paused);
+    });
+}
