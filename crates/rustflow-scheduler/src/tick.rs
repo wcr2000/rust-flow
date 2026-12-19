@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use rustflow_core::{RunState, TaskState, UnixMillis, aggregate_run};
 use rustflow_dag::{PipelineSpec, load_pipeline, plan};
 use rustflow_storage::{
-    AttemptRecord, CreatedRun, Finish, FinishOutcome, NewRun, NewTask, RunRecord, Store,
-    StoreError, TaskTransition, Trigger,
+    Admission, AttemptRecord, CreatedRun, Finish, FinishOutcome, NewRun, NewTask, RunRecord, Store,
+    StoreError, TaskTransition, Trigger, WaitReason,
 };
 
 use crate::error::{Result, SchedulerError};
@@ -49,6 +49,8 @@ pub struct TickReport {
     pub runs: Vec<RunChange>,
     /// Runs that could not be processed this tick, once each, with the reason.
     pub skipped_runs: Vec<(String, String)>,
+    /// Queued runs that were not admitted this tick (RF-115), with why.
+    pub waiting: Vec<(String, WaitReason)>,
 }
 
 /// Validate `pipeline` (schema and DAG) and create a run for it, with every
@@ -240,6 +242,18 @@ fn move_task(
 /// failure stops it; a run that cannot be processed is listed in
 /// [`TickReport::skipped_runs`] and the others go on.
 pub fn tick(store: &mut Store, now: UnixMillis) -> Result<TickReport> {
+    tick_scoped(store, now, None)
+}
+
+/// Like [`tick`], but admit (RF-115) only the queued run `admit_only`, if
+/// given. Other queued runs are left for a runner that executes them; a
+/// runner limited to one run (`rustflow run`) uses this so it never starts
+/// a run it will not execute.
+pub fn tick_scoped(
+    store: &mut Store,
+    now: UnixMillis,
+    admit_only: Option<&str>,
+) -> Result<TickReport> {
     let mut report = TickReport::default();
     let mut specs = Specs::default();
 
@@ -277,7 +291,7 @@ pub fn tick(store: &mut Store, now: UnixMillis) -> Result<TickReport> {
         if report.skipped_runs.iter().any(|(id, _)| *id == run.run_id) {
             continue;
         }
-        if let Err(e) = tick_run(store, &mut specs, &mut report, &run, now) {
+        if let Err(e) = tick_run(store, &mut specs, &mut report, &run, now, admit_only) {
             skip_run(&mut report, &run.run_id, e)?;
         }
     }
@@ -307,8 +321,10 @@ fn tick_run(
     report: &mut TickReport,
     run: &RunRecord,
     now: UnixMillis,
+    admit_only: Option<&str>,
 ) -> Result<()> {
     let run_id = run.run_id.as_str();
+    let max_active_runs = specs.get(store, run_id)?.max_active_runs;
     let deps: BTreeMap<String, Vec<String>> = specs
         .get(store, run_id)?
         .tasks
@@ -354,6 +370,29 @@ fn tick_run(
             if move_task(store, report, &m, now)? {
                 states.insert(task_id, TaskState::Canceled);
             }
+        }
+    }
+
+    // 2.1b Admission (RF-115): a queued run starts only within its
+    // pipeline's `max_active_runs`; until then its tasks stay pending.
+    if run.state == RunState::Queued && !run.cancel_requested {
+        if admit_only.is_some_and(|only| only != run_id) {
+            return Ok(());
+        }
+        match store.admit_run(run_id, max_active_runs, now)? {
+            Admission::Admitted => report.runs.push(RunChange {
+                run_id: run_id.to_owned(),
+                from: RunState::Queued,
+                to: RunState::Running,
+            }),
+            Admission::Waiting(reason) => {
+                report.waiting.push((run_id.to_owned(), reason));
+                return Ok(());
+            }
+            // Canceled after this tick read the run: the next tick cancels
+            // its tasks (2.1). Its tasks must not be made ready now.
+            Admission::CancelRequested => return Ok(()),
+            Admission::NotQueued => {}
         }
     }
 
@@ -428,15 +467,13 @@ fn tick_run(
         return Ok(());
     };
     let mut path: Vec<(RunState, RunState)> = Vec::new();
-    if current != target {
-        if current == RunState::Queued && target != RunState::Canceled {
-            path.push((RunState::Queued, RunState::Running));
-            if target != RunState::Running {
-                path.push((RunState::Running, target));
-            }
-        } else if current.can_transition_to(target) {
-            path.push((current, target));
-        }
+    // A queued run leaves `queued` only by admission (2.1b) or to
+    // `canceled`; never by aggregation, which would skip the limit.
+    if current != target
+        && current.can_transition_to(target)
+        && (current != RunState::Queued || target == RunState::Canceled)
+    {
+        path.push((current, target));
     }
     for (from, to) in path {
         if skip_conflict(store.transition_run(run_id, from, to, now))?.is_none() {

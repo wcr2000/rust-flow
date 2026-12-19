@@ -18,6 +18,12 @@ pub const MAX_RETRY_DELAY_SECONDS: u64 = 86_400;
 /// Upper bound for `max_attempts`.
 pub const MAX_ATTEMPTS_LIMIT: u32 = 100;
 
+/// Upper bound for `max_active_runs` (RF-115).
+pub const MAX_ACTIVE_RUNS_LIMIT: u32 = 1_000;
+
+/// Upper bound for a task's `max_concurrency` (RF-115).
+pub const MAX_CONCURRENCY_LIMIT: u32 = 10_000;
+
 /// A validated task identifier.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(String);
@@ -75,6 +81,23 @@ pub struct TaskSpec {
     pub idempotent: bool,
     /// Environment variables to set for the task.
     pub env: BTreeMap<String, EnvValue>,
+    /// Most attempts of this task running at once across all runs of the
+    /// pipeline (RF-115). `None` means no limit.
+    pub max_concurrency: Option<u32>,
+}
+
+/// Task settings given once for every task of a pipeline (RF-115). A task's
+/// own value wins over the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TaskDefaults {
+    /// Default `timeout_seconds`.
+    pub timeout_seconds: Option<u64>,
+    /// Default `max_attempts`.
+    pub max_attempts: Option<u32>,
+    /// Default `retry_delay_seconds`.
+    pub retry_delay_seconds: Option<u64>,
+    /// Default `idempotent`.
+    pub idempotent: Option<bool>,
 }
 
 /// A decoded, schema-valid pipeline.
@@ -92,6 +115,11 @@ pub struct PipelineSpec {
     /// Whether every missed schedule interval is run, not only the latest
     /// (RF-006). Off by default.
     pub catchup: bool,
+    /// Most runs of this pipeline active (`running` or `needs_review`) at
+    /// once (RF-115). `None` means no limit.
+    pub max_active_runs: Option<u32>,
+    /// Defaults applied to every task (already merged into `tasks`).
+    pub defaults: TaskDefaults,
     /// Tasks keyed by ID, ordered by ID.
     pub tasks: BTreeMap<TaskId, TaskSpec>,
 }
@@ -107,7 +135,20 @@ pub fn decode(value: &Value) -> Result<PipelineSpec, Diagnostics> {
 }
 
 const TOP_FIELDS: &[&str] = &[
-    "version", "name", "schedule", "timezone", "catchup", "tasks",
+    "version",
+    "name",
+    "schedule",
+    "timezone",
+    "catchup",
+    "max_active_runs",
+    "defaults",
+    "tasks",
+];
+const DEFAULT_FIELDS: &[&str] = &[
+    "timeout_seconds",
+    "max_attempts",
+    "retry_delay_seconds",
+    "idempotent",
 ];
 const TASK_FIELDS: &[&str] = &[
     "command",
@@ -117,6 +158,7 @@ const TASK_FIELDS: &[&str] = &[
     "retry_delay_seconds",
     "idempotent",
     "env",
+    "max_concurrency",
 ];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
 
@@ -336,7 +378,17 @@ impl Decoder {
             }
         }
 
-        let tasks = self.required(&f, "", "tasks").and_then(|v| self.tasks(v));
+        let max_active_runs = f.get("max_active_runs").map(|v| {
+            self.int_in_range(v, "max_active_runs", 1, i64::from(MAX_ACTIVE_RUNS_LIMIT))
+                .map(|n| n as u32)
+        });
+        let defaults = match f.get("defaults") {
+            None => Some(TaskDefaults::default()),
+            Some(v) => self.defaults(v),
+        };
+        let tasks = self
+            .required(&f, "", "tasks")
+            .and_then(|v| self.tasks(v, defaults.as_ref()));
 
         Some(PipelineSpec {
             version: version?,
@@ -344,11 +396,68 @@ impl Decoder {
             schedule: schedule.flatten(),
             timezone: timezone.flatten(),
             catchup: catchup?,
+            max_active_runs: max_active_runs.flatten(),
+            defaults: defaults?,
             tasks: tasks?,
         })
     }
 
-    fn tasks(&mut self, v: &Value) -> Option<BTreeMap<TaskId, TaskSpec>> {
+    /// The shared numeric/boolean task settings, as found in `defaults` and
+    /// in a task. Missing keys are `None`; invalid ones are reported.
+    fn task_settings(&mut self, f: &BTreeMap<&str, &Value>, path: &str) -> TaskDefaults {
+        let timeout_seconds = f.get("timeout_seconds").and_then(|v| {
+            self.int_in_range(v, &join(path, "timeout_seconds"), 1, i64::MAX)
+                .map(|n| n as u64)
+        });
+        let max_attempts = f.get("max_attempts").and_then(|v| {
+            self.int_in_range(
+                v,
+                &join(path, "max_attempts"),
+                1,
+                i64::from(MAX_ATTEMPTS_LIMIT),
+            )
+            .map(|n| n as u32)
+        });
+        let retry_delay_seconds = f.get("retry_delay_seconds").and_then(|v| {
+            self.int_in_range(
+                v,
+                &join(path, "retry_delay_seconds"),
+                0,
+                i64::try_from(MAX_RETRY_DELAY_SECONDS).unwrap_or(i64::MAX),
+            )
+            .map(|n| n as u64)
+        });
+        let idempotent = f.get("idempotent").and_then(|v| match v {
+            Value::Bool(b) => Some(*b),
+            other => {
+                self.wrong_type(&join(path, "idempotent"), "a boolean", other);
+                None
+            }
+        });
+        TaskDefaults {
+            timeout_seconds,
+            max_attempts,
+            retry_delay_seconds,
+            idempotent,
+        }
+    }
+
+    fn defaults(&mut self, v: &Value) -> Option<TaskDefaults> {
+        let Value::Map(entries) = v else {
+            self.wrong_type("defaults", "a mapping of task settings", v);
+            return None;
+        };
+        let errors_before = self.diags.len();
+        let f = self.fields(entries, "defaults", DEFAULT_FIELDS);
+        let d = self.task_settings(&f, "defaults");
+        (self.diags.len() == errors_before).then_some(d)
+    }
+
+    fn tasks(
+        &mut self,
+        v: &Value,
+        defaults: Option<&TaskDefaults>,
+    ) -> Option<BTreeMap<TaskId, TaskSpec>> {
         let Value::Map(entries) = v else {
             self.wrong_type("tasks", "a mapping of task IDs to tasks", v);
             return None;
@@ -395,7 +504,7 @@ impl Decoder {
             if let Some((_, deps)) = first_deps {
                 raw_deps.push((join(&path, "depends_on"), deps));
             }
-            match self.task(body, &path) {
+            match self.task(body, &path, defaults) {
                 Some(spec) => {
                     decoded.insert(id, spec);
                 }
@@ -421,7 +530,7 @@ impl Decoder {
         ok.then_some(decoded)
     }
 
-    fn task(&mut self, v: &Value, path: &str) -> Option<TaskSpec> {
+    fn task(&mut self, v: &Value, path: &str, defaults: Option<&TaskDefaults>) -> Option<TaskSpec> {
         let Value::Map(entries) = v else {
             self.wrong_type(path, "a mapping", v);
             return None;
@@ -436,52 +545,34 @@ impl Decoder {
             .get("depends_on")
             .map(|v| self.depends_on(v, &join(path, "depends_on")))
             .unwrap_or(Some(Vec::new()));
-        let timeout_seconds = f.get("timeout_seconds").map(|v| {
-            self.int_in_range(v, &join(path, "timeout_seconds"), 1, i64::MAX)
-                .map(|n| n as u64)
-        });
-        let max_attempts = f.get("max_attempts").map(|v| {
-            self.int_in_range(
-                v,
-                &join(path, "max_attempts"),
-                1,
-                i64::from(MAX_ATTEMPTS_LIMIT),
-            )
-            .map(|n| n as u32)
-        });
-        let retry_delay_seconds = f.get("retry_delay_seconds").map(|v| {
-            self.int_in_range(
-                v,
-                &join(path, "retry_delay_seconds"),
-                0,
-                i64::try_from(MAX_RETRY_DELAY_SECONDS).unwrap_or(i64::MAX),
-            )
-            .map(|n| n as u64)
-        });
-        let idempotent = match f.get("idempotent") {
-            None => Some(false),
-            Some(Value::Bool(b)) => Some(*b),
-            Some(other) => {
-                self.wrong_type(&join(path, "idempotent"), "a boolean", other);
-                None
-            }
-        };
+        let own = self.task_settings(&f, path);
         let env = f
             .get("env")
             .map(|v| self.env(v, &join(path, "env")))
             .unwrap_or(Some(BTreeMap::new()));
+        let max_concurrency = f.get("max_concurrency").and_then(|v| {
+            self.int_in_range(
+                v,
+                &join(path, "max_concurrency"),
+                1,
+                i64::from(MAX_CONCURRENCY_LIMIT),
+            )
+            .map(|n| n as u32)
+        });
 
         if self.diags.len() != errors_before {
             return None;
         }
+        let d = defaults.cloned().unwrap_or_default();
         Some(TaskSpec {
             command: command?,
             depends_on: depends_on?,
-            timeout_seconds: timeout_seconds.flatten(),
-            max_attempts: max_attempts.flatten(),
-            retry_delay_seconds: retry_delay_seconds.flatten(),
-            idempotent: idempotent?,
+            timeout_seconds: own.timeout_seconds.or(d.timeout_seconds),
+            max_attempts: own.max_attempts.or(d.max_attempts),
+            retry_delay_seconds: own.retry_delay_seconds.or(d.retry_delay_seconds),
+            idempotent: own.idempotent.or(d.idempotent).unwrap_or(false),
             env: env?,
+            max_concurrency,
         })
     }
 

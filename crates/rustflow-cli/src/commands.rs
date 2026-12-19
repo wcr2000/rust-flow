@@ -248,6 +248,7 @@ pub(crate) fn run(
     });
     let mut interrupted = false;
     let mut failures = 0u32;
+    let mut waiting_said: Option<String> = None;
     loop {
         if stop.load(Ordering::SeqCst) {
             interrupted = true;
@@ -255,6 +256,19 @@ pub(crate) fn run(
                 .shutdown(&mut store, now())
                 .map_err(|e| failed(format!("stopping tasks: {e}")))?;
             eprintln!("interrupted; stopped {}", plural(stopped, "task"));
+            // A run that never started (RF-115) would otherwise wait in the
+            // queue and hold up later runs of the pipeline: cancel it.
+            if store
+                .run(&run_id)
+                .ok()
+                .flatten()
+                .is_some_and(|r| r.state == RunState::Queued)
+            {
+                store
+                    .request_cancel(&run_id, now())
+                    .map_err(|e| failed(format!("canceling the queued run: {e}")))?;
+                eprintln!("run {run_id} had not started; canceled it");
+            }
             tick(&mut store, now()).map_err(|e| failed(format!("recording the stop: {e}")))?;
             break;
         }
@@ -262,6 +276,14 @@ pub(crate) fn run(
             Ok(report) => {
                 failures = 0;
                 print_step(&report);
+                if let Some((_, reason)) = report.tick.waiting.iter().find(|(id, _)| *id == run_id)
+                {
+                    let text = reason.to_string();
+                    if waiting_said.as_deref() != Some(text.as_str()) {
+                        eprintln!("run {run_id} is waiting to start: {text}");
+                        waiting_said = Some(text);
+                    }
+                }
             }
             Err(e) => {
                 failures += 1;

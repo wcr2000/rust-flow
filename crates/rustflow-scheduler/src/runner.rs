@@ -20,7 +20,9 @@ use rustflow_executor::{
 use rustflow_observability::{LineRedactor, Redactor};
 use rustflow_storage::{FinishOutcome, LogStream, Store, StoreError};
 
-use crate::{AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, record_result, tick};
+use crate::{
+    AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, record_result, tick_scoped,
+};
 
 /// How a [`Runner`] works.
 #[derive(Debug, Clone)]
@@ -226,7 +228,7 @@ impl Runner {
         keep(self.collect_finished(store, now, &mut report));
         keep(self.supervise(store, now));
         if first_error.is_none() {
-            match tick(store, now) {
+            match tick_scoped(store, now, self.config.only_run.as_deref()) {
                 Ok(t) => report.tick = t,
                 Err(e) => first_error = Some(e),
             }
@@ -631,10 +633,22 @@ impl Runner {
         report: &mut StepReport,
     ) -> Result<()> {
         let lease_until = now.plus_millis(millis(self.config.lease));
-        let claim = match store.claim(run_id, task_id, &self.config.worker_id, lease_until, now) {
+        let claim = match store.claim_limited(
+            run_id,
+            task_id,
+            &self.config.worker_id,
+            lease_until,
+            now,
+            task.max_concurrency,
+        ) {
             Ok(c) => c,
-            // Another runner took it, or it changed meanwhile.
-            Err(StoreError::Conflict(_) | StoreError::AttemptsExhausted { .. }) => return Ok(()),
+            // Another runner took it, it changed meanwhile, or its task is
+            // at its concurrency limit (RF-115); a later step tries again.
+            Err(
+                StoreError::Conflict(_)
+                | StoreError::AttemptsExhausted { .. }
+                | StoreError::LimitReached(_),
+            ) => return Ok(()),
             Err(e) => return Err(e.into()),
         };
         report.started.push(StartedAttempt {

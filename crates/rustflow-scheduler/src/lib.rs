@@ -31,6 +31,9 @@ pub use policy::{
 };
 pub use resolve::{Resolution, resolve_task};
 pub use runner::{FinishedAttempt, Runner, RunnerConfig, StartedAttempt, StepReport};
+pub use rustflow_storage::WaitReason;
 pub use rustflow_storage::{MissedBatch, MissedReason, ScheduleRecord};
 pub use schedule::schedule_run_key;
-pub use tick::{RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result, tick};
+pub use tick::{
+    RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result, tick, tick_scoped,
+};

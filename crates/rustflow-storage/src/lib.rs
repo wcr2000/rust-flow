@@ -251,6 +251,48 @@ pub struct Finish {
     pub eligible_at: Option<UnixMillis>,
 }
 
+/// Result of [`Store::admit_run`] (RF-115).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    /// The run moved from `queued` to `running`.
+    Admitted,
+    /// The run stays `queued`, for this reason.
+    Waiting(WaitReason),
+    /// The run is `queued` but its cancellation was requested; it will be
+    /// canceled, never admitted. Nothing changed.
+    CancelRequested,
+    /// The run is not `queued` (already admitted, canceled or ended);
+    /// nothing changed.
+    NotQueued,
+}
+
+/// Why a queued run was not admitted (RF-115).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The pipeline already has `active` runs `running` or `needs_review`,
+    /// at or above its `limit`.
+    AtLimit {
+        /// Active runs of the pipeline.
+        active: u32,
+        /// The run's `max_active_runs`.
+        limit: u32,
+    },
+    /// An older queued run of the pipeline goes first.
+    BehindOlderRun,
+}
+
+impl std::fmt::Display for WaitReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AtLimit { active, limit } => write!(
+                f,
+                "{active} run(s) of the pipeline are active (max_active_runs {limit})"
+            ),
+            Self::BehindOlderRun => f.write_str("an older queued run of the pipeline goes first"),
+        }
+    }
+}
+
 /// Result of [`Store::finish_attempt`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinishOutcome {
@@ -658,6 +700,22 @@ impl Store {
         lease_until: UnixMillis,
         now: UnixMillis,
     ) -> Result<Claim> {
+        self.claim_limited(run_id, task_id, worker_id, lease_until, now, None)
+    }
+
+    /// Like [`Store::claim`], and also refuse with
+    /// [`StoreError::LimitReached`] when `max_concurrency` attempts of this
+    /// task (its mapped copies included) already run across the runs of the
+    /// pipeline, counted in the same transaction (RF-115).
+    pub fn claim_limited(
+        &mut self,
+        run_id: &str,
+        task_id: &str,
+        worker_id: &str,
+        lease_until: UnixMillis,
+        now: UnixMillis,
+        max_concurrency: Option<u32>,
+    ) -> Result<Claim> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -681,6 +739,26 @@ impl Store {
                 task_id: task_id.to_owned(),
                 max_attempts,
             });
+        }
+        if let Some(limit) = max_concurrency {
+            let base = base_task_id(task_id);
+            // Running attempts mirror running task instances (claim and
+            // finish change both together), and `attempt_by_state` keeps
+            // this count independent of how much history is stored.
+            let running: u32 = tx.query_row(
+                "SELECT COUNT(*) FROM attempt a
+                 JOIN run r ON r.run_id = a.run_id
+                 WHERE a.state = 'running'
+                   AND r.workflow = (SELECT workflow FROM run WHERE run_id = ?1)
+                   AND (a.task_id = ?2 OR substr(a.task_id, 1, length(?2) + 1) = ?2 || '[')",
+                [run_id, base],
+                |r| r.get(0),
+            )?;
+            if running >= limit {
+                return Err(StoreError::LimitReached(format!(
+                    "task `{base}` already has {running} running attempt(s) (max_concurrency {limit})"
+                )));
+            }
         }
         let number = attempts + 1;
         let fence = fence + 1;
@@ -910,6 +988,89 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(FinishOutcome::Accepted)
+    }
+
+    /// Move a `queued` run to `running` if its pipeline has fewer than
+    /// `max_active_runs` active runs (`running` or `needs_review`) and no
+    /// older queued run of the pipeline is waiting, checked and applied in
+    /// one transaction (RF-115). `None` means no limit, but the run still
+    /// waits behind older queued runs of the pipeline only when a limit is
+    /// set.
+    pub fn admit_run(
+        &mut self,
+        run_id: &str,
+        max_active_runs: Option<u32>,
+        now: UnixMillis,
+    ) -> Result<Admission> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, bool, i64, i64)> = tx
+            .query_row(
+                "SELECT workflow, state, cancel_requested, created_at, rowid
+                 FROM run WHERE run_id = ?1",
+                [run_id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get::<_, i64>(2)? != 0,
+                        r.get(3)?,
+                        r.get(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (workflow, state, cancel_requested, created_at, rowid) =
+            row.ok_or_else(|| StoreError::NotFound(format!("run {run_id}")))?;
+        if state != RunState::Queued.as_str() {
+            return Ok(Admission::NotQueued);
+        }
+        if cancel_requested {
+            return Ok(Admission::CancelRequested);
+        }
+        if let Some(limit) = max_active_runs {
+            let active: u32 = tx.query_row(
+                "SELECT COUNT(*) FROM run
+                 WHERE workflow = ?1 AND state IN ('running', 'needs_review')",
+                [&workflow],
+                |r| r.get(0),
+            )?;
+            if active >= limit {
+                return Ok(Admission::Waiting(WaitReason::AtLimit { active, limit }));
+            }
+            let older: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM run
+                     WHERE workflow = ?1 AND state = 'queued' AND cancel_requested = 0
+                       AND (created_at < ?2 OR (created_at = ?2 AND rowid < ?3)))",
+                params![workflow, created_at, rowid],
+                |r| r.get(0),
+            )?;
+            if older {
+                return Ok(Admission::Waiting(WaitReason::BehindOlderRun));
+            }
+        }
+        tx.execute(
+            "UPDATE run SET state = 'running', started_at = COALESCE(started_at, ?2)
+             WHERE run_id = ?1",
+            params![run_id, now.0],
+        )?;
+        let detail = match max_active_runs {
+            Some(limit) => format!("admitted (max_active_runs {limit})"),
+            None => "admitted".to_owned(),
+        };
+        insert_event(
+            &tx,
+            &EventInput {
+                kind: "run_state",
+                from_state: Some(RunState::Queued.as_str()),
+                to_state: Some(RunState::Running.as_str()),
+                detail: Some(&detail),
+                ..EventInput::new(run_id, &self.actor, now)
+            },
+        )?;
+        tx.commit()?;
+        Ok(Admission::Admitted)
     }
 
     /// Durably request cancellation of a run. Returns `false` if the run is
@@ -1255,6 +1416,15 @@ fn version_for(conn: &Connection, workflow: &str, snapshot: &str, now: UnixMilli
     Ok(conn.last_insert_rowid())
 }
 
+/// The pipeline task a task instance belongs to: `process` for a mapped
+/// copy `process[3]` (RF-117), the ID itself otherwise.
+pub fn base_task_id(task_id: &str) -> &str {
+    match task_id.find('[') {
+        Some(i) if task_id.ends_with(']') => &task_id[..i],
+        _ => task_id,
+    }
+}
+
 /// Non-cryptographic 64-bit FNV-1a fingerprint used only to find candidate
 /// snapshot rows; equality is always confirmed on the full text.
 fn fingerprint(text: &str) -> String {
@@ -1346,6 +1516,14 @@ mod tests {
             })
         ));
         assert!(matches!(check_not_too_new(-1), Err(StoreError::Corrupt(_))));
+    }
+
+    #[test]
+    fn mapped_copies_belong_to_their_task() {
+        assert_eq!(base_task_id("process"), "process");
+        assert_eq!(base_task_id("process[3]"), "process");
+        assert_eq!(base_task_id("process[12]"), "process");
+        assert_eq!(base_task_id("odd["), "odd[");
     }
 
     #[test]
