@@ -90,11 +90,20 @@ fn status_and_upgrade_of_a_new_store() {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(
         out(&o).contains(&format!(
-            "schema: created at version {LATEST_SCHEMA_VERSION}"
+            "schema: now at version {LATEST_SCHEMA_VERSION} (was empty)"
         )),
         "{}",
         out(&o)
     );
+    let files = |d: &TempDir| {
+        let mut names: Vec<String> = std::fs::read_dir(d.0.join("state"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = (files(&d), std::fs::read(d.db()).unwrap());
     let o = rustflow(&["db", "status", "--state-dir", &d.state()]);
     let s = out(&o);
     assert!(
@@ -102,6 +111,11 @@ fn status_and_upgrade_of_a_new_store() {
             "schema: version {LATEST_SCHEMA_VERSION} (up to date)"
         )),
         "{s}"
+    );
+    assert_eq!(
+        (files(&d), std::fs::read(d.db()).unwrap()),
+        before,
+        "status changed or created nothing"
     );
     assert!(s.contains("scheduler: no serve holds the lease"), "{s}");
     let o = rustflow(&["db", "upgrade", "--state-dir", &d.state()]);
@@ -151,7 +165,7 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     let o = rustflow(&["db", "upgrade", "--state-dir", &d.state()]);
     assert!(
         out(&o).contains(&format!(
-            "schema: upgraded from version {older} to {LATEST_SCHEMA_VERSION}"
+            "schema: now at version {LATEST_SCHEMA_VERSION} (was {older})"
         )),
         "{}",
         out(&o)
@@ -181,4 +195,50 @@ fn a_newer_store_is_refused_and_left_alone() {
     let o = rustflow(&["db", "upgrade", "--state-dir", &d.state()]);
     assert_eq!(o.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&o.stderr).contains("upgrade RustFlow"));
+    let c = rusqlite::Connection::open(d.db()).unwrap();
+    let v: i64 = c
+        .query_row("SELECT MAX(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(v, newer, "left alone");
+}
+
+#[test]
+fn an_empty_file_is_not_a_store_yet() {
+    let d = TempDir::new("rf132-empty");
+    std::fs::create_dir_all(d.0.join("state")).unwrap();
+    std::fs::write(d.db(), b"").unwrap();
+    let o = rustflow(&["db", "status", "--state-dir", &d.state()]);
+    assert!(o.status.success());
+    assert!(out(&o).contains("(not created yet)"), "{}", out(&o));
+}
+
+#[test]
+fn status_shows_the_scheduler_leader() {
+    let d = TempDir::new("rf132-lease");
+    assert!(
+        rustflow(&["db", "upgrade", "--state-dir", &d.state()])
+            .status
+            .success()
+    );
+    {
+        let mut s = rustflow_storage::Store::open(d.db()).unwrap();
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let now = rustflow_core::UnixMillis(i64::try_from(ms).unwrap());
+        let until = rustflow_core::UnixMillis(now.0 + 60_000);
+        assert!(
+            s.claim_leadership("scheduler", "serve-x-1-abc", now, until)
+                .unwrap()
+        );
+    }
+    let o = rustflow(&["db", "status", "--state-dir", &d.state()]);
+    assert!(
+        out(&o).contains("scheduler: serve-x-1-abc leads"),
+        "{}",
+        out(&o)
+    );
 }

@@ -284,7 +284,7 @@ fn db_status_and_upgrade_work_on_postgres() {
     );
     let o = rustflow(&db, &["db", "upgrade", "--state-dir", &d.state("a")]);
     assert!(
-        text(&o.stdout).contains("schema: created at version"),
+        text(&o.stdout).contains("(was empty)"),
         "{}",
         text(&o.stdout)
     );
