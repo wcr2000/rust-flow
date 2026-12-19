@@ -1,0 +1,40 @@
+# RustFlow in the kind cluster: one pod (scheduler, API and executor in one
+# process), SQLite state on an emptyDir (fresh per cold repeat), generated
+# pipelines and the effect sink from the node's /bench mount.
+# Status: written for the suite, not yet run.
+apiVersion: v1
+kind: Namespace
+metadata: {name: rfbench}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rustflow, namespace: rfbench}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: rustflow}}
+  template:
+    metadata: {labels: {app: rustflow}}
+    spec:
+      securityContext: {runAsUser: 50000, fsGroup: 50000}
+      containers:
+        - name: rustflow
+          image: rustflow-bench/rustflow:dev
+          imagePullPolicy: Never
+          args: [serve, --pipelines, /bench/pipelines, --bind, "127.0.0.1:8080",
+                 --parallel, "32", --state-dir, /state, --token-file, /run/bench/api-token]
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+          volumeMounts:
+            - {name: bench, mountPath: /bench}
+            - {name: state, mountPath: /state}
+            - {name: token, mountPath: /run/bench, readOnly: true}
+          readinessProbe:
+            exec: {command: [/bin/sh, -c, "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health/ready')\""]}
+            periodSeconds: 2
+      volumes:
+        - name: bench
+          hostPath: {path: /bench, type: Directory}
+        - name: state
+          emptyDir: {}
+        - name: token
+          secret: {secretName: rfbench-token, items: [{key: api-token, path: api-token}]}

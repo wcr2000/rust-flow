@@ -1,0 +1,104 @@
+# Apache Airflow 3.1.7 on one host, for the single-host profile.
+# Two executor variants, chosen with a profile:
+#   docker compose -f compose.yaml --profile local  up -d   # LocalExecutor
+#   docker compose -f compose.yaml --profile celery up -d   # CeleryExecutor + Redis + 1 worker
+# Set AIRFLOW_EXECUTOR=CeleryExecutor for the celery profile (run_suite.sh does).
+# Benchmark-only credentials (admin/admin, fixed JWT secret): never reuse them.
+name: rfbench-airflow
+
+x-airflow: &airflow
+  image: ${AIRFLOW_BENCH_IMAGE:-rustflow-bench/airflow:3.1.7}
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: ${AIRFLOW_EXECUTOR:-LocalExecutor}
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CELERY__BROKER_URL: redis://redis:6379/0
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+    AIRFLOW__CORE__PARALLELISM: ${BENCH_PARALLELISM:-32}
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: rustflow-bench-only-jwt-secret-not-for-production
+    AIRFLOW__API__SECRET_KEY: rustflow-bench-only-secret-key
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/bench/sam-passwords.json
+    BENCH_ENGINE_LABEL: ${BENCH_ENGINE_LABEL:-airflow-local}
+    BENCH_SINK: /bench/sink
+  volumes:
+    - ${BENCH_SINK_HOST:?set BENCH_SINK_HOST}:/bench/sink
+    - ./sam-passwords.json:/opt/bench/sam-passwords.json:ro
+  depends_on: &airflow-deps
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: rfbench-postgres
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 2s
+      retries: 60
+    profiles: [local, celery]
+
+  redis:
+    image: redis:7.4
+    container_name: rfbench-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 60
+    profiles: [celery]
+
+  airflow-init:
+    <<: *airflow
+    container_name: rfbench-airflow-init
+    command: ["db", "migrate"]
+    restart: "no"
+    profiles: [local, celery]
+
+  airflow-apiserver:
+    <<: *airflow
+    container_name: rfbench-airflow-apiserver
+    command: ["api-server"]
+    ports: ["127.0.0.1:18080:8080"]
+    depends_on:
+      <<: *airflow-deps
+      airflow-init:
+        condition: service_completed_successfully
+    profiles: [local, celery]
+
+  airflow-scheduler:
+    <<: *airflow
+    container_name: rfbench-airflow-scheduler
+    command: ["scheduler"]
+    depends_on:
+      <<: *airflow-deps
+      airflow-init:
+        condition: service_completed_successfully
+    profiles: [local, celery]
+
+  airflow-dag-processor:
+    <<: *airflow
+    container_name: rfbench-airflow-dag-processor
+    command: ["dag-processor"]
+    depends_on:
+      <<: *airflow-deps
+      airflow-init:
+        condition: service_completed_successfully
+    profiles: [local, celery]
+
+  airflow-worker:
+    <<: *airflow
+    container_name: rfbench-airflow-worker
+    command: ["celery", "worker", "--concurrency", "${BENCH_PARALLELISM:-32}"]
+    depends_on:
+      <<: *airflow-deps
+      redis:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    profiles: [celery]

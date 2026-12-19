@@ -26,6 +26,7 @@ upstream material is attributed under its applicable license.
 | RF-005 retries with backoff, lost-lease recovery, failure propagation (scheduler tick) | implemented and tested |
 | RF-006 cron schedules (IANA timezones, DST policy, catchup, pause/resume) and manual runs with idempotency tokens | implemented and tested |
 | RF-007 CLI (`validate`, `run`, `serve`, `status`, `cancel`, `logs`) and versioned HTTP API with bearer-token auth, loopback-only by default; stored task logs | implemented and tested |
+| Benchmark suite vs Airflow 3.1.7 (`benchmarks/`) | tooling, configs and CI smoke in place; **no results yet** |
 | RF-008 best-effort log redaction, log retention (`serve --log-retention-days`, `prune-logs`), run export, graph endpoints and an original dashboard at `/ui/` | implemented and tested |
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and

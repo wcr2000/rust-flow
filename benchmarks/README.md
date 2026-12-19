@@ -1,0 +1,64 @@
+# Benchmarks
+
+Reproducible comparison of RustFlow and Apache Airflow 3.1.7, following
+[BENCHMARK_PROTOCOL](../docs/sop/BENCHMARK_PROTOCOL.md). What is compared, on what hardware and what
+counts as a win: [PLAN.md](PLAN.md).
+
+> **No benchmark results exist yet.** The suite and its CI smoke job are in place; nothing in this
+> folder is a measured result until `results/` holds a run with its manifest and raw files.
+
+## Layout
+
+```text
+config/workloads.json          single source of truth for every workload (graphs, durations, retries, rates)
+payload/rf_payload.py          the task body both engines run (stdlib only; records one effect line per call)
+payload/bench_spec.py          expands workloads.json into engine-neutral pipelines
+fixtures/airflow/dags/         Airflow DAG file built from bench_spec (original code)
+scripts/gen_rustflow.py        writes RustFlow YAML pipelines from bench_spec
+scripts/driver.py              triggers runs (serial, random arrivals, or engine cron) through each engine's API
+scripts/collect.py             exports attempt timings from each engine's own state into one CSV schema
+scripts/sample_resources.py    CPU/memory sampler (cgroup v2, docker, or kubectl top)
+scripts/summarize.py           metrics, correctness gate, one row in the protocol's data schema
+scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
+scripts/env_manifest.sh        records host, tools, commit and image IDs
+scripts/check_airflow_dags.py  checks the Airflow DAGs match workloads.json (needs Airflow installed)
+config/rustflow/               RustFlow image, single-host compose, kind manifest
+config/airflow/                Airflow image, single-host compose (Local / Celery), kind + Helm values
+tests/                         unit tests for the tooling
+results/                       raw runs: results/<date>/<commit>/<workload>/<engine>/repeat-NN/
+```
+
+## Running
+
+Requirements: Linux with cgroup v2, Docker with compose v2, Python 3.10+. The kind profile also needs
+kind, kubectl and helm.
+
+```sh
+# single host: RustFlow vs Airflow LocalExecutor vs Airflow CeleryExecutor
+benchmarks/scripts/run_suite.sh --profile single-host \
+    --engines rustflow,airflow-local,airflow-celery \
+    --workload w4_short_tasks_load --rate 30 --repeats 5
+
+# one w1 duration only
+benchmarks/scripts/run_suite.sh --engines rustflow,airflow-local \
+    --workload w1_sequential --pipelines w1_seq_d3s --repeats 5
+
+# kind: Airflow KubernetesExecutor vs Airflow multi-executor vs RustFlow (configs not yet run)
+benchmarks/scripts/run_suite.sh --profile kind \
+    --engines rustflow-k8s,airflow-k8s,airflow-multi --workload w5_cron_fleet --repeats 5
+```
+
+Each repeat folder keeps `window.json`, `runs.jsonl`, `attempts.csv`, `effects.jsonl`,
+`samples.csv`, `summary.json` and the driver log. `results.csv` beside the repeats uses the protocol's
+data schema; unknown values are `null`.
+
+Workloads RustFlow does not support yet (w2 mapped, w6) are recorded as N/A for RustFlow and run on
+Airflow only.
+
+## Rules
+
+- No result is published without its manifest, raw files and a passing correctness gate.
+- CI smoke output (`.github/workflows/bench.yml`) comes from shared runners and is never a result.
+- Workload parameters are generic and round; no fixture comes from a real deployment.
+- Benchmark credentials in the configs (admin/admin, fixed JWT secret) are for local benchmark
+  containers only.
