@@ -288,19 +288,43 @@ impl Store {
     /// attempts already pruned, are left alone, so running it again changes
     /// nothing. See specs/RF-008-logs-and-dashboard.md, section Retention.
     pub fn prune_logs(&mut self, ended_before: UnixMillis, now: UnixMillis) -> Result<PruneReport> {
+        let mut report = PruneReport::default();
+        loop {
+            let (r, more) = self.prune_logs_batch(ended_before, now, 1000)?;
+            report.attempts += r.attempts;
+            report.chunks += r.chunks;
+            if !more {
+                return Ok(report);
+            }
+        }
+    }
+
+    /// Like [`Store::prune_logs`], for at most `limit` attempts, lowest
+    /// attempt IDs first; also returns whether more may be left. Attempts
+    /// already reduced to the one marker are not looked at again.
+    pub fn prune_logs_batch(
+        &mut self,
+        ended_before: UnixMillis,
+        now: UnixMillis,
+        limit: u32,
+    ) -> Result<(PruneReport, bool)> {
         let candidates: Vec<i64> = {
             let mut stmt = self.conn.prepare(
-                "SELECT DISTINCT l.attempt_id
+                "SELECT l.attempt_id
                  FROM log_chunk l
                  JOIN attempt a ON a.attempt_id = l.attempt_id
                  JOIN run r ON r.run_id = a.run_id
                  WHERE r.state IN ('succeeded', 'failed', 'canceled')
                    AND r.ended_at IS NOT NULL AND r.ended_at < ?1
-                 ORDER BY l.attempt_id",
+                 GROUP BY l.attempt_id
+                 HAVING COUNT(*) > 1 OR MAX(l.stream) <> 'system'
+                 ORDER BY l.attempt_id
+                 LIMIT ?2",
             )?;
-            let rows = stmt.query_map([ended_before.0], |r| r.get(0))?;
+            let rows = stmt.query_map(params![ended_before.0, limit.max(1)], |r| r.get(0))?;
             rows.collect::<std::result::Result<_, _>>()?
         };
+        let more = candidates.len() >= usize::try_from(limit.max(1)).unwrap_or(usize::MAX);
         let marker = format!("{RETENTION_MARKER}{}", now.to_rfc3339());
         let mut report = PruneReport::default();
         // One short transaction per attempt, so a large first pass never
@@ -311,7 +335,7 @@ impl Store {
                 report.chunks += chunks;
             }
         }
-        Ok(report)
+        Ok((report, more))
     }
 
     /// Replace one attempt's output with the marker; `None` if it has no

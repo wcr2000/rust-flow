@@ -142,16 +142,20 @@ fn wait_status(d: &TempDir, run_id: &str, want: &str) -> String {
 
 /// A `serve` on `dags/` and the shared state directory; returns it, its
 /// address and its output.
-fn serve(d: &TempDir) -> (Child, SocketAddr, Receiver<String>) {
-    let (child, rx) = spawn(&[
+fn serve(d: &TempDir, extra: &[&str]) -> (Child, SocketAddr, Receiver<String>) {
+    let state = d.state();
+    let dags = d.path("dags");
+    let mut a = vec![
         "serve",
         "--pipelines",
-        d.path("dags").to_str().unwrap(),
+        dags.to_str().unwrap(),
         "--bind",
         "127.0.0.1:0",
         "--state-dir",
-        &d.state(),
-    ]);
+        &state,
+    ];
+    a.extend_from_slice(extra);
+    let (child, rx) = spawn(&a);
     let addr = wait_line(&rx, "listening on ")
         .trim_start_matches("listening on ")
         .parse()
@@ -166,9 +170,9 @@ fn a_standby_serve_takes_over_when_the_leader_stops() {
         "dags/p.yaml",
         "version: 1\nname: p\ntasks:\n  a:\n    command: [\"true\"]\n  b:\n    depends_on: [a]\n    command: [\"true\"]\n",
     );
-    let (mut first, _, rx1) = serve(&d);
+    let (mut first, _, rx1) = serve(&d, &[]);
     assert!(wait_line(&rx1, "scheduling: ").ends_with(" leads"));
-    let (mut second, addr2, rx2) = serve(&d);
+    let (mut second, addr2, rx2) = serve(&d, &[]);
     let standby = wait_line(&rx2, "standby: ");
     assert!(standby.contains("serve-"), "{standby}");
 
@@ -185,5 +189,95 @@ fn a_standby_serve_takes_over_when_the_leader_stops() {
     );
     let run = run_id_of(&post(addr2, "/api/v1/workflows/p/runs"));
     wait_status(&d, &run, " succeeded ");
+    assert_eq!(stop(&mut second), 0);
+}
+
+fn signal(child: &Child, sig: &str) {
+    let st = Command::new("kill")
+        .args([sig, &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(st.success());
+}
+
+#[test]
+fn a_hung_leader_is_replaced_when_its_lease_runs_out() {
+    let d = TempDir::new("rf130-hung");
+    d.write(
+        "dags/p.yaml",
+        "version: 1\nname: p\ntasks:\n  a:\n    command: [\"true\"]\n",
+    );
+    let (mut first, _, rx1) = serve(&d, &[]);
+    wait_line(&rx1, "scheduling: ");
+    let (mut second, addr2, rx2) = serve(&d, &[]);
+    wait_line(&rx2, "standby: ");
+
+    // The leader stops answering but keeps its lease for a while.
+    signal(&first, "-STOP");
+    let paused = Instant::now();
+    let run = run_id_of(&post(addr2, "/api/v1/workflows/p/runs"));
+    // The standby does not tick: the run makes no progress meanwhile.
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        status(&d, &run)
+            .lines()
+            .next()
+            .unwrap()
+            .contains(" queued "),
+        "{}",
+        status(&d, &run)
+    );
+    assert!(wait_line(&rx2, "scheduling: ").ends_with(" leads"));
+    let took = paused.elapsed();
+    assert!(
+        took >= Duration::from_secs(9) && took < Duration::from_secs(25),
+        "took over after {took:?}"
+    );
+    wait_status(&d, &run, " succeeded ");
+
+    // The old leader wakes up, finds the lease taken and stands by.
+    signal(&first, "-CONT");
+    assert!(wait_line(&rx1, "standby: ").contains("serve-"));
+    assert_eq!(stop(&mut second), 0);
+    assert_eq!(stop(&mut first), 0);
+}
+
+#[test]
+fn a_draining_leader_hands_over_before_its_tasks_finish() {
+    let d = TempDir::new("rf130-drain");
+    d.write(
+        "dags/p.yaml",
+        "version: 1\nname: p\ntasks:\n  slow:\n    command: [sleep, \"4\"]\n",
+    );
+    let (mut first, addr1, rx1) = serve(&d, &["--drain-seconds", "30"]);
+    wait_line(&rx1, "scheduling: ");
+    // The standby runs no tasks, so the slow task runs in the leader.
+    let (mut second, _, rx2) = serve(&d, &["--no-execute"]);
+    wait_line(&rx2, "standby: ");
+    let run = run_id_of(&post(addr1, "/api/v1/workflows/p/runs"));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !status(&d, &run).contains("  slow running ") {
+        assert!(Instant::now() < deadline, "{}", status(&d, &run));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    signal(&first, "-TERM");
+    let asked = Instant::now();
+    assert!(wait_line(&rx2, "scheduling: ").ends_with(" leads"));
+    assert!(
+        asked.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert!(
+        first.try_wait().unwrap().is_none(),
+        "the old leader is still draining"
+    );
+    // The task finishes in the draining process; the new leader finishes the run.
+    wait_status(&d, &run, " succeeded ");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while first.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "drain did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert_eq!(stop(&mut second), 0);
 }

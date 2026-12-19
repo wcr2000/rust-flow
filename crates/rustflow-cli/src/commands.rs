@@ -64,6 +64,10 @@ const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 const LEADER_TTL: Duration = Duration::from_secs(15);
 const LEADER_RENEW: Duration = Duration::from_secs(5);
 const STANDBY_POLL: Duration = Duration::from_secs(2);
+/// A leader stops acting this long before its lease could run out.
+const LEADER_MARGIN: Duration = Duration::from_secs(3);
+/// Attempts whose output one retention batch replaces.
+const LOG_BATCH: u32 = 500;
 const SCHEDULER_ROLE: &str = "scheduler";
 /// Milliseconds in a day.
 const DAY_MS: i64 = 86_400_000;
@@ -1094,8 +1098,9 @@ pub(crate) fn serve(
         .spawn(move || server.run(&api_flag))
         .map_err(|e| failed(format!("cannot start the API thread: {e}")))?;
 
+    let mut lead = Lead::new();
     let mut runner = Runner::new(RunnerConfig {
-        worker_id: format!("serve-{}", std::process::id()),
+        worker_id: lead.holder.clone(),
         parallel: parallel.unwrap_or_else(default_parallel),
         launcher: launcher(),
         pools: execution.pools.clone(),
@@ -1110,15 +1115,11 @@ pub(crate) fn serve(
     }
     let mut retention_state = RetentionState::default();
     let mut dataset_errors: HashMap<String, String> = HashMap::new();
-    let mut lead = Lead::new();
     while !stop.load(Ordering::SeqCst) {
-        let t = now();
-        let leading = lead.check(&mut store, t);
-        runner.set_tick(leading);
-        if leading {
+        if lead.check(&mut store) {
             schedule_pass(
                 &mut store,
-                t,
+                &mut lead,
                 &loaded,
                 &mut dataset_errors,
                 Retention {
@@ -1127,13 +1128,24 @@ pub(crate) fn serve(
                 },
                 &mut retention_state,
             );
+        } else {
+            // Said again if it still fails after this serve leads again.
+            dataset_errors.clear();
         }
+        // Checked again: a long pass may have outlived the lease.
+        let leading = lead.check(&mut store);
+        runner.set_tick(leading);
+        let t = now();
         if let Err(e) = runner.step(&mut store, t) {
             eprintln!("step failed, retrying: {e}");
         }
         std::thread::sleep(SERVE_STEP);
     }
     eprintln!("shutting down");
+    // Hand the scheduler role over first: a standby takes it within its
+    // poll interval while this process drains its tasks.
+    runner.set_tick(false);
+    lead.release(&mut store);
     // Stop accepting first, then stop the tasks; the accept loop notices
     // the flag within its poll interval and no client can delay it.
     stop_api.store(true, Ordering::SeqCst);
@@ -1144,16 +1156,15 @@ pub(crate) fn serve(
     }
     if !flush_results(&mut runner, &mut store) {
         eprintln!(
-            "{} could not be recorded; their leases expire and are recovered at the next start",
+            "{} could not be recorded; their leases expire and the leading serve recovers them",
             plural(runner.active(), "result")
         );
     }
-    // Let runs follow their stopped tasks now rather than at the next start.
+    // Let runs follow their stopped tasks now rather than at the next start
+    // (harmless if another serve leads: every tick step is compare-and-set).
     if let Err(e) = tick(&mut store, now()) {
         eprintln!("recording the stop failed: {e}");
     }
-    // A standby takes over at once instead of when the lease runs out.
-    lead.release(&mut store);
     let _ = api.join();
     Ok(ExitCode::SUCCESS)
 }
@@ -1162,6 +1173,8 @@ pub(crate) fn serve(
 #[derive(Default)]
 struct RetentionState {
     last_prune: Option<std::time::Instant>,
+    /// More old output is left than one batch replaced.
+    log_backlog: bool,
     // History: one batch per loop turn while a backlog remains (so a large
     // first cleanup never holds up the scheduler), then hourly.
     last_history: Option<std::time::Instant>,
@@ -1174,6 +1187,11 @@ struct Lead {
     holder: String,
     leading: bool,
     next_try: std::time::Instant,
+    /// Until when, by this host's monotonic clock, this process may act as
+    /// leader: the lease's length counted from before the claim was sent,
+    /// less a margin, so a slow claim or a stalled turn never acts on a
+    /// lease that may have run out.
+    valid_until: std::time::Instant,
     /// The other holder last reported, so a standby says it once.
     reported: Option<String>,
 }
@@ -1193,17 +1211,19 @@ impl Lead {
             ),
             leading: false,
             next_try: std::time::Instant::now(),
+            valid_until: std::time::Instant::now(),
             reported: None,
         }
     }
 
     /// Take or renew the role when due; whether this process leads now. A
     /// renewal that fails ends leading: the lease may run out meanwhile.
-    fn check(&mut self, store: &mut Store, t: UnixMillis) -> bool {
+    fn check(&mut self, store: &mut Store) -> bool {
         let now = std::time::Instant::now();
-        if now < self.next_try {
+        if now < self.next_try && (!self.leading || now < self.valid_until) {
             return self.leading;
         }
+        let t = rustflow_core::SystemClock.now();
         let until = UnixMillis(t.0.saturating_add(millis(LEADER_TTL)));
         let won = match store.claim_leadership(SCHEDULER_ROLE, &self.holder, t, until) {
             Ok(won) => won,
@@ -1223,7 +1243,8 @@ impl Lead {
                 .leadership(SCHEDULER_ROLE)
                 .ok()
                 .flatten()
-                .map(|l| l.holder);
+                .map(|l| l.holder)
+                .filter(|h| *h != self.holder);
             if other.is_some() && other != self.reported {
                 println!(
                     "standby: {} schedules; this serve takes over if it stops",
@@ -1234,14 +1255,14 @@ impl Lead {
             }
         }
         self.leading = won;
+        self.valid_until = now + LEADER_TTL.saturating_sub(LEADER_MARGIN);
         self.next_try = now + if won { LEADER_RENEW } else { STANDBY_POLL };
         won
     }
 
+    /// Give the role up (only if this process holds it; the store checks).
     fn release(&mut self, store: &mut Store) {
-        if self.leading
-            && let Err(e) = store.release_leadership(SCHEDULER_ROLE, &self.holder)
-        {
+        if let Err(e) = store.release_leadership(SCHEDULER_ROLE, &self.holder) {
             eprintln!("cannot release the scheduler lease (it runs out by itself): {e}");
         }
         self.leading = false;
@@ -1256,7 +1277,7 @@ fn millis(d: Duration) -> i64 {
 /// dataset triggers. (Ticking is switched on in the runner.)
 fn schedule_pass(
     store: &mut Store,
-    t: UnixMillis,
+    lead: &mut Lead,
     loaded: &std::collections::BTreeSet<String>,
     dataset_errors: &mut HashMap<String, String>,
     retention: Retention,
@@ -1269,11 +1290,13 @@ fn schedule_pass(
     {
         let RetentionState {
             last_prune,
+            log_backlog,
             last_history,
             history_backlog,
             history_total,
         } = state;
         let store = &mut *store;
+        let t = now();
         if let Some(days) = history_retention_days
             && (*history_backlog || last_history.is_none_or(|at| at.elapsed() >= PRUNE_EVERY))
         {
@@ -1310,23 +1333,40 @@ fn schedule_pass(
                 }
             }
         }
+        if !lead.check(store) {
+            return;
+        }
+        let t = now();
         if let Some(days) = log_retention_days
-            && last_prune.is_none_or(|at| at.elapsed() >= PRUNE_EVERY)
+            && (*log_backlog || last_prune.is_none_or(|at| at.elapsed() >= PRUNE_EVERY))
         {
             let first = last_prune.is_none();
             *last_prune = Some(std::time::Instant::now());
-            match prune(store, days, t) {
-                Ok(r) if first || r.attempts > 0 => {
-                    println!("{}", prune_line(r));
-                    let _ = io::stdout().flush();
+            match store.prune_logs_batch(cutoff(days, t), t, LOG_BATCH) {
+                Ok((r, more)) => {
+                    *log_backlog = more;
+                    if first || r.attempts > 0 {
+                        println!("{}", prune_line(r));
+                        let _ = io::stdout().flush();
+                    }
                 }
-                Ok(_) => {}
-                Err(e) => eprintln!("removing old output failed: {e}"),
+                Err(e) => {
+                    *log_backlog = false;
+                    eprintln!("removing old output failed: {e}");
+                }
             }
         }
+        if !lead.check(store) {
+            return;
+        }
+        let t = now();
         if let Err(e) = evaluate_schedules(store, t) {
             eprintln!("schedule evaluation failed: {e}");
         }
+        if !lead.check(store) {
+            return;
+        }
+        let t = now();
         match evaluate_datasets_in(store, t, |w| loaded.contains(w)) {
             Ok(r) => {
                 // Say each problem once, not on every pass.
