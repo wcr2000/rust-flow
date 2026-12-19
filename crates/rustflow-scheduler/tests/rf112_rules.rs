@@ -221,7 +221,7 @@ struct Run {
 
 impl Run {
     fn new(pipeline: &str) -> Self {
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = Store::open_for_tests().unwrap();
         let id = create_run_from_pipeline(&mut store, pipeline, "k", Trigger::Manual, None, at(0))
             .unwrap()
             .run_id()

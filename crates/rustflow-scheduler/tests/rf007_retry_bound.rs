@@ -54,7 +54,7 @@ fn retry<'a>(run_id: &'a str) -> TaskTransition<'a> {
 
 #[test]
 fn the_checked_transition_refuses_a_task_without_attempts_left() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = exhausted_in_review(&mut store);
     let r = store.transition_task_with_attempt_left(&retry(&run_id), at(10));
     assert!(
@@ -73,7 +73,7 @@ fn the_checked_transition_refuses_a_task_without_attempts_left() {
 
 #[test]
 fn the_checked_transition_still_enforces_the_expected_state() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = exhausted_in_review(&mut store);
     let mut t = retry(&run_id);
     t.from = TaskState::Ready;

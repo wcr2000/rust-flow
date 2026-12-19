@@ -99,7 +99,7 @@ const LONG: &str = "version: 1\nname: long\ntasks:\n  work:\n    command: [sleep
 
 #[test]
 fn a_process_stopped_for_a_canceled_run_is_recorded_as_canceled_even_at_shutdown() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = create_manual_run(&mut store, LONG, None, now())
         .unwrap()
         .run_id()

@@ -75,7 +75,7 @@ fn the_marker_is_as_specified_and_no_migration_is_added() {
 
 #[test]
 fn output_of_runs_that_ended_before_the_cutoff_is_replaced_by_one_marker() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let (old_run, old) = attempt(&mut store);
     store
         .append_log(old, LogStream::Stdout, b"one\n", T0)
@@ -129,7 +129,7 @@ fn output_of_runs_that_ended_before_the_cutoff_is_replaced_by_one_marker() {
 
 #[test]
 fn pruning_again_changes_nothing() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let (run, id) = attempt(&mut store);
     store.append_log(id, LogStream::Stdout, b"x\n", T0).unwrap();
     end_run(&mut store, &run, RunState::Canceled, T0);
@@ -150,7 +150,7 @@ fn pruning_again_changes_nothing() {
 
 #[test]
 fn open_runs_and_runs_that_need_review_are_never_pruned() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let (queued, a) = attempt(&mut store);
     store.append_log(a, LogStream::Stdout, b"a\n", T0).unwrap();
     let (review, b) = attempt(&mut store);
@@ -165,7 +165,7 @@ fn open_runs_and_runs_that_need_review_are_never_pruned() {
 
 #[test]
 fn attempts_without_output_are_not_given_a_marker() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let (run, id) = attempt(&mut store);
     end_run(&mut store, &run, RunState::Succeeded, T0);
     let far = UnixMillis(T0.0 + 100 * DAY);
@@ -175,7 +175,7 @@ fn attempts_without_output_are_not_given_a_marker() {
 
 #[test]
 fn a_run_ended_exactly_at_the_cutoff_is_kept() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let (run, id) = attempt(&mut store);
     store.append_log(id, LogStream::Stdout, b"x\n", T0).unwrap();
     end_run(&mut store, &run, RunState::Succeeded, T0);

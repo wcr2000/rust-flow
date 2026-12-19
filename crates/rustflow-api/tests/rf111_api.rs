@@ -15,7 +15,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef-test";
 const P: &str = "version: 1\nname: p\nparams:\n  n: { type: integer, default: 1, max: 5 }\ntasks:\n  t:\n    command: [\"true\"]\n";
 
 fn state() -> ApiState {
-    let state = ApiState::new(Store::open_in_memory().unwrap(), Token::new(TOKEN).unwrap());
+    let state = ApiState::new(Store::open_for_tests().unwrap(), Token::new(TOKEN).unwrap());
     let mut w = BTreeMap::new();
     w.insert("p".to_owned(), P.to_owned());
     state.set_workflows(w);

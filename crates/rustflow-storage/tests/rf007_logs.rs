@@ -73,7 +73,7 @@ fn attempt(store: &mut Store) -> i64 {
 
 #[test]
 fn chunks_keep_capture_order_and_streams() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let id = attempt(&mut store);
     store
         .append_log(id, LogStream::Stdout, b"hello\n", T0)
@@ -107,7 +107,7 @@ fn chunks_keep_capture_order_and_streams() {
 
 #[test]
 fn sequence_numbers_are_per_attempt() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let a = attempt(&mut store);
     let b = attempt(&mut store);
     store.append_log(a, LogStream::Stdout, b"a0", T0).unwrap();
@@ -127,7 +127,7 @@ fn sequence_numbers_are_per_attempt() {
 
 #[test]
 fn paging_with_after_and_limit() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let id = attempt(&mut store);
     for i in 0..10u8 {
         store
@@ -151,7 +151,7 @@ fn paging_with_after_and_limit() {
 
 #[test]
 fn long_writes_are_split_and_empty_writes_store_nothing() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let id = attempt(&mut store);
     let big: Vec<u8> = (0..(LOG_CHUNK_BYTES * 2 + 5))
         .map(|i| (i % 251) as u8)
@@ -167,7 +167,7 @@ fn long_writes_are_split_and_empty_writes_store_nothing() {
 
 #[test]
 fn unknown_attempt_is_not_found() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     match store.append_log(424_242, LogStream::Stdout, b"x", T0) {
         Err(StoreError::NotFound(_)) => {}
         other => panic!("expected NotFound, got {other:?}"),

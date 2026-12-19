@@ -308,7 +308,7 @@ const FAILING: &str = "version: 1\nname: etl\ntasks:\n  extract:\n    command: [
 
 #[test]
 fn nonzero_exit_retries_after_backoff_then_fails_and_propagates() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, FAILING, at(0));
     assert_eq!(state(&store, &run_id, "extract"), TaskState::Ready);
     assert_eq!(state(&store, &run_id, "load"), TaskState::Pending);
@@ -367,7 +367,7 @@ fn a_task_that_succeeds_on_a_later_attempt_lets_the_run_succeed() {
     let pipeline = format!(
         "version: 1\nname: etl\ntasks:\n  flaky:\n    command: [sh, -c, '{script}']\n    max_attempts: 3\n    retry_delay_seconds: 0\n  after:\n    command: [\"true\"]\n    depends_on: [flaky]\n"
     );
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, &pipeline, at(0));
     let argv = ["sh", "-c", script.as_str()];
     for n in 1..=3 {
@@ -392,7 +392,7 @@ fn a_task_that_succeeds_on_a_later_attempt_lets_the_run_succeed() {
 #[test]
 fn a_single_attempt_task_fails_without_retry() {
     let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"false\"]\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     let c = claim(&mut store, &run_id, "a", at(1));
     execute(&mut store, &c, &["false"], at(2));
@@ -405,7 +405,7 @@ fn a_single_attempt_task_fails_without_retry() {
 fn only_the_failed_branch_is_blocked() {
     // a -> (b fails, c succeeds) -> d joins both; e depends on c only.
     let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n  b:\n    command: [\"false\"]\n    depends_on: [a]\n  c:\n    command: [\"true\"]\n    depends_on: [a]\n  d:\n    command: [\"true\"]\n    depends_on: [b, c]\n  e:\n    command: [\"true\"]\n    depends_on: [c]\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     let c = claim(&mut store, &run_id, "a", at(1));
     execute(&mut store, &c, &["true"], at(1));
@@ -485,7 +485,7 @@ fn an_expired_lease_after_a_crash_is_flagged_for_review_and_fenced() {
 
 #[test]
 fn an_operator_can_resolve_a_task_in_review() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, ONE_TASK, at(0));
     let c = claim(&mut store, &run_id, "load", at(1));
     tick(&mut store, UnixMillis(lease(at(1)).0 + 1)).unwrap();
@@ -513,7 +513,7 @@ fn an_operator_can_resolve_a_task_in_review() {
 #[test]
 fn an_idempotent_task_is_retried_after_an_expired_lease() {
     let p = "version: 1\nname: etl\ntasks:\n  load:\n    command: [\"true\"]\n    max_attempts: 2\n    retry_delay_seconds: 0\n    idempotent: true\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     let c1 = claim(&mut store, &run_id, "load", at(1));
     let after_expiry = UnixMillis(lease(at(1)).0 + 1);
@@ -546,7 +546,7 @@ fn an_idempotent_task_is_retried_after_an_expired_lease() {
 #[test]
 fn an_idempotent_task_that_used_its_attempts_fails_after_an_expired_lease() {
     let p = "version: 1\nname: etl\ntasks:\n  load:\n    command: [\"true\"]\n    idempotent: true\n  after:\n    command: [\"true\"]\n    depends_on: [load]\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     claim(&mut store, &run_id, "load", at(1));
     tick(&mut store, UnixMillis(lease(at(1)).0 + 1)).unwrap();
@@ -557,7 +557,7 @@ fn an_idempotent_task_that_used_its_attempts_fails_after_an_expired_lease() {
 
 #[test]
 fn a_heartbeat_keeps_the_lease_alive() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, ONE_TASK, at(0));
     let c = claim(&mut store, &run_id, "load", at(1));
     let later = UnixMillis(lease(at(1)).0 - 1);
@@ -573,7 +573,7 @@ fn a_heartbeat_keeps_the_lease_alive() {
 
 #[test]
 fn an_unreadable_exit_status_is_flagged_for_review() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, ONE_TASK, at(0));
     let c = claim(&mut store, &run_id, "load", at(1));
     record_result(
@@ -595,7 +595,7 @@ fn an_unreadable_exit_status_is_flagged_for_review() {
 #[test]
 fn cancel_request_cancels_waiting_tasks_and_their_dependents() {
     let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n  b:\n    command: [\"true\"]\n  c:\n    command: [\"true\"]\n    depends_on: [a]\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     let ca = claim(&mut store, &run_id, "a", at(1));
     assert!(store.request_cancel(&run_id, at(2)).unwrap());
@@ -625,7 +625,7 @@ fn a_canceled_dependency_cancels_its_pending_dependents() {
     // No run cancel: `a` itself is canceled, so `b` is canceled by the
     // dependency rule, not by the cancel request.
     let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n  b:\n    command: [\"true\"]\n    depends_on: [a]\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     let ca = claim(&mut store, &run_id, "a", at(1));
     record_result(
@@ -649,7 +649,7 @@ fn a_canceled_dependency_cancels_its_pending_dependents() {
 #[test]
 fn a_cancel_request_also_cancels_a_task_in_review() {
     let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n  b:\n    command: [\"true\"]\n    depends_on: [a]\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     let ca = claim(&mut store, &run_id, "a", at(1));
     let expiry = lease(at(1));
@@ -669,7 +669,7 @@ fn a_cancel_request_also_cancels_a_task_in_review() {
 
 #[test]
 fn a_run_with_a_broken_snapshot_is_skipped_and_others_continue() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let bad = store
         .create_run(
             &rustflow_storage::NewRun {
@@ -704,7 +704,7 @@ fn a_run_with_a_broken_snapshot_is_skipped_and_others_continue() {
 
 #[test]
 fn a_result_for_a_run_with_a_broken_snapshot_is_still_recorded() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = store
         .create_run(
             &rustflow_storage::NewRun {
@@ -758,7 +758,7 @@ fn a_result_for_a_run_with_a_broken_snapshot_is_still_recorded() {
 #[test]
 fn expiry_does_nothing_if_the_lease_was_renewed_or_the_attempt_finished() {
     let p = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n";
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = start(&mut store, p, at(0));
     let c = claim(&mut store, &run_id, "a", at(1));
     let lost = rustflow_storage::Finish {

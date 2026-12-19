@@ -16,7 +16,7 @@ const LOAD: &str = "version: 1\nname: load\ntasks:\n  w:\n    command: [\"true\"
 const REPORT: &str = "version: 1\nname: report\ntrigger: { datasets: [warehouse/orders, other], mode: all }\ntasks:\n  b:\n    command: [\"true\"]\n";
 
 fn state() -> ApiState {
-    let state = ApiState::new(Store::open_in_memory().unwrap(), Token::new(TOKEN).unwrap());
+    let state = ApiState::new(Store::open_for_tests().unwrap(), Token::new(TOKEN).unwrap());
     let mut w = BTreeMap::new();
     w.insert("load".to_owned(), LOAD.to_owned());
     w.insert("report".to_owned(), REPORT.to_owned());

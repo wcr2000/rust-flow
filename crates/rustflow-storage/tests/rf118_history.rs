@@ -91,7 +91,7 @@ fn exists(store: &Store, run_id: &str) -> bool {
 
 #[test]
 fn old_finished_runs_are_deleted_with_everything_they_own() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let old = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
     let newest = finished_run(&mut store, "etl", at(1), at(1), RunState::Succeeded);
     let attempts = store.attempts(&old).unwrap();
@@ -130,7 +130,7 @@ fn old_finished_runs_are_deleted_with_everything_they_own() {
 
 #[test]
 fn the_newest_run_of_each_pipeline_is_always_kept() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let a = finished_run(&mut store, "alpha", at(0), at(0), RunState::Failed);
     let b1 = finished_run(&mut store, "beta", at(0), at(0), RunState::Succeeded);
     let b2 = finished_run(&mut store, "beta", at(2), at(2), RunState::Canceled);
@@ -143,7 +143,7 @@ fn the_newest_run_of_each_pipeline_is_always_kept() {
 
 #[test]
 fn unfinished_runs_and_runs_that_need_review_are_never_deleted() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let (running, _, _) = run_with_attempt(&mut store, "etl", at(0));
     let review = finished_run(&mut store, "etl", at(0), at(0), RunState::NeedsReview);
     let _newest = finished_run(&mut store, "etl", at(5), at(5), RunState::Succeeded);
@@ -155,7 +155,7 @@ fn unfinished_runs_and_runs_that_need_review_are_never_deleted() {
 
 #[test]
 fn the_newest_finished_run_is_kept_while_a_newer_run_is_open() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let oldest = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
     let last_finished = finished_run(&mut store, "etl", at(1), at(1), RunState::Failed);
     let (open, _, _) = run_with_attempt(&mut store, "etl", at(2));
@@ -171,7 +171,7 @@ fn the_newest_finished_run_is_kept_while_a_newer_run_is_open() {
 
 #[test]
 fn runs_created_at_the_same_time_keep_the_one_created_last() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let first = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
     let second = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
     assert_eq!(store.prune_history(at(30), false, 100).unwrap().runs, 1);
@@ -181,7 +181,7 @@ fn runs_created_at_the_same_time_keep_the_one_created_last() {
 
 #[test]
 fn the_cutoff_is_strict_and_uses_the_end_time() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     // Created long ago but ended at day 10.
     let late = finished_run(&mut store, "etl", at(0), at(10), RunState::Succeeded);
     let _newest = finished_run(&mut store, "etl", at(11), at(11), RunState::Succeeded);
@@ -199,7 +199,7 @@ fn the_cutoff_is_strict_and_uses_the_end_time() {
 
 #[test]
 fn a_dry_run_counts_the_same_and_deletes_nothing() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let old = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
     let _newest = finished_run(&mut store, "etl", at(1), at(1), RunState::Succeeded);
     let dry = store.prune_history(at(30), true, 100).unwrap();
@@ -212,7 +212,7 @@ fn a_dry_run_counts_the_same_and_deletes_nothing() {
 
 #[test]
 fn pruning_again_deletes_nothing_more() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     for d in 0..3 {
         finished_run(&mut store, "etl", at(d), at(d), RunState::Succeeded);
     }
@@ -225,7 +225,7 @@ fn pruning_again_deletes_nothing_more() {
 
 #[test]
 fn a_call_handles_at_most_max_runs_oldest_first() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let runs: Vec<String> = (0..5)
         .map(|d| finished_run(&mut store, "etl", at(d), at(d), RunState::Succeeded))
         .collect();
@@ -240,7 +240,7 @@ fn a_call_handles_at_most_max_runs_oldest_first() {
 
 #[test]
 fn a_new_run_after_pruning_works_and_other_pipelines_are_untouched() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
     finished_run(&mut store, "etl", at(1), at(1), RunState::Succeeded);
     let other = finished_run(&mut store, "report", at(0), at(0), RunState::Succeeded);

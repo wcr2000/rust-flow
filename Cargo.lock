@@ -147,6 +147,7 @@ dependencies = [
  "rustflow-core",
  "rustflow-dag",
  "rustflow-executor",
+ "rustflow-pg",
  "rustflow-scheduler",
  "rustflow-storage",
 ]
@@ -175,6 +176,13 @@ name = "rustflow-observability"
 version = "0.0.0"
 
 [[package]]
+name = "rustflow-pg"
+version = "0.0.0"
+dependencies = [
+ "rustflow-core",
+]
+
+[[package]]
 name = "rustflow-scheduler"
 version = "0.0.0"
 dependencies = [
@@ -192,6 +200,8 @@ version = "0.0.0"
 dependencies = [
  "rusqlite",
  "rustflow-core",
+ "rustflow-pg",
+ "rustflow-storage",
 ]
 
 [[package]]

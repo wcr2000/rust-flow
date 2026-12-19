@@ -168,7 +168,7 @@ fn at(h: i64, mi: i64) -> UnixMillis {
 
 #[test]
 fn a_new_schedule_starts_at_registration_and_runs_each_interval_once() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("hourly", "0 * * * *", "");
     let rec = register_schedule(&mut store, &p, at(0, 30))
         .unwrap()
@@ -201,7 +201,7 @@ fn a_new_schedule_starts_at_registration_and_runs_each_interval_once() {
 
 #[test]
 fn with_catchup_off_only_the_latest_missed_interval_runs_and_the_rest_are_reported() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_schedule(&mut store, &pipeline("etl", "0 * * * *", ""), at(0, 30)).unwrap();
     evaluate_schedules(&mut store, at(1, 0)).unwrap();
     // The scheduler was down from 01:00 to 05:30.
@@ -225,7 +225,7 @@ fn with_catchup_off_only_the_latest_missed_interval_runs_and_the_rest_are_report
 
 #[test]
 fn with_catchup_on_every_missed_interval_runs_in_order() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("etl", "0 * * * *", "catchup: true\n");
     register_schedule(&mut store, &p, at(0, 30)).unwrap();
     let r = evaluate_schedules(&mut store, at(4, 10)).unwrap();
@@ -237,7 +237,7 @@ fn with_catchup_on_every_missed_interval_runs_in_order() {
 
 #[test]
 fn catchup_creates_at_most_100_runs_per_evaluation() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("m", "* * * * *", "catchup: true\n");
     register_schedule(&mut store, &p, at(0, 0)).unwrap();
     let r = evaluate_schedules(&mut store, at(3, 0)).unwrap();
@@ -252,7 +252,7 @@ fn catchup_creates_at_most_100_runs_per_evaluation() {
 
 #[test]
 fn a_very_long_outage_reports_at_least_the_counting_limit() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_schedule(&mut store, &pipeline("m", "* * * * *", ""), at(0, 0)).unwrap();
     // A year later: more than 100 000 missed minutes.
     let later = utc(2027, 12, 18, 0, 0);
@@ -268,7 +268,7 @@ fn a_very_long_outage_reports_at_least_the_counting_limit() {
 
 #[test]
 fn pause_stops_scheduled_runs_and_resume_does_not_replay_them() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("etl", "0 * * * *", "catchup: true\n");
     register_schedule(&mut store, &p, at(0, 30)).unwrap();
     evaluate_schedules(&mut store, at(1, 0)).unwrap();
@@ -309,7 +309,7 @@ fn pause_stops_scheduled_runs_and_resume_does_not_replay_them() {
 
 #[test]
 fn manual_runs_use_their_idempotency_token() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("etl", "0 * * * *", "");
     let a = create_manual_run(&mut store, &p, Some("ticket-42"), at(0, 0)).unwrap();
     let CreatedRun::Created(id) = &a else {
@@ -359,7 +359,7 @@ fn manual_runs_use_their_idempotency_token() {
 
 #[test]
 fn manual_runs_are_accepted_while_the_schedule_is_paused() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("etl", "0 * * * *", "");
     register_schedule(&mut store, &p, at(0, 0)).unwrap();
     pause_schedule(&mut store, "etl", at(0, 1)).unwrap();
@@ -369,7 +369,7 @@ fn manual_runs_are_accepted_while_the_schedule_is_paused() {
 
 #[test]
 fn registering_again_keeps_the_cursor_and_pause_and_no_schedule_removes_it() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_schedule(&mut store, &pipeline("etl", "0 * * * *", ""), at(0, 30)).unwrap();
     evaluate_schedules(&mut store, at(2, 0)).unwrap();
     pause_schedule(&mut store, "etl", at(2, 10)).unwrap();
@@ -401,7 +401,7 @@ fn registering_again_keeps_the_cursor_and_pause_and_no_schedule_removes_it() {
 
 #[test]
 fn an_unknown_timezone_is_refused_at_registration() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("etl", "0 * * * *", "timezone: Nowhere/Atlantis\n");
     let err = register_schedule(&mut store, &p, at(0, 0)).unwrap_err();
     assert!(matches!(err, SchedulerError::Timezone(_)), "{err}");
@@ -410,7 +410,7 @@ fn an_unknown_timezone_is_refused_at_registration() {
 
 #[test]
 fn a_run_created_before_a_crash_is_not_created_again() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let old = pipeline("etl", "0 * * * *", "");
     register_schedule(&mut store, &old, at(0, 30)).unwrap();
     // As if a previous evaluation created the 01:00 run with an older
@@ -434,7 +434,7 @@ fn a_run_created_before_a_crash_is_not_created_again() {
 
 #[test]
 fn the_cursor_only_moves_from_the_value_the_caller_saw() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_schedule(&mut store, &pipeline("etl", "0 * * * *", ""), at(0, 30)).unwrap();
     store
         .advance_schedule("etl", at(0, 30), at(1, 0), None, at(1, 0))
@@ -448,7 +448,7 @@ fn the_cursor_only_moves_from_the_value_the_caller_saw() {
 
 #[test]
 fn a_daily_schedule_across_fall_back_creates_one_run_per_day() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("ny", "30 1 * * *", "timezone: America/New_York\n");
     register_schedule(&mut store, &p, utc(2026, 10, 31, 0, 0)).unwrap();
     let mut now = utc(2026, 10, 31, 0, 0);
@@ -500,7 +500,7 @@ fn schedules_survive_a_restart() {
 
 #[test]
 fn pausing_first_creates_the_runs_already_due() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_schedule(&mut store, &pipeline("etl", "0 * * * *", ""), at(0, 30)).unwrap();
     // Nobody evaluated at 01:00; pausing at 01:10 still runs that interval.
     assert!(pause_schedule(&mut store, "etl", at(1, 10)).unwrap());
@@ -512,7 +512,7 @@ fn pausing_first_creates_the_runs_already_due() {
 
 #[test]
 fn pause_and_resume_of_an_unknown_schedule_are_not_found() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     for err in [
         pause_schedule(&mut store, "nope", at(0, 0)).unwrap_err(),
         resume_schedule(&mut store, "nope", at(0, 0)).unwrap_err(),
@@ -526,7 +526,7 @@ fn pause_and_resume_of_an_unknown_schedule_are_not_found() {
 
 #[test]
 fn one_broken_schedule_does_not_stop_the_others() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     register_schedule(&mut store, &pipeline("good", "0 * * * *", ""), at(0, 30)).unwrap();
     // A schedule whose zone has since disappeared from the tz database.
     store
@@ -603,7 +603,7 @@ fn two_evaluators_on_one_database_create_each_run_once() {
 
 #[test]
 fn a_schedule_that_cannot_be_evaluated_can_still_be_paused_and_resumed() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("broken", "0 * * * *", "");
     // Stored directly, as if the timezone had been uninstalled since.
     store
@@ -634,7 +634,7 @@ fn a_schedule_that_cannot_be_evaluated_can_still_be_paused_and_resumed() {
 
 #[test]
 fn pausing_with_catchup_records_what_one_evaluation_did_not_reach() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let p = pipeline("busy", "* * * * *", "catchup: true\n");
     register_schedule(&mut store, &p, at(0, 0)).unwrap();
     // 180 fire times are due; one evaluation creates 100.

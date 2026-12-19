@@ -89,7 +89,7 @@ const WRITE_INDEX: &str =
 
 #[test]
 fn fans_out_and_in_with_items_indices_and_ordered_outputs() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(
         &mut store,
         &fan(
@@ -119,7 +119,7 @@ fn fans_out_and_in_with_items_indices_and_ordered_outputs() {
 
 #[test]
 fn an_empty_list_skips_the_task() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, &fan("[]", "", WRITE_INDEX, "all_success"));
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
     assert_eq!(state(&store, &run, "each"), TaskState::Skipped);
@@ -134,7 +134,7 @@ fn unusable_lists_fail_the_task() {
         (r#"{"a": 1}"#, "", "is object, not a list"),
         (r#"{"a": 1}"#, ", path: b", "does not exist"),
     ] {
-        let mut store = Store::open_in_memory().unwrap();
+        let mut store = Store::open_for_tests().unwrap();
         let run = start(&mut store, &fan(list, extra, WRITE_INDEX, "all_success"));
         assert_eq!(drive(&mut store, &run), RunState::Failed, "{list}");
         assert_eq!(state(&store, &run, "each"), TaskState::Failed);
@@ -152,7 +152,7 @@ fn unusable_lists_fail_the_task() {
 #[test]
 fn a_failed_copy_fails_the_task_and_fan_in_sees_null() {
     let cmd = r#"test "$0" != 1 || exit 3; printf "{\"i\": %s}" "$0" > "$RUSTFLOW_OUTPUT_FILE""#;
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, &fan("[10, 20, 30]", "", cmd, "all_done"));
     assert_eq!(drive(&mut store, &run), RunState::Failed);
     assert_eq!(state(&store, &run, "each[1]"), TaskState::Failed);
@@ -174,7 +174,7 @@ fn a_failed_copy_fails_the_task_and_fan_in_sees_null() {
 #[test]
 fn copies_retry_on_their_own() {
     let cmd = r#"test "$0" = 1 && test "$RUSTFLOW_ATTEMPT" = 1 && exit 1; echo "{}" > "$RUSTFLOW_OUTPUT_FILE""#;
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, &fan(r#"["x","y"]"#, "", cmd, "all_success"));
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
     let attempts = store.attempts(&run).unwrap();
@@ -228,7 +228,7 @@ fn listed(store: &mut Store, output: &str) -> String {
 
 #[test]
 fn the_concurrency_cap_counts_copies() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = listed(&mut store, "[1,2,3,4]");
     assert_eq!(state(&store, &run, "each"), TaskState::Mapped);
     let t = store.task(&run, "each[3]").unwrap().unwrap();
@@ -253,7 +253,7 @@ fn the_concurrency_cap_counts_copies() {
 
 #[test]
 fn cancel_while_mapped_cancels_copies_and_the_task() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = listed(&mut store, "[1,2]");
     assert!(store.request_cancel(&run, now()).unwrap());
     tick(&mut store, now()).unwrap();
@@ -264,7 +264,7 @@ fn cancel_while_mapped_cancels_copies_and_the_task() {
 
 #[test]
 fn expansion_happens_once_and_all_or_nothing() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = listed(&mut store, "[1,2]");
     // A second expansion of the same task is refused and adds nothing.
     match store.expand_task(&run, "each", Expansion::Copies(5), 1, now()) {
@@ -294,7 +294,7 @@ fn expansion_happens_once_and_all_or_nothing() {
 
 #[test]
 fn a_copy_needing_review_makes_the_run_need_review() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = listed(&mut store, "[1,2]");
     let c = store
         .claim(&run, "each[0]", "w", lease(now()), now())
@@ -348,7 +348,7 @@ tasks:
     map: { over: list }
     command: ["true"]
 "#;
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, skipped);
     assert_eq!(drive(&mut store, &run), RunState::Succeeded);
     assert_eq!(state(&store, &run, "list"), TaskState::Skipped);
@@ -367,7 +367,7 @@ tasks:
     map: { over: list }
     command: ["true"]
 "#;
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run = start(&mut store, failed);
     assert_eq!(drive(&mut store, &run), RunState::Failed);
     assert_eq!(state(&store, &run, "each"), TaskState::UpstreamFailed);

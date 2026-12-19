@@ -12,6 +12,15 @@ publish.workspace = true
 [dependencies]
 rustflow-core = { workspace = true }
 rusqlite = { workspace = true }
+rustflow-pg = { workspace = true }
+
+[dev-dependencies]
+# Enables `test-support` for this crate's own integration tests.
+rustflow-storage = { path = ".", features = ["test-support"] }
+
+[features]
+# Store::open_for_tests, for test suites that run on SQLite or PostgreSQL.
+test-support = []
 
 [lints]
 workspace = true

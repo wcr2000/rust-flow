@@ -76,7 +76,7 @@ fn succeed(store: &mut Store, run: &str, task: &str, now: UnixMillis) {
 
 #[test]
 fn second_run_waits_until_the_first_ends() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let first = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     let second = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
     tick(&mut store, at(2)).unwrap();
@@ -104,7 +104,7 @@ fn second_run_waits_until_the_first_ends() {
 
 #[test]
 fn waiting_runs_are_reported_with_the_reason() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let _first = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     let second = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
     let third = create(&mut store, ONE_AT_A_TIME, "k3", at(2));
@@ -131,7 +131,7 @@ fn waiting_runs_are_reported_with_the_reason() {
 
 #[test]
 fn scheduled_runs_follow_the_same_limit() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let mk = |store: &mut Store, i: i64| {
         create_run_from_pipeline(
             store,
@@ -156,7 +156,7 @@ fn scheduled_runs_follow_the_same_limit() {
 
 #[test]
 fn a_scoped_tick_admits_only_its_own_run() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let older = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     let mine = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
     let report = tick_scoped(&mut store, at(2), Some(&mine)).unwrap();
@@ -179,7 +179,7 @@ fn a_scoped_tick_admits_only_its_own_run() {
 
 #[test]
 fn admission_reports_a_requested_cancel_and_changes_nothing() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let r = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     store.request_cancel(&r, at(1)).unwrap();
     assert_eq!(
@@ -204,7 +204,7 @@ fn admission_reports_a_requested_cancel_and_changes_nothing() {
 
 #[test]
 fn runs_are_admitted_first_in_first_out() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let limit2 = ONE_AT_A_TIME.replace("max_active_runs: 1", "max_active_runs: 2");
     let ids: Vec<String> = (0..4)
         .map(|i| create(&mut store, &limit2, &format!("k{i}"), at(i)))
@@ -229,7 +229,7 @@ fn runs_are_admitted_first_in_first_out() {
 
 #[test]
 fn a_waiting_run_can_be_canceled() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let _first = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     let second = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
     tick(&mut store, at(2)).unwrap();
@@ -241,7 +241,7 @@ fn a_waiting_run_can_be_canceled() {
 
 #[test]
 fn a_canceled_waiting_run_does_not_block_later_runs() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let first = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     let second = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
     let third = create(&mut store, ONE_AT_A_TIME, "k3", at(2));
@@ -255,7 +255,7 @@ fn a_canceled_waiting_run_does_not_block_later_runs() {
 
 #[test]
 fn needs_review_counts_as_active() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let first = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     let second = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
     tick(&mut store, at(2)).unwrap();
@@ -294,7 +294,7 @@ fn needs_review_counts_as_active() {
 
 #[test]
 fn limit_counts_only_the_same_pipeline() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let other = ONE_AT_A_TIME.replace("name: serial", "name: other");
     let a = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
     let b = create(&mut store, &other, "k1", at(1));
@@ -305,7 +305,7 @@ fn limit_counts_only_the_same_pipeline() {
 
 #[test]
 fn without_a_limit_runs_start_at_once() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let unlimited = ONE_AT_A_TIME.replace("max_active_runs: 1\n", "");
     let ids: Vec<String> = (0..3)
         .map(|i| create(&mut store, &unlimited, &format!("k{i}"), at(i)))
@@ -327,7 +327,7 @@ tasks:
 
 #[test]
 fn task_limit_holds_across_runs() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let r1 = create(&mut store, LIMITED_TASK, "k1", at(0));
     let r2 = create(&mut store, LIMITED_TASK, "k2", at(1));
     tick(&mut store, at(2)).unwrap();

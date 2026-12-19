@@ -65,7 +65,7 @@ fn is_conflict(r: &Result<rustflow_storage::TaskRecord, SchedulerError>) -> bool
 
 #[test]
 fn retry_returns_the_task_to_ready_while_attempts_remain() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = in_review(&mut store, 3);
     let t = resolve_task(&mut store, &run_id, "load", Resolution::Retry, at(10)).unwrap();
     assert_eq!((t.state, t.attempts), (TaskState::Ready, 1));
@@ -89,7 +89,7 @@ fn retry_returns_the_task_to_ready_while_attempts_remain() {
 
 #[test]
 fn retry_is_refused_when_no_attempts_are_left() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = in_review(&mut store, 1);
     match resolve_task(&mut store, &run_id, "load", Resolution::Retry, at(10)) {
         Err(SchedulerError::Store(StoreError::AttemptsExhausted {
@@ -109,7 +109,7 @@ fn retry_is_refused_when_no_attempts_are_left() {
 
 #[test]
 fn mark_succeeded_lets_downstream_run() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = in_review(&mut store, 1);
     let t = resolve_task(&mut store, &run_id, "load", Resolution::Succeeded, at(10)).unwrap();
     assert_eq!(t.state, TaskState::Succeeded);
@@ -126,7 +126,7 @@ fn mark_succeeded_lets_downstream_run() {
 
 #[test]
 fn mark_failed_fails_the_run() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = in_review(&mut store, 1);
     let t = resolve_task(&mut store, &run_id, "load", Resolution::Failed, at(10)).unwrap();
     assert_eq!(t.state, TaskState::Failed);
@@ -140,7 +140,7 @@ fn mark_failed_fails_the_run() {
 
 #[test]
 fn decisions_apply_only_to_needs_review_and_only_once() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = in_review(&mut store, 3);
     // `report` is pending, not under review.
     for r in [Resolution::Retry, Resolution::Succeeded, Resolution::Failed] {
@@ -165,7 +165,7 @@ fn decisions_apply_only_to_needs_review_and_only_once() {
 
 #[test]
 fn unknown_run_or_task_is_not_found() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let run_id = in_review(&mut store, 1);
     for (run, task) in [("nope", "load"), (run_id.as_str(), "nope")] {
         match resolve_task(&mut store, run, task, Resolution::Failed, at(10)) {

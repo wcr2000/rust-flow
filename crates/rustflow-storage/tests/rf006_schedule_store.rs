@@ -65,7 +65,7 @@ fn batch(count: u64, reason: MissedReason) -> MissedBatch {
 
 #[test]
 fn a_new_schedule_starts_at_registration_and_updates_keep_the_cursor() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     assert!(store.schedule("etl").unwrap().is_none());
     let rec = store
         .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(0))
@@ -105,7 +105,7 @@ fn a_new_schedule_starts_at_registration_and_updates_keep_the_cursor() {
 
 #[test]
 fn a_schedule_and_its_runs_share_one_stored_version() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     let rec = store
         .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(0))
         .unwrap();
@@ -128,7 +128,7 @@ fn a_schedule_and_its_runs_share_one_stored_version() {
 
 #[test]
 fn the_cursor_moves_only_forward_from_the_value_seen() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     store
         .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(0))
         .unwrap();
@@ -150,7 +150,7 @@ fn the_cursor_moves_only_forward_from_the_value_seen() {
 
 #[test]
 fn a_paused_schedule_cannot_advance_and_resume_checks_the_cursor() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     store
         .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(0))
         .unwrap();
@@ -195,7 +195,7 @@ fn a_paused_schedule_cannot_advance_and_resume_checks_the_cursor() {
 
 #[test]
 fn missed_totals_add_up_and_the_last_batch_is_kept() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     store
         .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(0))
         .unwrap();
@@ -339,7 +339,7 @@ fn scheduled_run(key: &str, trigger: Trigger) -> NewRun {
 
 #[test]
 fn scheduled_runs_and_the_cursor_move_together_or_not_at_all() {
-    let mut store = Store::open_in_memory().unwrap();
+    let mut store = Store::open_for_tests().unwrap();
     store
         .upsert_schedule(&def("0 * * * *", SNAPSHOT), at(0))
         .unwrap();

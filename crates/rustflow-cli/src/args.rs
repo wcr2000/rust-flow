@@ -231,6 +231,9 @@ Container options (for tasks with `runtime: container`):
   [--kube-namespace NS]
 
 The state directory is --state-dir, else $RUSTFLOW_HOME, else ./.rustflow.
+The store is rustflow.db in the state directory, or, with
+$RUSTFLOW_DATABASE_URL=postgres://USER:PASSWORD@HOST:PORT/DB set, that
+PostgreSQL database, which serve and workers on many hosts can share.
 Exit codes: 0 success, 1 operation did not succeed, 2 usage or configuration error.
 ";
 

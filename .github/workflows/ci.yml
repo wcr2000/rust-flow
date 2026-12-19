@@ -36,6 +36,33 @@ jobs:
       - name: dashboard script tests
         run: node --version && node --test crates/rustflow-api/ui/tests/logic.test.mjs
 
+  postgres:
+    name: test on PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: rustflow-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      # Test-only server in this job; each test makes its own schema.
+      RUSTFLOW_TEST_POSTGRES_URL: postgres://postgres:rustflow-ci@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: store, scheduler, API and CLI tests on PostgreSQL
+        run: >-
+          cargo test --locked -p rustflow-pg -p rustflow-storage -p rustflow-scheduler
+          -p rustflow-api -p rustflow-cli
+
   deny:
     name: cargo-deny
     runs-on: ubuntu-latest
