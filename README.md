@@ -2,9 +2,10 @@
 
 RustFlow is an independent workflow orchestrator written in Rust. It is one
 binary that runs dependency graphs of tasks (any program with a command
-line) on schedules or when data arrives, with retries, logs, an API and a
-dashboard, on SQLite for one host or PostgreSQL for many, using far less
-infrastructure than a typical Apache Airflow deployment.
+line) on schedules, by hand, or when another pipeline updates a dataset,
+with retries, logs, an API and a dashboard, on SQLite for one host or
+PostgreSQL for many, using far less infrastructure than a typical Apache
+Airflow deployment.
 
 > **Status: pre-release.** No version has been released yet. The rows in
 > the table below are implemented and covered by automated tests (container
@@ -60,6 +61,7 @@ the design.
 - [Deployment files](deploy/README.md)
 - [Trying RustFlow next to Airflow](docs/trial/side-by-side.md)
 - Behaviour specifications per feature: [`specs/`](specs/)
+- [Changelog](CHANGELOG.md)
 
 ## Pipeline format
 
