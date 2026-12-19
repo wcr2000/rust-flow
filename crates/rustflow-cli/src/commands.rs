@@ -59,6 +59,12 @@ const MAX_STEP_FAILURES: u32 = 600;
 const SERVE_STEP: Duration = Duration::from_millis(200);
 /// How often `serve --log-retention-days` prunes after the first time.
 const PRUNE_EVERY: Duration = Duration::from_secs(3600);
+/// The scheduler role's lease (RF-130): held this long without renewal,
+/// renewed this often by the leader, tried this often by a standby.
+const LEADER_TTL: Duration = Duration::from_secs(15);
+const LEADER_RENEW: Duration = Duration::from_secs(5);
+const STANDBY_POLL: Duration = Duration::from_secs(2);
+const SCHEDULER_ROLE: &str = "scheduler";
 /// Milliseconds in a day.
 const DAY_MS: i64 = 86_400_000;
 /// The launcher for task processes: this binary with [`crate::EXEC_TASK`].
@@ -1102,80 +1108,25 @@ pub(crate) fn serve(
         runner.drain();
         println!("not running tasks: start `rustflow worker` with the same state directory");
     }
-    let mut last_prune: Option<std::time::Instant> = None;
-    // History: one batch per loop turn while a backlog remains (so a large
-    // first cleanup never holds up the scheduler), then hourly.
-    let mut last_history: Option<std::time::Instant> = None;
-    let mut history_backlog = false;
-    let mut history_total = HistoryReport::default();
+    let mut retention_state = RetentionState::default();
     let mut dataset_errors: HashMap<String, String> = HashMap::new();
+    let mut lead = Lead::new();
     while !stop.load(Ordering::SeqCst) {
         let t = now();
-        if let Some(days) = history_retention_days
-            && (history_backlog || last_history.is_none_or(|at| at.elapsed() >= PRUNE_EVERY))
-        {
-            let first = last_history.is_none();
-            last_history = Some(std::time::Instant::now());
-            match store.prune_history(cutoff(days, t), false, HISTORY_BATCH) {
-                Ok(mut r) => {
-                    history_backlog = r.runs >= u64::from(HISTORY_BATCH);
-                    if !history_backlog {
-                        match store.prune_dataset_events(cutoff(days, t), false) {
-                            Ok(n) => r.dataset_events = n,
-                            Err(e) => eprintln!("deleting old dataset events failed: {e}"),
-                        }
-                    }
-                    add(&mut history_total, r);
-                    if !history_backlog
-                        && (first || history_total.runs > 0 || history_total.dataset_events > 0)
-                    {
-                        println!("{}", history_line(history_total, false));
-                        let _ = io::stdout().flush();
-                    }
-                    if !history_backlog {
-                        history_total = HistoryReport::default();
-                    }
-                }
-                Err(e) => {
-                    history_backlog = false;
-                    if history_total.runs > 0 {
-                        println!("{}", history_line(history_total, false));
-                        let _ = io::stdout().flush();
-                    }
-                    history_total = HistoryReport::default();
-                    eprintln!("deleting old runs failed: {e}");
-                }
-            }
-        }
-        if let Some(days) = log_retention_days
-            && last_prune.is_none_or(|at| at.elapsed() >= PRUNE_EVERY)
-        {
-            let first = last_prune.is_none();
-            last_prune = Some(std::time::Instant::now());
-            match prune(&mut store, days, t) {
-                Ok(r) if first || r.attempts > 0 => {
-                    println!("{}", prune_line(r));
-                    let _ = io::stdout().flush();
-                }
-                Ok(_) => {}
-                Err(e) => eprintln!("removing old output failed: {e}"),
-            }
-        }
-        if let Err(e) = evaluate_schedules(&mut store, t) {
-            eprintln!("schedule evaluation failed: {e}");
-        }
-        match evaluate_datasets_in(&mut store, t, |w| loaded.contains(w)) {
-            Ok(r) => {
-                // Say each problem once, not on every pass.
-                let now_failing: HashMap<String, String> = r.skipped.into_iter().collect();
-                for (workflow, why) in &now_failing {
-                    if dataset_errors.get(workflow) != Some(why) {
-                        eprintln!("dataset trigger of {workflow} skipped: {why}");
-                    }
-                }
-                dataset_errors = now_failing;
-            }
-            Err(e) => eprintln!("dataset trigger evaluation failed: {e}"),
+        let leading = lead.check(&mut store, t);
+        runner.set_tick(leading);
+        if leading {
+            schedule_pass(
+                &mut store,
+                t,
+                &loaded,
+                &mut dataset_errors,
+                Retention {
+                    log_days: log_retention_days,
+                    history_days: history_retention_days,
+                },
+                &mut retention_state,
+            );
         }
         if let Err(e) = runner.step(&mut store, t) {
             eprintln!("step failed, retrying: {e}");
@@ -1201,6 +1152,193 @@ pub(crate) fn serve(
     if let Err(e) = tick(&mut store, now()) {
         eprintln!("recording the stop failed: {e}");
     }
+    // A standby takes over at once instead of when the lease runs out.
+    lead.release(&mut store);
     let _ = api.join();
     Ok(ExitCode::SUCCESS)
+}
+
+/// Retention progress kept between loop turns.
+#[derive(Default)]
+struct RetentionState {
+    last_prune: Option<std::time::Instant>,
+    // History: one batch per loop turn while a backlog remains (so a large
+    // first cleanup never holds up the scheduler), then hourly.
+    last_history: Option<std::time::Instant>,
+    history_backlog: bool,
+    history_total: HistoryReport,
+}
+
+/// This `serve`'s hold on the scheduler role (RF-130).
+struct Lead {
+    holder: String,
+    leading: bool,
+    next_try: std::time::Instant,
+    /// The other holder last reported, so a standby says it once.
+    reported: Option<String>,
+}
+
+impl Lead {
+    fn new() -> Self {
+        let host = fs::read_to_string("/proc/sys/kernel/hostname")
+            .ok()
+            .map(|h| h.trim().to_owned())
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(|| "host".to_owned());
+        Self {
+            holder: format!(
+                "serve-{host}-{}-{}",
+                std::process::id(),
+                rustflow_core::random_hex(3)
+            ),
+            leading: false,
+            next_try: std::time::Instant::now(),
+            reported: None,
+        }
+    }
+
+    /// Take or renew the role when due; whether this process leads now. A
+    /// renewal that fails ends leading: the lease may run out meanwhile.
+    fn check(&mut self, store: &mut Store, t: UnixMillis) -> bool {
+        let now = std::time::Instant::now();
+        if now < self.next_try {
+            return self.leading;
+        }
+        let until = UnixMillis(t.0.saturating_add(millis(LEADER_TTL)));
+        let won = match store.claim_leadership(SCHEDULER_ROLE, &self.holder, t, until) {
+            Ok(won) => won,
+            Err(e) => {
+                if self.leading {
+                    eprintln!("cannot renew the scheduler lease, pausing scheduling: {e}");
+                }
+                false
+            }
+        };
+        if won && !self.leading {
+            println!("scheduling: this serve ({}) leads", self.holder);
+            self.reported = None;
+            let _ = io::stdout().flush();
+        } else if !won {
+            let other = store
+                .leadership(SCHEDULER_ROLE)
+                .ok()
+                .flatten()
+                .map(|l| l.holder);
+            if other.is_some() && other != self.reported {
+                println!(
+                    "standby: {} schedules; this serve takes over if it stops",
+                    other.as_deref().unwrap_or("?")
+                );
+                let _ = io::stdout().flush();
+                self.reported = other;
+            }
+        }
+        self.leading = won;
+        self.next_try = now + if won { LEADER_RENEW } else { STANDBY_POLL };
+        won
+    }
+
+    fn release(&mut self, store: &mut Store) {
+        if self.leading
+            && let Err(e) = store.release_leadership(SCHEDULER_ROLE, &self.holder)
+        {
+            eprintln!("cannot release the scheduler lease (it runs out by itself): {e}");
+        }
+        self.leading = false;
+    }
+}
+
+fn millis(d: Duration) -> i64 {
+    i64::try_from(d.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// What only the leading `serve` does each turn: retention, schedules and
+/// dataset triggers. (Ticking is switched on in the runner.)
+fn schedule_pass(
+    store: &mut Store,
+    t: UnixMillis,
+    loaded: &std::collections::BTreeSet<String>,
+    dataset_errors: &mut HashMap<String, String>,
+    retention: Retention,
+    state: &mut RetentionState,
+) {
+    let Retention {
+        log_days: log_retention_days,
+        history_days: history_retention_days,
+    } = retention;
+    {
+        let RetentionState {
+            last_prune,
+            last_history,
+            history_backlog,
+            history_total,
+        } = state;
+        let store = &mut *store;
+        if let Some(days) = history_retention_days
+            && (*history_backlog || last_history.is_none_or(|at| at.elapsed() >= PRUNE_EVERY))
+        {
+            let first = last_history.is_none();
+            *last_history = Some(std::time::Instant::now());
+            match store.prune_history(cutoff(days, t), false, HISTORY_BATCH) {
+                Ok(mut r) => {
+                    *history_backlog = r.runs >= u64::from(HISTORY_BATCH);
+                    if !*history_backlog {
+                        match store.prune_dataset_events(cutoff(days, t), false) {
+                            Ok(n) => r.dataset_events = n,
+                            Err(e) => eprintln!("deleting old dataset events failed: {e}"),
+                        }
+                    }
+                    add(history_total, r);
+                    if !*history_backlog
+                        && (first || history_total.runs > 0 || history_total.dataset_events > 0)
+                    {
+                        println!("{}", history_line(*history_total, false));
+                        let _ = io::stdout().flush();
+                    }
+                    if !*history_backlog {
+                        *history_total = HistoryReport::default();
+                    }
+                }
+                Err(e) => {
+                    *history_backlog = false;
+                    if history_total.runs > 0 {
+                        println!("{}", history_line(*history_total, false));
+                        let _ = io::stdout().flush();
+                    }
+                    *history_total = HistoryReport::default();
+                    eprintln!("deleting old runs failed: {e}");
+                }
+            }
+        }
+        if let Some(days) = log_retention_days
+            && last_prune.is_none_or(|at| at.elapsed() >= PRUNE_EVERY)
+        {
+            let first = last_prune.is_none();
+            *last_prune = Some(std::time::Instant::now());
+            match prune(store, days, t) {
+                Ok(r) if first || r.attempts > 0 => {
+                    println!("{}", prune_line(r));
+                    let _ = io::stdout().flush();
+                }
+                Ok(_) => {}
+                Err(e) => eprintln!("removing old output failed: {e}"),
+            }
+        }
+        if let Err(e) = evaluate_schedules(store, t) {
+            eprintln!("schedule evaluation failed: {e}");
+        }
+        match evaluate_datasets_in(store, t, |w| loaded.contains(w)) {
+            Ok(r) => {
+                // Say each problem once, not on every pass.
+                let now_failing: HashMap<String, String> = r.skipped.into_iter().collect();
+                for (workflow, why) in &now_failing {
+                    if dataset_errors.get(workflow) != Some(why) {
+                        eprintln!("dataset trigger of {workflow} skipped: {why}");
+                    }
+                }
+                *dataset_errors = now_failing;
+            }
+            Err(e) => eprintln!("dataset trigger evaluation failed: {e}"),
+        }
+    }
 }

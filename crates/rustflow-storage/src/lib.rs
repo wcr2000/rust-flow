@@ -9,6 +9,7 @@
 mod datasets;
 mod db;
 mod error;
+mod leader;
 mod logs;
 mod migrations;
 mod pg_schema;
@@ -24,6 +25,7 @@ pub use datasets::{
     ConsumeMode, ConsumerDef, ConsumerRecord, DatasetEvent, DatasetRecord, DatasetUpdate,
 };
 pub use error::StoreError;
+pub use leader::Leadership;
 pub use logs::{
     HistoryReport, LOG_CHUNK_BYTES, LogChunk, LogStream, PruneReport, RETENTION_MARKER,
 };

@@ -159,5 +159,5 @@ PBKDF2, MD5) is tested against the published test vectors.
   for the pilot; PgBouncer works in front if needed).
 - Moving an existing SQLite store's history into PostgreSQL. A pilot
   starts empty; `rustflow export` keeps old runs readable.
-- Scheduler failover (several `serve` processes on one database) is part of
-  the hardening work; until then run one `serve` per database.
+- Scheduler failover: see RF-130 (several `serve` processes on one
+  database; one leads).

@@ -267,10 +267,24 @@ CREATE TABLE dataset_consumer (
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 8,
+        name: "scheduler leadership",
+        sql: r#"
+-- RF-130: which serve process schedules; one row per role.
+CREATE TABLE leader (
+    name        TEXT PRIMARY KEY,
+    holder      TEXT NOT NULL,
+    acquired_at INTEGER NOT NULL,
+    expires_at  INTEGER NOT NULL
+);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 7;
+pub const LATEST_SCHEMA_VERSION: u32 = 8;
 
 #[cfg(test)]
 mod tests {

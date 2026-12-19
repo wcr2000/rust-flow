@@ -485,6 +485,13 @@ impl Runner {
         }
     }
 
+    /// Whether [`Runner::step`] also ticks (moves tasks to `ready`, finishes
+    /// runs, recovers expired leases). A `serve` on standby (RF-130) runs
+    /// tasks but leaves ticking to the leader.
+    pub fn set_tick(&mut self, on: bool) {
+        self.config.tick = on;
+    }
+
     /// Stop starting new tasks (RF-113). Running tasks go on, are renewed,
     /// canceled and recorded by later steps; [`Runner::shutdown`] stops
     /// whatever is still running.
