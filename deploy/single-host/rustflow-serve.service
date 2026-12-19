@@ -1,11 +1,16 @@
 # Single host: scheduler, API and dashboard. Runs tasks too unless you add
 # --no-execute and start rustflow-worker.service.
 #
-#   useradd --system --home-dir /var/lib/rustflow rustflow
+#   useradd --system --home-dir /var/lib/rustflow --shell /usr/sbin/nologin rustflow
 #   install -m 0755 rustflow /usr/local/bin/rustflow
 #   install -d -o rustflow -m 0700 /var/lib/rustflow
 #   install -d /etc/rustflow/pipelines   # your pipeline files
-#   systemctl enable --now rustflow-serve
+#   install -m 0600 rustflow.env.example /etc/rustflow/rustflow.env   # then edit it
+#   install -m 0644 rustflow-serve.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now rustflow-serve
+#
+# Tasks run as the rustflow user and can write only under /var/lib/rustflow
+# and a private /tmp (ProtectSystem=strict, ProtectHome=true).
 [Unit]
 Description=RustFlow scheduler and API
 After=network-online.target
@@ -15,8 +20,10 @@ Wants=network-online.target
 User=rustflow
 EnvironmentFile=/etc/rustflow/rustflow.env
 ExecStartPre=/usr/local/bin/rustflow db upgrade --state-dir /var/lib/rustflow
-ExecStart=/usr/local/bin/rustflow serve --pipelines /etc/rustflow/pipelines --bind 127.0.0.1:8080 --log-retention-days 14 --history-retention-days 30 --state-dir /var/lib/rustflow
+ExecStart=/usr/local/bin/rustflow serve --pipelines /etc/rustflow/pipelines --bind 127.0.0.1:8080 --log-retention-days 14 --history-retention-days 30 --drain-seconds 300 --state-dir /var/lib/rustflow
 KillSignal=SIGTERM
+# Signal rustflow only; it lets running tasks finish (--drain-seconds).
+KillMode=mixed
 TimeoutStopSec=330
 Restart=on-failure
 RestartSec=5

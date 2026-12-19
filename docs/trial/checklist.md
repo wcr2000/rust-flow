@@ -6,9 +6,10 @@ first deploy.
 
 ## Cluster
 
-- [ ] A namespace for RustFlow (the kit uses `rustflow`), with permission to
-      create Deployments, Services, Jobs, ConfigMaps, Secrets,
-      PodDisruptionBudgets, NetworkPolicies and Ingresses in it.
+- [ ] A namespace for RustFlow (the kit uses `rustflow`; it does not create
+      one), with permission to create and delete Deployments, Services,
+      Jobs, ConfigMaps, Secrets, PodDisruptionBudgets, NetworkPolicies and
+      Ingresses in it.
 - [ ] Room for the kit's requests: 2 `serve` pods and 2 `worker` pods. The
       worker size depends on what your tasks run; start from the values in
       `deploy/kubernetes/worker.yaml`.
@@ -51,9 +52,11 @@ first deploy.
 
 ## Operations
 
-- [ ] Prometheus scraping `/metrics` with the bearer token, and a place for a
-      dashboard.
-- [ ] Log collection from pod standard error (`RUSTFLOW_LOG_FORMAT=json`).
+- [ ] Prometheus scraping `/metrics` on `serve` with the bearer token,
+      container CPU and memory metrics for all RustFlow pods, and a place
+      for a dashboard.
+- [ ] Log collection from pod standard output and standard error
+      (`RUSTFLOW_LOG_FORMAT=json`).
 - [ ] Time sync on the nodes (NTP). Schedules and the scheduler lease use
       wall-clock and monotonic time.
 - [ ] Who is called if a trial pipeline fails, and that it does not page the

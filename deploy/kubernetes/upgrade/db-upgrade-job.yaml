@@ -1,14 +1,13 @@
 # Upgrades the store's schema before the new version rolls out (RF-132).
-# Run it first on each upgrade: kubectl -n rustflow apply -k . then wait
-# for this Job. serve and worker would also upgrade on start; the Job makes
-# a failed migration stop the rollout instead.
+# Applied on its own, before the rest; see kustomization.yaml here. serve
+# and worker would also upgrade on start; running this first means a failed
+# migration is seen before any pod is replaced.
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: rustflow-db-upgrade
 spec:
   backoffLimit: 2
-  ttlSecondsAfterFinished: 86400
   template:
     spec:
       restartPolicy: Never

@@ -9,7 +9,7 @@ pipelines you rewrite.
 |---|---|---|
 | Store | SQLite under the state directory, or PostgreSQL | PostgreSQL (required for more than one pod) |
 | Scheduler | one `rustflow serve` | 2 `serve` replicas; one leads, the other stands by (RF-130) |
-| Workers | `serve` itself, or one `rustflow worker` | `rustflow worker` Deployment, 2 replicas × 16 slots |
+| Workers | `serve` itself, or one `rustflow worker` | `rustflow worker` Deployment, 2 replicas × 8 slots |
 | TLS | reverse proxy on the host (ADR-008) | your ingress controller (ADR-008) |
 | Good for | a first look, a handful of pipelines | the real side-by-side trial |
 
@@ -51,18 +51,20 @@ Steps are in the comment at the top of `rustflow-serve.service`.
 
 ## Kubernetes
 
-Files in `kubernetes/`, applied with kustomize:
+Files in `kubernetes/`, applied with kustomize into a namespace that already
+exists (the kit uses `rustflow`; it does not create or delete namespaces):
 
-- `namespace.yaml`: namespace `rustflow`.
 - `secret.example.yaml`: **not applied**. Shows the secret `rustflow` with
   `database-url` and `api-token`. Create the real one from your secret store.
-- `db-upgrade-job.yaml`: a Job that runs `rustflow db upgrade`. Run it before
-  each new version, and before the first start.
+- `upgrade/`: a separate kustomization with a Job that runs
+  `rustflow db upgrade`. Apply it on its own before the first start and
+  before each new version.
 - `serve.yaml`: Deployment (2 replicas, `--no-execute`), Service and
   PodDisruptionBudget. Readiness is `/api/v1/health/ready`, liveness is
-  `/api/v1/health/live`.
-- `worker.yaml`: Deployment (2 replicas, 16 slots each, pool `default`,
-  300 s drain) and PodDisruptionBudget.
+  `/api/v1/health/live`; neither needs the token.
+- `worker.yaml`: Deployment (2 replicas, 8 slots each, pool `default`,
+  300 s drain) and PodDisruptionBudget. Size replicas × `--parallel` to how
+  many tasks you want running at once.
 - `ingress.yaml`: TLS ingress for the API and dashboard.
 - `networkpolicy.yaml`: only the ingress controller and Prometheus reach
   `serve` on port 8080, and nothing connects to the workers. It limits
@@ -70,19 +72,21 @@ Files in `kubernetes/`, applied with kustomize:
   PostgreSQL, DNS and whatever your tasks call). Adjust the namespace labels.
 - `container-tasks-rbac.yaml`: optional, not in `kustomization.yaml`. A
   ServiceAccount and Role for workers that start `runtime: container` tasks
-  as pods (`--container-backend kubernetes`).
+  as pods (`--container-backend kubernetes --kube-namespace rustflow`).
 - `pipelines/`: three example pipelines in generic shapes, loaded into the
-  ConfigMap `rustflow-pipelines`. Replace them with the pipelines you rewrite.
+  ConfigMap `rustflow-pipelines`. Replace them with the pipelines you
+  rewrite, and list each file under `configMapGenerator` in
+  `kustomization.yaml`.
 
-Every value you have to change is marked `CHANGE`. To apply:
+Every value you have to change is marked `CHANGE`. First start:
 
 ```sh
-kubectl create namespace rustflow
 kubectl -n rustflow create secret generic rustflow \
   --from-literal=database-url='postgres://rustflow:...@db.example.internal:5432/rustflow?sslmode=disable' \
   --from-literal=api-token="$(openssl rand -hex 32)"
+kubectl apply -k deploy/kubernetes/upgrade
+kubectl -n rustflow wait --for=condition=complete --timeout=10m job/rustflow-db-upgrade
 kubectl apply -k deploy/kubernetes
-kubectl -n rustflow wait --for=condition=complete job/rustflow-db-upgrade
 ```
 
 The PostgreSQL client does not speak TLS yet (RF-101). Reach the database
@@ -90,18 +94,35 @@ over a private network path, or through a local TLS proxy next to the pods.
 
 ## Metrics and logs
 
-- `GET /metrics` (same bearer token as the API) serves Prometheus text
-  format; see `specs/RF-131-metrics-and-logs.md` for every series.
+- `GET /metrics` on `serve` (same bearer token as the API) serves Prometheus
+  text format; see `specs/RF-131-metrics-and-logs.md` for every series. The
+  process series cover the `serve` process scraped. Workers have no HTTP
+  port, so take their CPU and memory from the cluster's container metrics.
 - `RUSTFLOW_LOG_FORMAT=json` makes `serve` and `worker` write one JSON object
-  per line on standard error, ready for your log collector.
+  per line, on standard output and standard error, ready for your log
+  collector.
 
 ## Upgrading and rolling back
 
-1. Run the upgrade Job (or `rustflow db upgrade`) with the new image.
-2. Roll out `serve`, then `worker`.
+1. Take a database backup.
+2. Set the new image tag in both `kustomization.yaml` files.
+3. Run the upgrade:
 
-Every process also upgrades the schema when it opens the store; the Job
-makes a failed migration stop the rollout before any pod restarts. An older
-binary refuses a store whose schema is newer than it knows
+   ```sh
+   kubectl -n rustflow delete job rustflow-db-upgrade --ignore-not-found
+   kubectl apply -k deploy/kubernetes/upgrade
+   kubectl -n rustflow wait --for=condition=complete --timeout=10m job/rustflow-db-upgrade
+   ```
+
+4. If it completed, `kubectl apply -k deploy/kubernetes` rolls out `serve`
+   and `worker`. Workers finish running tasks for up to 300 s before they
+   stop.
+
+Every process also upgrades the schema when it opens the store; running the
+Job first means a failed migration is seen before any pod is replaced. An
+older binary refuses a store whose schema is newer than it knows
 (`rustflow db status` shows the version), so to roll back past a schema
-change, restore the database backup taken before step 1.
+change, restore the backup from step 1.
+
+On a single host, `rustflow-serve.service` runs `rustflow db upgrade` before
+it starts, so replacing the binary and restarting the units is the upgrade.

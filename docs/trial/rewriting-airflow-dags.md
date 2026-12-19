@@ -27,7 +27,7 @@ that can run on its own, then describing the order and policies in YAML.
 | XCom | a task writes JSON to `$RUSTFLOW_OUTPUT_FILE`; later tasks read it as `${output.TASK}` or `${output.TASK.field}` (RF-111) |
 | dynamic task mapping (`expand`) | `map: { over: TASK, path: KEY }` with `${map.item}` (RF-117) |
 | Datasets / Assets | `produces: [...]` on a task and `trigger: { datasets: [...] }` on a pipeline (RF-121) |
-| Connections, Variables | `env` values; secrets come from the worker's environment with `from_env` |
+| Connections, Variables | `env` values; secrets come from the worker's environment with `from_env` (add the variables to the worker Deployment's `env`) |
 
 The specs in `specs/` give the exact rules for each key.
 
@@ -40,8 +40,9 @@ The specs in `specs/` give the exact rules for each key.
 3. Write the pipeline file, starting from the closest example in
    `deploy/kubernetes/pipelines/`.
 4. `rustflow validate FILE` until it passes.
-5. `rustflow run FILE --param ...` against the trial target and compare the
-   output with Airflow's for the same interval.
+5. `rustflow run FILE --param ...` on your machine against the trial target
+   and compare the output with Airflow's. A manual run has no logical
+   interval, so pass the interval as a parameter when the program needs one.
 6. Add it to the trial's pipeline directory (the ConfigMap in Kubernetes).
 
 ## What does not carry over

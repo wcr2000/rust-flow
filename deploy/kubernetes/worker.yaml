@@ -1,6 +1,6 @@
 # Standing workers (RF-113): they claim ready tasks and run them as
-# processes, so short tasks start in milliseconds instead of waiting for a
-# pod. On a stop they finish running tasks for up to --drain-seconds;
+# processes, so a short task starts well under a second after it is ready
+# instead of waiting for a pod. On a stop they finish running tasks for up to --drain-seconds;
 # terminationGracePeriodSeconds must be longer.
 #
 # The image must hold the programs your pipelines call (deploy/README.md).
@@ -10,7 +10,7 @@ metadata:
   name: rustflow-worker
   labels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: worker }
 spec:
-  replicas: 2 # CHANGE: size to your peak concurrency / --parallel
+  replicas: 2 # CHANGE: replicas x --parallel = how many tasks run at once
   selector:
     matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: worker }
   template:
@@ -26,7 +26,7 @@ spec:
           image: rustflow # CHANGE: your worker image with the task programs
           args:
             - worker
-            - --parallel=16
+            - --parallel=8
             - --pool=default
             - --drain-seconds=300
             - --state-dir=/var/lib/rustflow

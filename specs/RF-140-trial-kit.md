@@ -16,14 +16,17 @@ to ask for from the teams that own the cluster, database and pipelines.
 
 ## What is in the kit
 
-- `deploy/container/Dockerfile`: builds `rustflow` with the pinned toolchain
-  from `Cargo.lock` into a non-root Debian image.
-- `deploy/kubernetes/`: kustomize base with namespace, schema upgrade Job,
+- `deploy/container/Dockerfile`: builds `rustflow` with the toolchain pinned
+  in `rust-toolchain.toml` and the dependencies locked in `Cargo.lock`, into
+  a non-root Debian image with `tini` as PID 1.
+- `deploy/kubernetes/`: kustomize base for an existing namespace with
   `serve` (2 replicas, `--no-execute`, leader election from RF-130), `worker`
   (2 replicas), PodDisruptionBudgets, ingress with TLS, NetworkPolicies, an
   example secret that is never applied, optional RBAC for container tasks,
   and three example pipelines in generic shapes (a chain on a clock, a mapped
-  fan-out, a dataset-triggered pipeline).
+  fan-out, a dataset-triggered pipeline). The schema upgrade Job is a
+  separate kustomization in `upgrade/`, applied first, because a Job's pod
+  template cannot change in place.
 - `deploy/single-host/`: systemd units for `serve` and `worker`, an
   environment file example and a reverse-proxy TLS example.
 - `deploy/README.md`: how to build, apply, upgrade and roll back.
@@ -42,8 +45,16 @@ replaced.
    not among them;
 3. the command lines in the `serve`, `worker` and upgrade manifests and in
    the systemd units parse as `rustflow` invocations;
-4. the Dockerfile builds with the Rust version in `rust-toolchain.toml`,
-   uses `--locked`, and runs as a non-root user.
+4. the Dockerfile's build stage names the Rust version in
+   `rust-toolchain.toml`, builds with `--locked`, and runs as a non-root
+   user (text checks on the Dockerfile, not a build);
+5. both kustomizations set the same image tag;
+6. `serve` loads pipeline files that are symbolic links laid out as a
+   mounted ConfigMap.
+
+`serve` used to skip symbolic links in `--pipelines`, which would have left
+a ConfigMap-mounted directory looking empty; it now follows links to files
+(this PR).
 
 Not checked in CI: applying the manifests to a cluster (no cluster in CI)
 and building the image (no container engine in CI). The YAML was checked

@@ -47,6 +47,9 @@ spec:
               value: json
           ports:
             - { name: http, containerPort: 8080 }
+          lifecycle:
+            # Let the Service and ingress drop this pod before it stops.
+            preStop: { exec: { command: [sleep, "5"] } }
           readinessProbe:
             httpGet: { path: /api/v1/health/ready, port: http }
             periodSeconds: 10

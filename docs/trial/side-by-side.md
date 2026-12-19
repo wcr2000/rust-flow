@@ -42,20 +42,34 @@ The two systems must not write to the same tables or files.
 
 Use the Kubernetes kit in `deploy/kubernetes/` (or a single host for a first
 look); see `deploy/README.md`. Size the workers for the pipelines you picked:
-the kit starts 2 workers × 16 slots.
+the kit starts 2 workers × 8 slots.
 
-Before the first scheduled run, check each pipeline file:
-
-```sh
-rustflow validate pipelines/*.yaml
-```
-
-Then run each pipeline once by hand and read the output:
+Before you add a pipeline to the trial, check it on your own machine with
+the `rustflow` binary:
 
 ```sh
-rustflow run pipelines/hourly-etl.yaml --param window_minutes=60
-rustflow logs RUN_ID
+rustflow validate my-pipeline.yaml
+rustflow run my-pipeline.yaml --param window_minutes=60
 ```
+
+`rustflow run` executes the run in the foreground of that one command, with
+a local store, so it only shows that the file and its commands work.
+`${run.logical_start}` and `${run.logical_end}` are empty in a manual run;
+if a program needs an interval, give it as a parameter too.
+
+Once the pipeline is in the deployment, start a run on the workers through
+the API, then read it back:
+
+```sh
+curl -sS -X POST -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"params":{"window_minutes":60}}' \
+  https://rustflow.example.internal/api/v1/workflows/hourly_etl/runs
+curl -sS -H "Authorization: Bearer $TOKEN" \
+  https://rustflow.example.internal/api/v1/runs/RUN_ID/tasks
+```
+
+A run that succeeds and produces a dataset starts the pipelines that wait on
+it, as a scheduled run would.
 
 ## 4. What to compare
 
@@ -64,17 +78,20 @@ full week so daily and weekly peaks are in it.
 
 | Question | RustFlow | Airflow |
 |---|---|---|
-| Did the runs succeed? | `rustflow status --workflow NAME`, `GET /api/v1/runs?workflow=NAME`, `rustflow_runs{state=...}` | DAG run states |
+| Did the runs succeed? | `GET /api/v1/runs?workflow=NAME`, `rustflow_runs{state=...}` | DAG run states |
 | Did the outputs match? | your row counts and checksums on the trial target | the same on the production target |
-| How long did tasks take? | `rustflow_attempts_ended_recent_seconds` ÷ `rustflow_attempts_ended_recent`, or per run with `rustflow status RUN_ID` | task instance durations |
-| How long did ready tasks wait to start? | `rustflow_ready_oldest_age_seconds` | time from queued to running |
-| How long from schedule to finish? | run end minus logical end, from `rustflow status` or the API | DAG run end minus data interval end |
-| What did it cost to run? | CPU and memory of the `rustflow` pods, `process_resident_memory_bytes`, `process_cpu_seconds_total` | the same for scheduler, webserver, triggerer, workers and task pods |
-| What happened on failure? | retries, `allow_failure`, scheduler failover (kill the leader pod once) | the same events |
+| How long did tasks take? | per attempt: `started_at` and `ended_at` from `GET /api/v1/runs/RUN_ID/tasks` | task instance durations |
+| How long did ready tasks wait to start? | no per-task figure yet; `rustflow_ready_oldest_age_seconds` shows the oldest waiting task at each scrape | time from queued to running |
+| How long from schedule to finish? | `ended_at` minus `logical_end`, from the API | DAG run end minus data interval end |
+| What did it cost to run? | CPU and memory of the `serve` and `worker` pods from the cluster's container metrics | the same for scheduler, webserver, triggerer, workers and task pods |
+| What happened on failure? | retries, `allow_failure`, scheduler failover (delete the leading `serve` pod once) | the same events |
 
-Write the numbers down with the date, the pipeline versions and anything
-unusual (a source outage, a deploy). Compare medians and the 95th percentile,
-not single runs.
+For durations, export the per-attempt times from the API and work out the
+median and the 95th percentile over the window; the metrics give only
+5-minute totals (`rustflow_attempts_ended_recent_seconds` over
+`rustflow_attempts_ended_recent` is a mean). Write the numbers down with the
+date, the pipeline versions and anything unusual (a source outage, a
+deploy). Compare medians and the 95th percentile, not single runs.
 
 ## 5. When the trial is done
 
@@ -96,7 +113,10 @@ stopping the trial is:
 
 ```sh
 kubectl delete -k deploy/kubernetes
+kubectl delete -k deploy/kubernetes/upgrade
+kubectl -n rustflow delete secret rustflow
 ```
 
-then dropping the trial targets and the RustFlow database. Airflow carries on
+then dropping the trial targets and the RustFlow database. The namespace is
+left for whoever owns it. Airflow carries on
 unchanged throughout.

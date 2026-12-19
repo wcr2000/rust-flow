@@ -1,11 +1,10 @@
 # RustFlow trial deployment. Review every value marked CHANGE before use;
-# see deploy/README.md and docs/trial/checklist.md.
+# see deploy/README.md and docs/trial/checklist.md. The namespace must
+# exist already, and the schema upgrade in upgrade/ runs first.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: rustflow
 resources:
-  - namespace.yaml
-  - db-upgrade-job.yaml
   - serve.yaml
   - worker.yaml
   - ingress.yaml
@@ -19,4 +18,4 @@ configMapGenerator:
 images:
   - name: rustflow
     newName: registry.example.internal/rustflow # CHANGE: your registry
-    newTag: "0.1.0"
+    newTag: "0.1.0" # CHANGE: same tag in upgrade/kustomization.yaml

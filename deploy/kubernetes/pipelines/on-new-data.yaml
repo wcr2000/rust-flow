@@ -6,7 +6,7 @@
 #
 #   summarize:
 #     pool: heavy                # served by a worker started with --pool heavy
-#     runtime: container         # and --container-backend kubernetes
+#     runtime: container         # and --container-backend kubernetes --kube-namespace rustflow
 #     image: registry.example.internal/summarize:1.0
 #     resources: { cpu: "1", memory: 512Mi }
 #

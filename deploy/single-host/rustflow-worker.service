@@ -10,6 +10,8 @@ User=rustflow
 EnvironmentFile=/etc/rustflow/rustflow.env
 ExecStart=/usr/local/bin/rustflow worker --parallel 8 --drain-seconds 300 --state-dir /var/lib/rustflow
 KillSignal=SIGTERM
+# Signal rustflow only; it lets running tasks finish (--drain-seconds).
+KillMode=mixed
 TimeoutStopSec=330
 Restart=on-failure
 RestartSec=5

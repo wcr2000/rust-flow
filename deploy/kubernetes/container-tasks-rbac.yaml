@@ -1,7 +1,10 @@
 # Optional, NOT in kustomization.yaml: only for tasks with
-# `runtime: container` run as pods (worker --container-backend kubernetes,
-# RF-120). The worker then needs `kubectl` in its image and these rights in
-# its own namespace. Add this file to kustomization.yaml and set
+# `runtime: container` run as pods (worker --container-backend kubernetes
+# --kube-namespace rustflow, RF-120; without --kube-namespace the pods go
+# to `default`). The worker then needs `kubectl` in its image and these
+# rights in its own namespace. The pods carry no securityContext of their
+# own, so a namespace that enforces the "restricted" Pod Security level
+# refuses them. Add this file to kustomization.yaml and set
 # serviceAccountName: rustflow-worker on the worker Deployment.
 apiVersion: v1
 kind: ServiceAccount
@@ -15,7 +18,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
-    verbs: [create, get, list, watch, delete]
+    verbs: [create, get, list, delete]
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]

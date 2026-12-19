@@ -1,0 +1,7 @@
+# Build context for deploy/container/Dockerfile: sources only.
+.git
+target
+research
+upstream
+benchmarks/results
+**/*.log
