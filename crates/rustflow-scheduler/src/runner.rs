@@ -631,10 +631,22 @@ impl Runner {
         report: &mut StepReport,
     ) -> Result<()> {
         let lease_until = now.plus_millis(millis(self.config.lease));
-        let claim = match store.claim(run_id, task_id, &self.config.worker_id, lease_until, now) {
+        let claim = match store.claim_limited(
+            run_id,
+            task_id,
+            &self.config.worker_id,
+            lease_until,
+            now,
+            task.max_concurrency,
+        ) {
             Ok(c) => c,
-            // Another runner took it, or it changed meanwhile.
-            Err(StoreError::Conflict(_) | StoreError::AttemptsExhausted { .. }) => return Ok(()),
+            // Another runner took it, it changed meanwhile, or its task is
+            // at its concurrency limit (RF-115); a later step tries again.
+            Err(
+                StoreError::Conflict(_)
+                | StoreError::AttemptsExhausted { .. }
+                | StoreError::LimitReached(_),
+            ) => return Ok(()),
             Err(e) => return Err(e.into()),
         };
         report.started.push(StartedAttempt {

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use rustflow_core::{RunState, TaskState, UnixMillis, aggregate_run};
 use rustflow_dag::{PipelineSpec, load_pipeline, plan};
 use rustflow_storage::{
-    AttemptRecord, CreatedRun, Finish, FinishOutcome, NewRun, NewTask, RunRecord, Store,
+    Admission, AttemptRecord, CreatedRun, Finish, FinishOutcome, NewRun, NewTask, RunRecord, Store,
     StoreError, TaskTransition, Trigger,
 };
 
@@ -309,6 +309,7 @@ fn tick_run(
     now: UnixMillis,
 ) -> Result<()> {
     let run_id = run.run_id.as_str();
+    let max_active_runs = specs.get(store, run_id)?.max_active_runs;
     let deps: BTreeMap<String, Vec<String>> = specs
         .get(store, run_id)?
         .tasks
@@ -354,6 +355,20 @@ fn tick_run(
             if move_task(store, report, &m, now)? {
                 states.insert(task_id, TaskState::Canceled);
             }
+        }
+    }
+
+    // 2.1b Admission (RF-115): a queued run starts only within its
+    // pipeline's `max_active_runs`; until then its tasks stay pending.
+    if run.state == RunState::Queued && !run.cancel_requested {
+        match store.admit_run(run_id, max_active_runs, now)? {
+            Admission::Admitted => report.runs.push(RunChange {
+                run_id: run_id.to_owned(),
+                from: RunState::Queued,
+                to: RunState::Running,
+            }),
+            Admission::Waiting => return Ok(()),
+            Admission::NotQueued => {}
         }
     }
 

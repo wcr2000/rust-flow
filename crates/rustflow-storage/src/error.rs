@@ -35,6 +35,9 @@ pub enum StoreError {
         /// Configured maximum.
         max_attempts: u32,
     },
+    /// A claim was refused because a concurrency limit is reached (RF-115).
+    /// Try again later.
+    LimitReached(String),
     /// A stored value could not be interpreted (for example, an unknown state name).
     Corrupt(String),
 }
@@ -75,6 +78,7 @@ impl fmt::Display for StoreError {
                 task_id,
                 max_attempts,
             } => write!(f, "task `{task_id}` has used all {max_attempts} attempt(s)"),
+            Self::LimitReached(why) => write!(f, "limit reached: {why}"),
             Self::Corrupt(why) => write!(f, "corrupt stored value: {why}"),
         }
     }
