@@ -20,10 +20,11 @@ these hold:
 1. its state is `succeeded`, `failed` or `canceled` (finished);
 2. it has an end time strictly before the cutoff (`now - N days`); a run
    that ended exactly at the cutoff is kept;
-3. it is not the newest run of its pipeline (newest by creation time, ties
-   broken by insertion order). The newest run is always kept so `status`
-   and the dashboard can still show how each pipeline last went, whatever
-   its age.
+3. it is neither the newest run of its pipeline nor the newest finished
+   run of its pipeline (newest by creation time, ties broken by insertion
+   order). These are always kept so `status` and the dashboard can still
+   show how each pipeline last went, whatever their age, even while a newer
+   run is queued, running or waiting for review.
 
 Runs that are `queued`, `running` or `needs_review` are never deleted:
 a run that needs review still waits on a person.
@@ -36,6 +37,11 @@ versions, and versions are small.
 Schedules advance by their own cursor (RF-006), so deleting old runs never
 makes a schedule run an old fire time again.
 
+A run key (RF-003, `run --key`, the API's `Idempotency-Key`) stays reserved
+only while its run exists. Once a run is deleted, a request with the same
+key creates a new run. Keep `--history-retention-days` longer than the
+longest time a client may retry a request.
+
 ## Consistency and locking
 
 Each run is deleted in its own short `IMMEDIATE` transaction that checks
@@ -46,6 +52,13 @@ the three conditions again before deleting. So:
 - an interruption (crash, signal, power loss) leaves only whole runs, never
   half of one, and foreign keys stay satisfied;
 - running the cleanup again deletes nothing more.
+
+A dry run reads in deferred transactions and never takes the write lock.
+
+Migration 6 adds `run_by_end`, an index on the end time of finished runs.
+Each call works out the runs to keep once, from the list of pipelines, and
+then reads candidates in end-time order from that index, so a batch does
+not scan the whole history.
 
 `Store::prune_history(ended_before, dry_run, max_runs)` handles at most
 `max_runs` runs per call, oldest end time first, and returns a
@@ -61,8 +74,8 @@ rustflow serve ... --history-retention-days N
 
 `N` is 1 to 36500, like the RF-008 options.
 
-`prune-history` deletes in batches of 200 runs until none are left, then
-prints one line:
+`prune-history` deletes in batches of 200 runs until a batch finds nothing
+left, then prints one line:
 
 ```
 deleted 12 runs, 48 task instances, 51 attempts, 310 events, 9 outputs, 77 output chunks
@@ -87,5 +100,7 @@ rustflow serve --pipelines dags --log-retention-days 14 --history-retention-days
 
 - Export before deletion: run `rustflow export RUN_ID` first for any run
   you want to keep a copy of. An automatic export option may follow.
+- If a cleanup stops on an error, what it had already deleted is printed
+  before the error, and the rest is picked up by the next cleanup.
 - Space is not returned to the file system by SQLite until a `VACUUM`;
   the freed pages are reused for new rows.

@@ -548,10 +548,17 @@ fn prune_history_all(
     }
     let mut total = HistoryReport::default();
     loop {
-        let r = store.prune_history(before, false, HISTORY_BATCH)?;
-        add(&mut total, r);
-        if r.runs < u64::from(HISTORY_BATCH) {
-            return Ok(total);
+        // Stop only on an empty batch: a batch can come back short when
+        // another cleanup deleted some of its runs first.
+        match store.prune_history(before, false, HISTORY_BATCH) {
+            Ok(r) if r.runs == 0 => return Ok(total),
+            Ok(r) => add(&mut total, r),
+            Err(e) => {
+                if total.runs > 0 {
+                    println!("{}", history_line(total, false));
+                }
+                return Err(e);
+            }
         }
     }
 }
@@ -878,6 +885,11 @@ pub(crate) fn serve(
                 }
                 Err(e) => {
                     history_backlog = false;
+                    if history_total.runs > 0 {
+                        println!("{}", history_line(history_total, false));
+                        let _ = io::stdout().flush();
+                    }
+                    history_total = HistoryReport::default();
                     eprintln!("deleting old runs failed: {e}");
                 }
             }

@@ -226,10 +226,19 @@ CREATE TABLE task_output (
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 6,
+        name: "run end-time index",
+        sql: r#"
+-- RF-118: history retention reads finished runs in end-time order.
+CREATE INDEX run_by_end ON run (ended_at) WHERE ended_at IS NOT NULL;
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 5;
+pub const LATEST_SCHEMA_VERSION: u32 = 6;
 
 #[cfg(test)]
 mod tests {

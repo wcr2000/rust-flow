@@ -181,12 +181,26 @@ impl Store {
         max_runs: u32,
     ) -> Result<HistoryReport> {
         let candidates: Vec<String> = {
+            // Runs kept whatever their age: per pipeline, the newest run and
+            // the newest finished run. Worked out once per call from the
+            // short list of pipelines, using run_by_workflow; candidates are
+            // then read in end-time order from run_by_end (migration 6).
             let mut stmt = self.conn.prepare(
-                "SELECT r.run_id FROM run r
-                 WHERE r.state IN ('succeeded', 'failed', 'canceled')
-                   AND r.ended_at IS NOT NULL AND r.ended_at < ?1
-                   AND r.run_id <> (SELECT n.run_id FROM run n WHERE n.workflow = r.workflow
-                                    ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1)
+                "WITH workflows AS (SELECT DISTINCT workflow FROM workflow_version),
+                 keep AS (
+                     SELECT (SELECT n.run_id FROM run n WHERE n.workflow = w.workflow
+                             ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1) AS run_id
+                     FROM workflows w
+                     UNION
+                     SELECT (SELECT n.run_id FROM run n WHERE n.workflow = w.workflow
+                               AND n.state IN ('succeeded', 'failed', 'canceled')
+                             ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1)
+                     FROM workflows w
+                 )
+                 SELECT r.run_id FROM run r INDEXED BY run_by_end
+                 WHERE r.ended_at IS NOT NULL AND r.ended_at < ?1
+                   AND r.state IN ('succeeded', 'failed', 'canceled')
+                   AND r.run_id NOT IN (SELECT run_id FROM keep WHERE run_id IS NOT NULL)
                  ORDER BY r.ended_at, r.rowid
                  LIMIT ?2",
             )?;
@@ -214,9 +228,12 @@ impl Store {
         ended_before: UnixMillis,
         dry_run: bool,
     ) -> Result<HistoryReport> {
-        let tx = self
-            .conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // A dry run only reads, so it never takes the write lock.
+        let tx = self.conn.transaction_with_behavior(if dry_run {
+            rusqlite::TransactionBehavior::Deferred
+        } else {
+            rusqlite::TransactionBehavior::Immediate
+        })?;
         let still: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM run
                  WHERE run_id = ?1 AND state IN ('succeeded', 'failed', 'canceled')

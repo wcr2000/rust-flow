@@ -153,6 +153,32 @@ fn unfinished_runs_and_runs_that_need_review_are_never_deleted() {
 }
 
 #[test]
+fn the_newest_finished_run_is_kept_while_a_newer_run_is_open() {
+    let mut store = Store::open_in_memory().unwrap();
+    let oldest = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
+    let last_finished = finished_run(&mut store, "etl", at(1), at(1), RunState::Failed);
+    let (open, _, _) = run_with_attempt(&mut store, "etl", at(2));
+    let report = store.prune_history(at(1000), false, 100).unwrap();
+    assert_eq!(report.runs, 1);
+    assert!(!exists(&store, &oldest));
+    assert!(
+        exists(&store, &last_finished),
+        "how the pipeline last finished"
+    );
+    assert!(exists(&store, &open));
+}
+
+#[test]
+fn runs_created_at_the_same_time_keep_the_one_created_last() {
+    let mut store = Store::open_in_memory().unwrap();
+    let first = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
+    let second = finished_run(&mut store, "etl", at(0), at(0), RunState::Succeeded);
+    assert_eq!(store.prune_history(at(30), false, 100).unwrap().runs, 1);
+    assert!(!exists(&store, &first));
+    assert!(exists(&store, &second));
+}
+
+#[test]
 fn the_cutoff_is_strict_and_uses_the_end_time() {
     let mut store = Store::open_in_memory().unwrap();
     // Created long ago but ended at day 10.
