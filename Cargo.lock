@@ -201,6 +201,7 @@ dependencies = [
  "rusqlite",
  "rustflow-core",
  "rustflow-pg",
+ "rustflow-storage",
 ]
 
 [[package]]
