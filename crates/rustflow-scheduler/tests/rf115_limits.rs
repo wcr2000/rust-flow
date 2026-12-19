@@ -7,9 +7,10 @@ use std::path::PathBuf;
 
 use rustflow_core::{RunState, TaskState, UnixMillis};
 use rustflow_scheduler::{
-    AttemptEnd, DEFAULT_LEASE, create_run_from_pipeline, record_result, tick,
+    AttemptEnd, DEFAULT_LEASE, WaitReason, create_run_from_pipeline, record_result, tick,
+    tick_scoped,
 };
-use rustflow_storage::{Store, StoreError, TaskTransition, Trigger};
+use rustflow_storage::{Admission, Store, StoreError, TaskTransition, Trigger};
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
 
@@ -98,6 +99,106 @@ fn second_run_waits_until_the_first_ends() {
             .runs
             .iter()
             .any(|c| c.run_id == second && c.from == RunState::Queued && c.to == RunState::Running)
+    );
+}
+
+#[test]
+fn waiting_runs_are_reported_with_the_reason() {
+    let mut store = Store::open_in_memory().unwrap();
+    let _first = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
+    let second = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
+    let third = create(&mut store, ONE_AT_A_TIME, "k3", at(2));
+    let report = tick(&mut store, at(3)).unwrap();
+    assert!(report.waiting.contains(&(
+        second.clone(),
+        WaitReason::AtLimit {
+            active: 1,
+            limit: 1
+        }
+    )));
+    assert!(report.waiting.contains(&(
+        third.clone(),
+        WaitReason::AtLimit {
+            active: 1,
+            limit: 1
+        }
+    )));
+    assert_eq!(
+        WaitReason::BehindOlderRun.to_string(),
+        "an older queued run of the pipeline goes first"
+    );
+}
+
+#[test]
+fn scheduled_runs_follow_the_same_limit() {
+    let mut store = Store::open_in_memory().unwrap();
+    let mk = |store: &mut Store, i: i64| {
+        create_run_from_pipeline(
+            store,
+            ONE_AT_A_TIME,
+            &format!("sched-{i}"),
+            Trigger::Schedule,
+            Some((at(i * 1000), at((i + 1) * 1000))),
+            at(i),
+        )
+        .unwrap()
+        .run_id()
+        .to_owned()
+    };
+    let a = mk(&mut store, 0);
+    let b = mk(&mut store, 1);
+    let manual = create(&mut store, ONE_AT_A_TIME, "m", at(2));
+    tick(&mut store, at(3)).unwrap();
+    assert_eq!(run_state(&store, &a), RunState::Running);
+    assert_eq!(run_state(&store, &b), RunState::Queued);
+    assert_eq!(run_state(&store, &manual), RunState::Queued);
+}
+
+#[test]
+fn a_scoped_tick_admits_only_its_own_run() {
+    let mut store = Store::open_in_memory().unwrap();
+    let older = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
+    let mine = create(&mut store, ONE_AT_A_TIME, "k2", at(1));
+    let report = tick_scoped(&mut store, at(2), Some(&mine)).unwrap();
+    // The older run is not started by a runner that will not execute it,
+    // and mine waits behind it.
+    assert_eq!(run_state(&store, &older), RunState::Queued);
+    assert_eq!(run_state(&store, &mine), RunState::Queued);
+    assert!(
+        report
+            .waiting
+            .contains(&(mine.clone(), WaitReason::BehindOlderRun))
+    );
+    // Once the older run is canceled, mine starts.
+    store.request_cancel(&older, at(3)).unwrap();
+    tick_scoped(&mut store, at(4), Some(&mine)).unwrap();
+    assert_eq!(run_state(&store, &mine), RunState::Running);
+    // The older one is still canceled by any tick (cancellation is not scoped).
+    assert_eq!(run_state(&store, &older), RunState::Canceled);
+}
+
+#[test]
+fn admission_reports_a_requested_cancel_and_changes_nothing() {
+    let mut store = Store::open_in_memory().unwrap();
+    let r = create(&mut store, ONE_AT_A_TIME, "k1", at(0));
+    store.request_cancel(&r, at(1)).unwrap();
+    assert_eq!(
+        store.admit_run(&r, Some(1), at(2)).unwrap(),
+        Admission::CancelRequested
+    );
+    assert_eq!(run_state(&store, &r), RunState::Queued);
+    assert_eq!(task_state(&store, &r, "a"), TaskState::Pending);
+    tick(&mut store, at(3)).unwrap();
+    assert_eq!(run_state(&store, &r), RunState::Canceled);
+    // An admitted run is not admitted twice.
+    let r2 = create(&mut store, ONE_AT_A_TIME, "k2", at(4));
+    assert_eq!(
+        store.admit_run(&r2, Some(1), at(5)).unwrap(),
+        Admission::Admitted
+    );
+    assert_eq!(
+        store.admit_run(&r2, Some(1), at(6)).unwrap(),
+        Admission::NotQueued
     );
 }
 

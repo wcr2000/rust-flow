@@ -256,12 +256,41 @@ pub struct Finish {
 pub enum Admission {
     /// The run moved from `queued` to `running`.
     Admitted,
-    /// The run stays `queued`: the pipeline is at its `max_active_runs`
-    /// limit, or an older queued run of the pipeline goes first.
-    Waiting,
-    /// The run is not `queued` (already admitted, canceled or ended), or
-    /// its cancellation was requested; nothing changed.
+    /// The run stays `queued`, for this reason.
+    Waiting(WaitReason),
+    /// The run is `queued` but its cancellation was requested; it will be
+    /// canceled, never admitted. Nothing changed.
+    CancelRequested,
+    /// The run is not `queued` (already admitted, canceled or ended);
+    /// nothing changed.
     NotQueued,
+}
+
+/// Why a queued run was not admitted (RF-115).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The pipeline already has `active` runs `running` or `needs_review`,
+    /// at or above its `limit`.
+    AtLimit {
+        /// Active runs of the pipeline.
+        active: u32,
+        /// The run's `max_active_runs`.
+        limit: u32,
+    },
+    /// An older queued run of the pipeline goes first.
+    BehindOlderRun,
+}
+
+impl std::fmt::Display for WaitReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AtLimit { active, limit } => write!(
+                f,
+                "{active} run(s) of the pipeline are active (max_active_runs {limit})"
+            ),
+            Self::BehindOlderRun => f.write_str("an older queued run of the pipeline goes first"),
+        }
+    }
 }
 
 /// Result of [`Store::finish_attempt`].
@@ -713,12 +742,15 @@ impl Store {
         }
         if let Some(limit) = max_concurrency {
             let base = base_task_id(task_id);
+            // Running attempts mirror running task instances (claim and
+            // finish change both together), and `attempt_by_state` keeps
+            // this count independent of how much history is stored.
             let running: u32 = tx.query_row(
-                "SELECT COUNT(*) FROM task_instance t
-                 JOIN run r ON r.run_id = t.run_id
-                 WHERE r.workflow = (SELECT workflow FROM run WHERE run_id = ?1)
-                   AND t.state = 'running'
-                   AND (t.task_id = ?2 OR substr(t.task_id, 1, length(?2) + 1) = ?2 || '[')",
+                "SELECT COUNT(*) FROM attempt a
+                 JOIN run r ON r.run_id = a.run_id
+                 WHERE a.state = 'running'
+                   AND r.workflow = (SELECT workflow FROM run WHERE run_id = ?1)
+                   AND (a.task_id = ?2 OR substr(a.task_id, 1, length(?2) + 1) = ?2 || '[')",
                 [run_id, base],
                 |r| r.get(0),
             )?;
@@ -991,8 +1023,11 @@ impl Store {
             .optional()?;
         let (workflow, state, cancel_requested, created_at, rowid) =
             row.ok_or_else(|| StoreError::NotFound(format!("run {run_id}")))?;
-        if state != RunState::Queued.as_str() || cancel_requested {
+        if state != RunState::Queued.as_str() {
             return Ok(Admission::NotQueued);
+        }
+        if cancel_requested {
+            return Ok(Admission::CancelRequested);
         }
         if let Some(limit) = max_active_runs {
             let active: u32 = tx.query_row(
@@ -1002,7 +1037,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             if active >= limit {
-                return Ok(Admission::Waiting);
+                return Ok(Admission::Waiting(WaitReason::AtLimit { active, limit }));
             }
             let older: bool = tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM run
@@ -1012,7 +1047,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             if older {
-                return Ok(Admission::Waiting);
+                return Ok(Admission::Waiting(WaitReason::BehindOlderRun));
             }
         }
         tx.execute(

@@ -20,7 +20,9 @@ use rustflow_executor::{
 use rustflow_observability::{LineRedactor, Redactor};
 use rustflow_storage::{FinishOutcome, LogStream, Store, StoreError};
 
-use crate::{AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, record_result, tick};
+use crate::{
+    AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, record_result, tick_scoped,
+};
 
 /// How a [`Runner`] works.
 #[derive(Debug, Clone)]
@@ -226,7 +228,7 @@ impl Runner {
         keep(self.collect_finished(store, now, &mut report));
         keep(self.supervise(store, now));
         if first_error.is_none() {
-            match tick(store, now) {
+            match tick_scoped(store, now, self.config.only_run.as_deref()) {
                 Ok(t) => report.tick = t,
                 Err(e) => first_error = Some(e),
             }

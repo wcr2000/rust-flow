@@ -59,13 +59,53 @@ being admitted.
 
 The limit used is the one in the run's own snapshot.
 
+A queued run leaves `queued` only by admission or to `canceled`; the run
+state that tick derives from task states never moves a run out of `queued`.
+If a cancel is requested between the tick reading the run and admitting it,
+admission reports `CancelRequested`, the run's tasks are left `pending`, and
+the next tick cancels them.
+
+Every queued run now goes through admission, with or without a limit. The
+`run_state` event for queued → running carries the detail `admitted` (or
+`admitted (max_active_runs N)`), and in the tick report this change comes
+before the task changes of the same run.
+
+The tick report lists each queued run that was not admitted with its
+reason: `AtLimit { active, limit }` or `BehindOlderRun`.
+
+### Runs started from the command line
+
+`rustflow run` executes only its own run, so its ticks admit only that run
+(`tick_scoped`); they never start another queued run they would not execute.
+While its run waits, it prints once to stderr, and again when the reason
+changes:
+
+```
+run <id> is waiting to start: 1 run(s) of the pipeline are active (max_active_runs 1)
+```
+
+If it is interrupted (SIGINT/SIGTERM) before its run was admitted, it
+requests cancellation of the run, so a run that never started does not hold
+up later runs of the pipeline.
+
+### A run whose snapshot cannot be read
+
+A queued run whose snapshot cannot be loaded is skipped by every tick (as
+before) and is never admitted. Because admission is first in first out, it
+also holds up newer runs of the same pipeline when a limit is set. Cancel it
+(`rustflow cancel <run>`); queued runs with a requested cancel do not hold
+up others.
+
 ## Task concurrency
 
 `max_concurrency` is checked inside the claim transaction (RF-003): if that
 many task instances of the same task ID (or its mapped copies `id[n]`) are
 `running` in any run of the same pipeline, the claim fails with
 `LimitReached` and the task stays `ready`. The runner treats this like a
-lost race and tries again on a later step.
+lost race and tries again on a later step. The count uses `running`
+attempts, which claim and finish keep in step with `running` task
+instances, so it uses the `attempt_by_state` index and does not slow down
+as history grows.
 
 ## Errors
 
@@ -77,10 +117,18 @@ lost race and tries again on a later step.
 
 ## Tests
 
-`crates/rustflow-dag/tests/rf115_defaults.rs`,
-`crates/rustflow-scheduler/tests/rf115_limits.rs` and unit tests in the
-storage crate cover: defaults applied and overridden, diagnostics, queued
-run waiting behind the limit and starting after the active run ends,
-first-in-first-out admission, cancel of a waiting run, manual runs under the
-limit, `needs_review` counting as active, and the task limit holding under
-two store connections claiming at the same time.
+- `crates/rustflow-dag/tests/rf115_defaults.rs`: defaults applied and
+  overridden, diagnostics and bounds.
+- `crates/rustflow-scheduler/tests/rf115_limits.rs`: a queued run waits
+  behind the limit and starts after the active run ends; the waiting reason
+  is reported; first-in-first-out admission; scheduled and manual runs under
+  one limit; cancel of a waiting run, and a canceled run not holding up
+  later ones; `CancelRequested` from admission; `needs_review` counting as
+  active; the limit is per pipeline; scoped ticks admit only their run; the
+  task limit holds across runs and under two store connections.
+- `crates/rustflow-cli/tests/rf115_cli.rs`: `rustflow run` reports waiting
+  and cancels its unstarted run when interrupted.
+- Unit test in the storage crate: `base_task_id`.
+
+Not covered by a test: two schedulers admitting in the same instant (the
+admission transaction is `BEGIN IMMEDIATE`, as for claims).
