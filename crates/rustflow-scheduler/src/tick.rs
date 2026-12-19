@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use rustflow_core::{RunState, TaskState, UnixMillis, aggregate_run};
-use rustflow_dag::{PipelineSpec, load_pipeline, plan};
+use rustflow_dag::{PipelineSpec, TriggerRule, load_pipeline, plan};
 use rustflow_storage::{
     Admission, AttemptRecord, CreatedRun, Finish, FinishOutcome, NewRun, NewTask, RunRecord, Store,
     StoreError, TaskTransition, Trigger, WaitReason,
@@ -13,6 +13,7 @@ use rustflow_storage::{
 
 use crate::error::{Result, SchedulerError};
 use crate::policy::{AttemptEnd, DEFAULT_RETRY_DELAY, TaskPolicy, decide};
+use crate::rules::{self, resolve_rule};
 
 /// A task state change made by [`tick`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,16 +326,26 @@ fn tick_run(
 ) -> Result<()> {
     let run_id = run.run_id.as_str();
     let max_active_runs = specs.get(store, run_id)?.max_active_runs;
-    let deps: BTreeMap<String, Vec<String>> = specs
+    let deps: BTreeMap<String, (TriggerRule, Vec<String>)> = specs
         .get(store, run_id)?
         .tasks
         .iter()
         .map(|(id, t)| {
             (
                 id.as_str().to_owned(),
-                t.depends_on.iter().map(|d| d.as_str().to_owned()).collect(),
+                (
+                    t.trigger_rule,
+                    t.depends_on.iter().map(|d| d.as_str().to_owned()).collect(),
+                ),
             )
         })
+        .collect();
+    let allowed_to_fail: Vec<String> = specs
+        .get(store, run_id)?
+        .tasks
+        .iter()
+        .filter(|(_, t)| t.allow_failure)
+        .map(|(id, _)| id.as_str().to_owned())
         .collect();
     let records = store.tasks(run_id)?;
     let eligible: BTreeMap<String, Option<UnixMillis>> = records
@@ -422,7 +433,7 @@ fn tick_run(
         }
     }
 
-    // 2.3 Pending tasks, by the all-success rule, until nothing changes.
+    // 2.3 Pending tasks, by their trigger rules (RF-112), until nothing changes.
     // Each pass resolves at least one task or stops, so this ends.
     loop {
         let mut changed = false;
@@ -432,20 +443,16 @@ fn tick_run(
             .map(|(id, _)| id.clone())
             .collect();
         for task_id in pending {
-            let Some(target) = resolve_pending(&task_id, &deps, &states) else {
+            let Some((rule, target)) = resolve_pending(&task_id, &deps, &states) else {
                 continue;
             };
-            let reason = match target {
-                TaskState::UpstreamFailed => "a dependency failed",
-                TaskState::Canceled => "a dependency was canceled",
-                _ => "all dependencies succeeded",
-            };
+            let reason = rules::reason(rule, target);
             let m = TaskMove {
                 run_id,
                 task_id: &task_id,
                 from: TaskState::Pending,
                 to: target,
-                reason,
+                reason: &reason,
             };
             if move_task(store, report, &m, now)? {
                 states.insert(task_id, target);
@@ -460,8 +467,18 @@ fn tick_run(
         }
     }
 
-    // 2.4 Run state from task states.
-    let all: Vec<TaskState> = states.values().copied().collect();
+    // 2.4 Run state from task states. A failed task marked
+    // `allow_failure` counts as succeeded (RF-112).
+    let all: Vec<TaskState> = states
+        .iter()
+        .map(|(id, s)| {
+            if *s == TaskState::Failed && allowed_to_fail.iter().any(|a| a == id) {
+                TaskState::Succeeded
+            } else {
+                *s
+            }
+        })
+        .collect();
     let target = aggregate_run(&all);
     let Some(current) = store.run(run_id)?.map(|r| r.state) else {
         return Ok(());
@@ -488,27 +505,16 @@ fn tick_run(
     Ok(())
 }
 
-/// Where a pending task goes, or `None` to keep waiting.
+/// Where a pending task goes by its trigger rule, or `None` to keep waiting.
 fn resolve_pending(
     task_id: &str,
-    deps: &BTreeMap<String, Vec<String>>,
+    deps: &BTreeMap<String, (TriggerRule, Vec<String>)>,
     states: &BTreeMap<String, TaskState>,
-) -> Option<TaskState> {
-    let dep_states: Vec<TaskState> = deps
-        .get(task_id)?
+) -> Option<(TriggerRule, TaskState)> {
+    let (rule, upstream) = deps.get(task_id)?;
+    let dep_states: Vec<TaskState> = upstream
         .iter()
         .map(|d| states.get(d).copied())
         .collect::<Option<Vec<_>>>()?;
-    if dep_states
-        .iter()
-        .any(|s| matches!(s, TaskState::Failed | TaskState::UpstreamFailed))
-    {
-        Some(TaskState::UpstreamFailed)
-    } else if dep_states.contains(&TaskState::Canceled) {
-        Some(TaskState::Canceled)
-    } else if dep_states.iter().all(|s| *s == TaskState::Succeeded) {
-        Some(TaskState::Ready)
-    } else {
-        None
-    }
+    resolve_rule(*rule, &dep_states).map(|target| (*rule, target))
 }

@@ -61,6 +61,53 @@ pub enum EnvValue {
     FromEnv(String),
 }
 
+/// When a task runs, given how its upstream tasks ended (RF-112).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum TriggerRule {
+    /// Every upstream task succeeded (the default).
+    #[default]
+    AllSuccess,
+    /// Every upstream task ended, whatever the outcome.
+    AllDone,
+    /// At least one upstream task failed (or did not run because of a failure).
+    OneFailed,
+    /// Every upstream task failed.
+    AllFailed,
+    /// No upstream task failed; succeeded and skipped are fine.
+    NoneFailed,
+    /// At least one upstream task succeeded.
+    OneSuccess,
+}
+
+impl TriggerRule {
+    /// Every rule, in declaration order.
+    pub const ALL: [Self; 6] = [
+        Self::AllSuccess,
+        Self::AllDone,
+        Self::OneFailed,
+        Self::AllFailed,
+        Self::NoneFailed,
+        Self::OneSuccess,
+    ];
+
+    /// The name used in pipelines.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AllSuccess => "all_success",
+            Self::AllDone => "all_done",
+            Self::OneFailed => "one_failed",
+            Self::AllFailed => "all_failed",
+            Self::NoneFailed => "none_failed",
+            Self::OneSuccess => "one_success",
+        }
+    }
+
+    /// Parse a name used in pipelines.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+}
+
 /// One task of a pipeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSpec {
@@ -84,6 +131,10 @@ pub struct TaskSpec {
     /// Most attempts of this task running at once across all runs of the
     /// pipeline (RF-115). `None` means no limit.
     pub max_concurrency: Option<u32>,
+    /// When the task runs, given how its upstream tasks ended (RF-112).
+    pub trigger_rule: TriggerRule,
+    /// A failure of this task does not fail the run (RF-112).
+    pub allow_failure: bool,
 }
 
 /// Task settings given once for every task of a pipeline (RF-115). A task's
@@ -159,6 +210,8 @@ const TASK_FIELDS: &[&str] = &[
     "idempotent",
     "env",
     "max_concurrency",
+    "trigger_rule",
+    "allow_failure",
 ];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
 
@@ -560,6 +613,37 @@ impl Decoder {
             .map(|n| n as u32)
         });
 
+        let trigger_rule = match f.get("trigger_rule") {
+            None => Some(TriggerRule::AllSuccess),
+            Some(Value::Str(name)) => match TriggerRule::parse(name) {
+                Some(r) => Some(r),
+                None => {
+                    let names: Vec<&str> = TriggerRule::ALL.iter().map(|r| r.as_str()).collect();
+                    self.push(
+                        K::InvalidValue,
+                        join(path, "trigger_rule"),
+                        format!(
+                            "unknown trigger rule `{name}`; expected one of: {}",
+                            names.join(", ")
+                        ),
+                    );
+                    None
+                }
+            },
+            Some(other) => {
+                self.wrong_type(&join(path, "trigger_rule"), "a string", other);
+                None
+            }
+        };
+        let allow_failure = match f.get("allow_failure") {
+            None => Some(false),
+            Some(Value::Bool(b)) => Some(*b),
+            Some(other) => {
+                self.wrong_type(&join(path, "allow_failure"), "a boolean", other);
+                None
+            }
+        };
+
         if self.diags.len() != errors_before {
             return None;
         }
@@ -573,6 +657,8 @@ impl Decoder {
             idempotent: own.idempotent.or(d.idempotent).unwrap_or(false),
             env: env?,
             max_concurrency,
+            trigger_rule: trigger_rule?,
+            allow_failure: allow_failure?,
         })
     }
 

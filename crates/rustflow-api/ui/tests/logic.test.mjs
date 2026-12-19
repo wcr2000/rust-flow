@@ -66,6 +66,8 @@ test("states have readable labels and classes", () => {
   assert.equal(stateLabel("succeeded"), "Succeeded");
   assert.equal(stateLabel(undefined), "Not started");
   assert.equal(stateClass("timed_out"), "state-timed_out");
+  assert.equal(stateClass("skipped"), "state-skipped");
+  assert.equal(stateClass("mapped"), "state-mapped");
   assert.equal(stateClass("<script>"), "state-unknown");
 });
 

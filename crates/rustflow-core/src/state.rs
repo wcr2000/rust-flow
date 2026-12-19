@@ -62,6 +62,12 @@ named_enum! {
         Canceled => "canceled",
         /// Outcome unknown (for example, the process was lost); a person decides.
         NeedsReview => "needs_review",
+        /// Not run because its trigger rule can no longer be met (RF-112).
+        /// Counts as a success for the run.
+        Skipped => "skipped",
+        /// Expanded into mapped copies `id[n]` that do the work; ends when
+        /// they all end (RF-117).
+        Mapped => "mapped",
     }
 }
 
@@ -107,8 +113,13 @@ impl TaskState {
         use TaskState as T;
         matches!(
             (self, next),
-            (T::Pending, T::Ready | T::UpstreamFailed | T::Canceled)
-                | (T::Ready, T::Running | T::Canceled)
+            (
+                T::Pending,
+                T::Ready | T::UpstreamFailed | T::Canceled | T::Skipped | T::Mapped
+            ) | (
+                T::Mapped,
+                T::Succeeded | T::Failed | T::UpstreamFailed | T::Canceled | T::Skipped
+            ) | (T::Ready, T::Running | T::Canceled)
                 | (
                     T::Running,
                     T::Succeeded | T::Failed | T::RetryWait | T::Canceled | T::NeedsReview
@@ -125,7 +136,7 @@ impl TaskState {
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::Succeeded | Self::Failed | Self::UpstreamFailed | Self::Canceled
+            Self::Succeeded | Self::Failed | Self::UpstreamFailed | Self::Canceled | Self::Skipped
         )
     }
 }
@@ -186,7 +197,7 @@ impl AttemptState {
 pub fn aggregate_run(tasks: &[TaskState]) -> RunState {
     use TaskState as T;
     let any = |f: &dyn Fn(TaskState) -> bool| tasks.iter().any(|&t| f(t));
-    if any(&|t| matches!(t, T::Ready | T::Running | T::RetryWait)) {
+    if any(&|t| matches!(t, T::Ready | T::Running | T::RetryWait | T::Mapped)) {
         RunState::Running
     } else if any(&|t| t == T::NeedsReview) {
         RunState::NeedsReview

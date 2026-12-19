@@ -193,13 +193,16 @@ fn migration_3_adds_log_storage_to_an_existing_database() {
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
         conn.execute_batch(
-            "DROP TABLE log_chunk; DELETE FROM schema_migrations WHERE version = 3;",
+            "DROP TABLE log_chunk; DELETE FROM schema_migrations WHERE version >= 3;",
         )
         .unwrap();
     }
     let mut store = Store::open(dir.db()).unwrap();
-    assert_eq!(LATEST_SCHEMA_VERSION, 3);
-    assert_eq!(store.applied_migrations().unwrap(), vec![1, 2, 3]);
+    // Later migrations (4: RF-112 table rebuild) are applied again after 3.
+    assert_eq!(
+        store.applied_migrations().unwrap(),
+        (1..=LATEST_SCHEMA_VERSION).collect::<Vec<_>>()
+    );
     store
         .append_log(id, LogStream::Stdout, b"after upgrade", T0)
         .unwrap();

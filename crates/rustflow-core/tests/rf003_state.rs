@@ -23,7 +23,27 @@ fn task_state_names_round_trip() {
 #[test]
 fn task_transition_table_matches_spec() {
     let allowed: &[(TaskState, &[TaskState])] = &[
-        (T::Pending, &[T::Ready, T::UpstreamFailed, T::Canceled]),
+        // RF-112 adds `skipped`, RF-117 adds `mapped` (spec table updated).
+        (
+            T::Pending,
+            &[
+                T::Ready,
+                T::UpstreamFailed,
+                T::Canceled,
+                T::Skipped,
+                T::Mapped,
+            ],
+        ),
+        (
+            T::Mapped,
+            &[
+                T::Succeeded,
+                T::Failed,
+                T::UpstreamFailed,
+                T::Canceled,
+                T::Skipped,
+            ],
+        ),
         (T::Ready, &[T::Running, T::Canceled]),
         (
             T::Running,
@@ -44,6 +64,7 @@ fn task_transition_table_matches_spec() {
         (T::Failed, &[]),
         (T::UpstreamFailed, &[]),
         (T::Canceled, &[]),
+        (T::Skipped, &[]),
     ];
     for &(from, nexts) in allowed {
         for to in TaskState::ALL {
@@ -103,6 +124,12 @@ fn only_running_attempts_are_open() {
 #[test]
 fn aggregation_follows_spec_order() {
     assert_eq!(aggregate_run(&[]), RunState::Succeeded);
+    assert_eq!(
+        aggregate_run(&[T::Succeeded, T::Skipped]),
+        RunState::Succeeded
+    );
+    assert_eq!(aggregate_run(&[T::Skipped]), RunState::Succeeded);
+    assert_eq!(aggregate_run(&[T::Mapped, T::Failed]), RunState::Running);
     assert_eq!(
         aggregate_run(&[T::Succeeded, T::Succeeded]),
         RunState::Succeeded

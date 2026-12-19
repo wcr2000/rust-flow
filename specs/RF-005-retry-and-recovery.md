@@ -65,13 +65,17 @@ first scheduler tick at or after that time.
       and `needs_review` tasks to `canceled` (running attempts are stopped by
       the runner, which records `canceled`);
    2. moves `retry_wait` tasks whose `eligible_at` has passed to `ready`;
-   3. resolves `pending` tasks by the all-success rule, repeated until nothing
-      changes: any dependency `failed` or `upstream_failed` →
-      `upstream_failed`; otherwise any dependency `canceled` → `canceled`;
-      otherwise all dependencies `succeeded` → `ready`; otherwise it stays
-      `pending` (a dependency in `needs_review` holds its dependents);
-   4. sets the run state from the task states (RF-003 aggregation), passing
-      through `running` from `queued` where the state machine requires it.
+   3. resolves `pending` tasks by their trigger rule (RF-112; the default
+      `all_success`), repeated until nothing changes. For `all_success`: any
+      dependency `failed` or `upstream_failed` → `upstream_failed`; once
+      every dependency has ended, any `canceled` → `canceled`, any `skipped`
+      → `skipped`, all `succeeded` → `ready`; otherwise it stays `pending` (a
+      dependency in `needs_review` holds its dependents). Since RF-112 a
+      canceled dependency cancels its dependents only once the other
+      dependencies have ended, so the outcome does not depend on the order
+      in which they finish;
+   4. sets the run state from the task states (RF-003 aggregation). Since
+      RF-115 a run leaves `queued` only by admission or to `canceled`.
 
 A compare-and-set conflict (another writer changed the row first) skips that
 row; the next tick sees the new state.
