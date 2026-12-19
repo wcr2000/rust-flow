@@ -433,6 +433,29 @@ impl Store {
         Self::init(Conn::postgres(config)?)
     }
 
+    /// The schema version of the SQLite file at `path`, read without
+    /// changing or creating anything; `None` if there is no file. May be
+    /// newer than [`LATEST_SCHEMA_VERSION`].
+    pub fn peek_schema_version(path: impl AsRef<Path>) -> Result<Option<i64>> {
+        let path = path.as_ref();
+        if !path.exists() {
+            return Ok(None);
+        }
+        let raw = rusqlite::Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        raw.busy_timeout(BUSY_TIMEOUT)?;
+        Ok(Some(read_schema_version(&Conn::sqlite(raw))?))
+    }
+
+    /// The schema version of the PostgreSQL database at `url`, read without
+    /// changing anything (0 if RustFlow never created its tables there).
+    pub fn peek_postgres_schema_version(url: &str) -> Result<i64> {
+        let config = rustflow_pg::Config::parse(url).map_err(DbError::from)?;
+        read_schema_version(&Conn::postgres(config)?)
+    }
+
     /// Whether this store talks to PostgreSQL rather than a SQLite file.
     pub fn is_postgres(&self) -> bool {
         self.conn.engine() == Engine::Postgres

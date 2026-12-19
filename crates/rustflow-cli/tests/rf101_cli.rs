@@ -267,3 +267,31 @@ fn an_unreachable_database_fails_without_showing_the_password() {
     assert!(err.contains("sslmode"), "{err}");
     assert!(!err.contains("s3cret-pw"), "{err}");
 }
+
+#[test]
+fn db_status_and_upgrade_work_on_postgres() {
+    let Some(db) = fresh_database() else {
+        eprintln!("skipped: RUSTFLOW_TEST_POSTGRES_URL is not set");
+        return;
+    };
+    let d = TempDir::new("rf101-db");
+    let o = rustflow(&db, &["db", "status", "--state-dir", &d.state("a")]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stdout).contains("PostgreSQL (RUSTFLOW_DATABASE_URL) (not created yet)"),
+        "{}",
+        text(&o.stdout)
+    );
+    let o = rustflow(&db, &["db", "upgrade", "--state-dir", &d.state("a")]);
+    assert!(
+        text(&o.stdout).contains("schema: created at version"),
+        "{}",
+        text(&o.stdout)
+    );
+    let o = rustflow(&db, &["db", "status", "--state-dir", &d.state("a")]);
+    assert!(
+        text(&o.stdout).contains("(up to date)"),
+        "{}",
+        text(&o.stdout)
+    );
+}

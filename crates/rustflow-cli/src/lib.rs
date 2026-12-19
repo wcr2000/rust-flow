@@ -106,6 +106,7 @@ pub fn run(args: &[String]) -> ExitCode {
             state_dir,
         } => commands::status(run_id.as_deref(), workflow.as_deref(), limit, state_dir),
         Command::Cancel { run_id, state_dir } => commands::cancel(&run_id, state_dir),
+        Command::Db { upgrade, state_dir } => commands::db(upgrade, state_dir),
         Command::Logs {
             run_id,
             task,

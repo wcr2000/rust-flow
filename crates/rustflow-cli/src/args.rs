@@ -69,6 +69,13 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `db status|upgrade` (RF-132).
+    Db {
+        /// `true` for `upgrade`, `false` for `status`.
+        upgrade: bool,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
     /// `cancel RUN_ID`.
     Cancel {
         /// Run to cancel.
@@ -209,6 +216,7 @@ Usage:
   rustflow prune-logs --older-than-days N [--state-dir DIR]
   rustflow prune-history --older-than-days N [--dry-run] [--state-dir DIR]
   rustflow export RUN_ID --out DIR [--state-dir DIR]
+  rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
 
 Commands:
@@ -225,6 +233,7 @@ Commands:
   prune-history  delete finished runs that ended more than N days ago (the
             newest run of each pipeline is kept)
   export    write a run's record and output to files under DIR
+  db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
   --container-backend docker|podman|kubernetes  [--container-cli PATH]
@@ -597,6 +606,29 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 run_id: at_most_one(&p, "RUN_ID")?,
                 workflow: p.value("--workflow").map(str::to_owned),
                 limit,
+                state_dir: p.path("--state-dir"),
+            })
+        }
+        "db" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            let upgrade = match exactly_one(&p, "db", "status or upgrade")?.as_str() {
+                "status" => false,
+                "upgrade" => true,
+                other => {
+                    return Err(usage(format!(
+                        "db needs status or upgrade, not `{}`",
+                        other.escape_default()
+                    )));
+                }
+            };
+            Ok(Command::Db {
+                upgrade,
                 state_dir: p.path("--state-dir"),
             })
         }
