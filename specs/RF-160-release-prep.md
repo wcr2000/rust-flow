@@ -19,8 +19,8 @@ binaries, notices and an SBOM built by CI from the tagged commit.
 - `.github/workflows/build.yml`: builds `rustflow` for x86_64 and aarch64
   Linux (on Ubuntu 22.04, so glibc 2.35 or newer; aarch64 cross-compiled)
   and aarch64 macOS (macOS 11 or newer), smoke-tests each binary
-  (`--version`, `validate` on the examples, one `run`; aarch64 Linux under
-  qemu), and packages it with `LICENSE`, `NOTICE`, `README.md`,
+  (`--version` and `validate` on the examples; one `run` on the native
+  builds only, since tasks did not run under qemu for aarch64 Linux), and packages it with `LICENSE`, `NOTICE`, `README.md`,
   `CHANGELOG.md` and `THIRD-PARTY-NOTICES.txt`. Next to each archive it
   writes a CycloneDX SBOM and a SHA-256 file, and keeps them as workflow
   artifacts for 30 days. On a tag push it fails unless the tag is

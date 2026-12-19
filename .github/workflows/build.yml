@@ -98,7 +98,11 @@ jobs:
           echo "$out"
           test "$out" = "rustflow $VERSION"
           run "$bin" validate examples/*.yaml
-          run "$bin" run examples/pass-outputs.yaml --state-dir "$RUNNER_TEMP/smoke"
+          # Running tasks under qemu-user is not representative (process
+          # spawning differs under emulation), so only native builds run one.
+          if [ -z "$CROSS" ]; then
+            "$bin" run examples/pass-outputs.yaml --state-dir "$RUNNER_TEMP/smoke"
+          fi
       - name: Third-party notices and SBOM
         shell: bash
         run: python3 scripts/release_notices.py "$TARGET" dist/notices
