@@ -28,6 +28,14 @@ pub enum Piece {
         /// Dotted path into the output value; empty for the whole value.
         path: String,
     },
+    /// `${map.index}`, `${map.item}` or `${map.item.a.b}` in a mapped task
+    /// (RF-117).
+    Map {
+        /// `index` or `item`.
+        field: String,
+        /// Dotted path into the item (only for `item`); empty for all of it.
+        path: String,
+    },
 }
 
 /// A placeholder that cannot be parsed.
@@ -81,7 +89,7 @@ pub fn parse_template(text: &str) -> Result<Vec<Piece>, TemplateError> {
 
 /// Whether text after `${` begins a RustFlow placeholder.
 fn starts_placeholder(after: &str) -> bool {
-    ["params.", "run.", "output."]
+    ["params.", "run.", "output.", "map."]
         .iter()
         .any(|p| after.starts_with(p))
 }
@@ -90,7 +98,8 @@ fn placeholder(inner: &str) -> Result<Piece, TemplateError> {
     let bad = || {
         TemplateError(format!(
             "`${{{inner}}}` is not a placeholder; use ${{params.NAME}}, ${{run.FIELD}} \
-             (one of {}) or ${{output.TASK}} / ${{output.TASK.path}}",
+             (one of {}), ${{output.TASK}} / ${{output.TASK.path}}, or in a mapped task \
+             ${{map.index}} / ${{map.item}} / ${{map.item.path}}",
             RUN_FIELDS.join(", ")
         ))
     };
@@ -115,6 +124,25 @@ fn placeholder(inner: &str) -> Result<Piece, TemplateError> {
                 task: task.to_owned(),
                 path: path.to_owned(),
             })
+        }
+        "map" => {
+            let (field, path) = rest.split_once('.').unwrap_or((rest, ""));
+            let segment_ok = |p: &str| {
+                !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            };
+            match field {
+                "index" if path.is_empty() => Ok(Piece::Map {
+                    field: field.to_owned(),
+                    path: String::new(),
+                }),
+                "item" if path.is_empty() || path.split('.').all(segment_ok) => Ok(Piece::Map {
+                    field: field.to_owned(),
+                    path: path.to_owned(),
+                }),
+                _ => Err(bad()),
+            }
         }
         _ => Err(bad()),
     }
@@ -145,6 +173,12 @@ pub trait Lookup {
     /// Text for `${output.task.path}`. `Ok(None)` means "no value" and
     /// renders as the empty string; `Err` stops the task.
     fn output(&self, task: &str, path: &str) -> Result<Option<String>, String>;
+    /// Text for `${map.index}` / `${map.item.path}` (RF-117). The default
+    /// has no mapped item.
+    fn map(&self, field: &str, path: &str) -> Result<Option<String>, String> {
+        let _ = (field, path);
+        Err("`${map.…}` is only available in a mapped task".to_owned())
+    }
 }
 
 /// Substitute every placeholder in `text`.
@@ -175,6 +209,9 @@ fn render_piece(out: &mut String, p: Piece, values: &dyn Lookup) -> Result<(), S
         Piece::Run(f) => out.push_str(&values.run(&f).unwrap_or_default()),
         Piece::Output { task, path } => {
             out.push_str(&values.output(&task, &path)?.unwrap_or_default());
+        }
+        Piece::Map { field, path } => {
+            out.push_str(&values.map(&field, &path)?.unwrap_or_default());
         }
     }
     Ok(())

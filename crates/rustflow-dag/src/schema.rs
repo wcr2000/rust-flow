@@ -200,6 +200,24 @@ pub fn param_value(ty: ParamType, v: &Value) -> Option<ParamValue> {
     }
 }
 
+/// Default and largest number of mapped copies of one task (RF-117).
+pub const DEFAULT_MAX_COPIES: u32 = 1_024;
+/// Upper bound for `map.max_copies` (RF-117).
+pub const MAX_COPIES_LIMIT: u32 = 10_000;
+
+/// Dynamic task mapping (RF-117): one copy of the task per element of a
+/// list that an upstream task outputs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapSpec {
+    /// The upstream task whose output holds the list.
+    pub over: TaskId,
+    /// Dotted path to the list inside that output; empty for the output
+    /// itself.
+    pub path: String,
+    /// Most copies allowed; more fails the task.
+    pub max_copies: u32,
+}
+
 /// When a task runs, given how its upstream tasks ended (RF-112).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum TriggerRule {
@@ -274,6 +292,8 @@ pub struct TaskSpec {
     pub trigger_rule: TriggerRule,
     /// A failure of this task does not fail the run (RF-112).
     pub allow_failure: bool,
+    /// Run one copy per list element (RF-117).
+    pub map: Option<MapSpec>,
 }
 
 /// Task settings given once for every task of a pipeline (RF-115). A task's
@@ -355,7 +375,9 @@ const TASK_FIELDS: &[&str] = &[
     "max_concurrency",
     "trigger_rule",
     "allow_failure",
+    "map",
 ];
+const MAP_FIELDS: &[&str] = &["over", "path", "max_copies"];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
 
 fn is_identifier(s: &str) -> bool {
@@ -750,6 +772,30 @@ impl Decoder {
     ) {
         for (id, task) in tasks {
             let base = join("tasks", id.as_str());
+            if let Some(m) = &task.map
+                && tasks.get(&m.over).is_some_and(|t| t.map.is_some())
+            {
+                self.push(
+                    K::InvalidValue,
+                    join(&join(&base, "map"), "over"),
+                    format!(
+                        "`{}` is itself mapped; mapping over a mapped task is not supported yet",
+                        m.over
+                    ),
+                );
+            }
+            if let Some(m) = &task.map
+                && !task.depends_on.contains(&m.over)
+            {
+                self.push(
+                    K::InvalidValue,
+                    join(&join(&base, "map"), "over"),
+                    format!(
+                        "maps over the output of `{}`, which is not in this task's `depends_on`",
+                        m.over
+                    ),
+                );
+            }
             let mut texts: Vec<(String, &str)> = task
                 .command
                 .iter()
@@ -775,6 +821,11 @@ impl Decoder {
                             K::InvalidValue,
                             path.clone(),
                             format!("parameter `{n}` is not declared under `params`"),
+                        ),
+                        Piece::Map { .. } if task.map.is_none() => self.push(
+                            K::InvalidValue,
+                            path.clone(),
+                            "`${map.…}` placeholders are only allowed in a task with `map`".into(),
                         ),
                         Piece::Output { task: t, path: p } => {
                             let deps: Vec<&str> =
@@ -983,6 +1034,11 @@ impl Decoder {
             }
         };
 
+        let map = match f.get("map") {
+            None => Some(None),
+            Some(v) => self.map(v, &join(path, "map")).map(Some),
+        };
+
         if self.diags.len() != errors_before {
             return None;
         }
@@ -998,6 +1054,68 @@ impl Decoder {
             max_concurrency,
             trigger_rule: trigger_rule?,
             allow_failure: allow_failure?,
+            map: map?,
+        })
+    }
+
+    fn map(&mut self, v: &Value, path: &str) -> Option<MapSpec> {
+        let Value::Map(entries) = v else {
+            self.wrong_type(path, "a mapping with `over`", v);
+            return None;
+        };
+        let errors_before = self.diags.len();
+        let f = self.fields(entries, path, MAP_FIELDS);
+        let over = self.required(&f, path, "over").and_then(|v| match v {
+            Value::Str(s) => match TaskId::parse(s) {
+                Some(id) => Some(id),
+                None => {
+                    self.push(K::InvalidValue, join(path, "over"), identifier_rule(s));
+                    None
+                }
+            },
+            other => {
+                self.wrong_type(&join(path, "over"), "a task ID", other);
+                None
+            }
+        });
+        let list_path = match f.get("path") {
+            None => Some(String::new()),
+            Some(Value::Str(s))
+                if !s.is_empty()
+                    && s.split('.').all(|p| {
+                        !p.is_empty()
+                            && p.chars()
+                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                    }) =>
+            {
+                Some(s.clone())
+            }
+            Some(Value::Str(s)) => {
+                self.push(
+                    K::InvalidValue,
+                    join(path, "path"),
+                    format!("`{s}` is not a dotted path of [A-Za-z0-9_-] segments"),
+                );
+                None
+            }
+            Some(other) => {
+                self.wrong_type(&join(path, "path"), "a string", other);
+                None
+            }
+        };
+        let max_copies = match f.get("max_copies") {
+            None => Some(DEFAULT_MAX_COPIES),
+            Some(v) => self
+                .int_in_range(v, &join(path, "max_copies"), 1, i64::from(MAX_COPIES_LIMIT))
+                .map(|n| n as u32),
+        };
+        if self.diags.len() != errors_before {
+            return None;
+        }
+        Some(MapSpec {
+            over: over?,
+            path: list_path?,
+            max_copies: max_copies?,
         })
     }
 

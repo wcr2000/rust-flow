@@ -319,6 +319,35 @@ impl std::fmt::Display for WaitReason {
     }
 }
 
+/// How a mapped task is expanded by [`Store::expand_task`] (RF-117).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expansion<'a> {
+    /// Create this many copies `id[0]`..`id[n-1]`, all `ready`; the task
+    /// becomes `mapped`.
+    Copies(u32),
+    /// The list is empty, or the task it maps over was skipped: the task
+    /// becomes `skipped`.
+    Empty,
+    /// The task it maps over failed: the task becomes `upstream_failed`.
+    UpstreamFailed,
+    /// The list could not be read: the task becomes `failed`, with this reason.
+    Fail(&'a str),
+}
+
+/// The ID of mapped copy `index` of `task_id` (RF-117).
+pub fn copy_task_id(task_id: &str, index: u32) -> String {
+    format!("{task_id}[{index}]")
+}
+
+/// The index of a mapped copy ID such as `process[3]`, if it is one.
+pub fn copy_index(task_id: &str) -> Option<u32> {
+    let base = base_task_id(task_id);
+    if base.len() == task_id.len() {
+        return None;
+    }
+    task_id[base.len() + 1..task_id.len() - 1].parse().ok()
+}
+
 /// Result of [`Store::finish_attempt`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FinishOutcome {
@@ -1206,6 +1235,90 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(Admission::Admitted)
+    }
+
+    /// Expand a `pending` mapped task, in one transaction (RF-117): create
+    /// its copies (each `ready`, with `max_attempts`) and move it to
+    /// `mapped`, or move it to `skipped` or `failed`. Fails with
+    /// [`StoreError::Conflict`] if the task is no longer `pending`.
+    pub fn expand_task(
+        &mut self,
+        run_id: &str,
+        task_id: &str,
+        expansion: Expansion<'_>,
+        max_attempts: u32,
+        now: UnixMillis,
+    ) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = current_task_state(&tx, run_id, task_id)?;
+        if current != TaskState::Pending {
+            return Err(StoreError::Conflict(format!(
+                "task {run_id}/{task_id} is {current}, expected pending"
+            )));
+        }
+        let set = |to: TaskState| -> Result<()> {
+            tx.execute(
+                "UPDATE task_instance SET state = ?3, updated_at = ?4
+                 WHERE run_id = ?1 AND task_id = ?2",
+                params![run_id, task_id, to.as_str(), now.0],
+            )?;
+            Ok(())
+        };
+        let event = |from: TaskState, to: TaskState, detail: &str| -> Result<()> {
+            insert_event(
+                &tx,
+                &EventInput {
+                    task_id: Some(task_id),
+                    kind: "task_state",
+                    from_state: Some(from.as_str()),
+                    to_state: Some(to.as_str()),
+                    detail: Some(detail),
+                    ..EventInput::new(run_id, &self.actor, now)
+                },
+            )
+        };
+        match expansion {
+            Expansion::Copies(n) => {
+                for i in 0..n {
+                    tx.execute(
+                        "INSERT INTO task_instance (run_id, task_id, state, max_attempts, updated_at)
+                         VALUES (?1, ?2, 'ready', ?3, ?4)",
+                        params![run_id, copy_task_id(task_id, i), max_attempts.max(1), now.0],
+                    )?;
+                }
+                set(TaskState::Mapped)?;
+                event(
+                    TaskState::Pending,
+                    TaskState::Mapped,
+                    &format!("expanded into {n} cop{}", if n == 1 { "y" } else { "ies" }),
+                )?;
+            }
+            Expansion::Empty => {
+                set(TaskState::Skipped)?;
+                event(
+                    TaskState::Pending,
+                    TaskState::Skipped,
+                    "no elements to map over (an empty list, or the listing task was skipped)",
+                )?;
+            }
+            Expansion::UpstreamFailed => {
+                set(TaskState::UpstreamFailed)?;
+                event(
+                    TaskState::Pending,
+                    TaskState::UpstreamFailed,
+                    "the task it maps over failed",
+                )?;
+            }
+            Expansion::Fail(reason) => {
+                set(TaskState::Failed)?;
+                event(TaskState::Pending, TaskState::Mapped, "expanding")?;
+                event(TaskState::Mapped, TaskState::Failed, reason)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Durably request cancellation of a run. Returns `false` if the run is

@@ -21,7 +21,10 @@ use rustflow_executor::{
     CancelToken, ChunkData, Executor, OutputChunk, ProcessEnd, ProcessSpec, TaskHandle,
 };
 use rustflow_observability::{LineRedactor, Redactor};
-use rustflow_storage::{FinishOutcome, LogStream, MAX_OUTPUT_BYTES, RunRecord, Store, StoreError};
+use rustflow_storage::{
+    FinishOutcome, LogStream, MAX_OUTPUT_BYTES, RunRecord, Store, StoreError, base_task_id,
+    copy_index,
+};
 
 use crate::{
     AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, effective_params,
@@ -175,9 +178,26 @@ struct Values {
     deps: Vec<String>,
     /// Outputs of the task's upstream tasks that reported one.
     outputs: BTreeMap<String, Json>,
+    /// For a mapped copy: its index and list element (RF-117).
+    item: Option<(u32, Json)>,
 }
 
 impl Lookup for Values {
+    fn map(&self, field: &str, path: &str) -> std::result::Result<Option<String>, String> {
+        let Some((index, item)) = &self.item else {
+            return Err("`${map.…}` is only available in a mapped task".to_owned());
+        };
+        match field {
+            "index" => Ok(Some(index.to_string())),
+            _ => match item.at_path(path) {
+                Some(v) => Ok(Some(v.to_text())),
+                None => Err(format!(
+                    "the mapped element has no value at `{path}`; the task was not started"
+                )),
+            },
+        }
+    }
+
     fn param(&self, name: &str) -> Option<String> {
         self.params.get(name).map(ParamValue::to_text)
     }
@@ -211,6 +231,10 @@ impl Lookup for Values {
             )),
         }
     }
+}
+
+fn task_id_base(task_id: &str) -> String {
+    base_task_id(task_id).to_owned()
 }
 
 /// Whether any command element or literal env value of `task` has a
@@ -312,6 +336,11 @@ pub struct Runner {
     pending_results: VecDeque<PendingResult>,
     /// Private directory for task output files, created on first use.
     outputs_dir: Option<PathBuf>,
+    /// Tasks whose claim hit their concurrency limit in this step; their
+    /// other ready copies are not tried again until the next step.
+    limited: BTreeSet<String>,
+    /// Parsed lists that mapped tasks map over, by run and task (RF-117).
+    map_lists: HashMap<(String, String), Json>,
 }
 
 impl std::fmt::Debug for Runner {
@@ -343,6 +372,8 @@ impl Runner {
             redactions: HashMap::new(),
             pending_results: VecDeque::new(),
             outputs_dir: None,
+            limited: BTreeSet::new(),
+            map_lists: HashMap::new(),
         }
     }
 
@@ -792,9 +823,12 @@ impl Runner {
         report: &mut StepReport,
     ) -> Result<()> {
         let open = store.open_runs()?;
-        // Forget parsed snapshots of runs that are no longer open.
+        // Forget parsed snapshots and lists of runs that are no longer open.
         let open_ids: BTreeSet<&str> = open.iter().map(|r| r.run_id.as_str()).collect();
         self.specs.retain(|id, _| open_ids.contains(id.as_str()));
+        self.map_lists
+            .retain(|(run, _), _| open_ids.contains(run.as_str()));
+        self.limited.clear();
         if self.active.len() >= self.config.parallel {
             return Ok(());
         }
@@ -808,19 +842,26 @@ impl Runner {
             {
                 continue;
             }
-            let ready: Vec<String> = store
+            let mut ready: Vec<String> = store
                 .tasks(&run.run_id)?
                 .into_iter()
                 .filter(|t| t.state == TaskState::Ready)
                 .map(|t| t.task_id)
                 .collect();
+            // Mapped copies in index order, not text order.
+            ready.sort_by(|a, b| {
+                (base_task_id(a), copy_index(a)).cmp(&(base_task_id(b), copy_index(b)))
+            });
             for task_id in ready {
+                if self.limited.contains(base_task_id(&task_id)) {
+                    continue;
+                }
                 if self.active.len() >= self.config.parallel {
                     return Ok(());
                 }
                 let Some(task) = self
                     .spec(store, &run.run_id)?
-                    .and_then(|s| s.tasks.get(task_id.as_str()))
+                    .and_then(|s| s.tasks.get(base_task_id(&task_id)))
                     .cloned()
                 else {
                     // A broken snapshot is reported by tick; leave the task.
@@ -845,7 +886,7 @@ impl Runner {
         // failure here costs no attempt. Upstream outputs cannot change
         // once those tasks have succeeded.
         let values = if uses_placeholders(task) {
-            Some(self.values(store, run_id, task)?)
+            Some(self.values(store, run_id, task_id, task)?)
         } else {
             None
         };
@@ -861,11 +902,11 @@ impl Runner {
             Ok(c) => c,
             // Another runner took it, it changed meanwhile, or its task is
             // at its concurrency limit (RF-115); a later step tries again.
-            Err(
-                StoreError::Conflict(_)
-                | StoreError::AttemptsExhausted { .. }
-                | StoreError::LimitReached(_),
-            ) => return Ok(()),
+            Err(StoreError::LimitReached(_)) => {
+                self.limited.insert(base_task_id(task_id).to_owned());
+                return Ok(());
+            }
+            Err(StoreError::Conflict(_) | StoreError::AttemptsExhausted { .. }) => return Ok(()),
             Err(e) => return Err(e.into()),
         };
         report.started.push(StartedAttempt {
@@ -899,6 +940,9 @@ impl Runner {
                     .insert("RUSTFLOW_TASK_ID".into(), task_id.to_owned());
                 spec.env
                     .insert("RUSTFLOW_ATTEMPT".into(), claim.number.to_string());
+                if let Some(i) = copy_index(task_id) {
+                    spec.env.insert("RUSTFLOW_MAP_INDEX".into(), i.to_string());
+                }
                 if let Some(path) = &output_path {
                     spec.env
                         .insert("RUSTFLOW_OUTPUT_FILE".into(), path.display().to_string());
@@ -958,7 +1002,13 @@ impl Runner {
     }
 
     /// The values `task`'s placeholders take in run `run_id`.
-    fn values(&mut self, store: &Store, run_id: &str, task: &TaskSpec) -> Result<Values> {
+    fn values(
+        &mut self,
+        store: &Store,
+        run_id: &str,
+        task_id: &str,
+        task: &TaskSpec,
+    ) -> Result<Values> {
         let run = store
             .run(run_id)?
             .ok_or_else(|| StoreError::NotFound(format!("run {run_id}")))?;
@@ -966,8 +1016,20 @@ impl Runner {
             Some(Ok(spec)) => effective_params(spec, run.params.as_deref()),
             _ => BTreeMap::new(),
         };
+        let mapped_deps: Vec<String> = match self.specs.get(run_id) {
+            Some(Ok(spec)) => task
+                .depends_on
+                .iter()
+                .filter(|d| spec.tasks.get(d.as_str()).is_some_and(|t| t.map.is_some()))
+                .map(|d| d.as_str().to_owned())
+                .collect(),
+            _ => Vec::new(),
+        };
         let mut outputs = BTreeMap::new();
         for dep in &task.depends_on {
+            if mapped_deps.iter().any(|m| m == dep.as_str()) {
+                continue;
+            }
             if let Some(o) = store.output(run_id, dep.as_str())? {
                 // Stored outputs were checked as JSON before they were
                 // stored; one that no longer parses reads as none.
@@ -976,6 +1038,51 @@ impl Runner {
                 }
             }
         }
+        if !mapped_deps.is_empty() {
+            // A mapped upstream task's output is the list of its copies'
+            // outputs, in index order, null where a copy has none.
+            let copies = store.tasks(run_id)?;
+            let stored = store.outputs(run_id)?;
+            for dep in &mapped_deps {
+                let n = copies
+                    .iter()
+                    .filter(|t| base_task_id(&t.task_id) == dep && copy_index(&t.task_id).is_some())
+                    .count();
+                let mut list = vec![Json::Null; n];
+                for o in &stored {
+                    if base_task_id(&o.task_id) == dep
+                        && let Some(i) = copy_index(&o.task_id)
+                        && let Some(slot) = usize::try_from(i).ok().and_then(|i| list.get_mut(i))
+                    {
+                        *slot = Json::parse(&o.value).unwrap_or(Json::Null);
+                    }
+                }
+                outputs.insert(dep.clone(), Json::Array(list));
+            }
+        }
+        let item = match (copy_index(task_id), &task.map) {
+            (Some(i), Some(map)) => {
+                let key = (run_id.to_owned(), task_id_base(task_id));
+                if !self.map_lists.contains_key(&key) {
+                    let list = store
+                        .output(run_id, map.over.as_str())?
+                        .and_then(|o| Json::parse(&o.value).ok())
+                        .and_then(|v| v.at_path(&map.path).cloned())
+                        .unwrap_or(Json::Null);
+                    self.map_lists.insert(key.clone(), list);
+                }
+                let element = match self.map_lists.get(&key) {
+                    Some(Json::Array(items)) => usize::try_from(i)
+                        .ok()
+                        .and_then(|i| items.get(i))
+                        .cloned()
+                        .unwrap_or(Json::Null),
+                    _ => Json::Null,
+                };
+                Some((i, element))
+            }
+            _ => None,
+        };
         Ok(Values {
             params,
             run,
@@ -985,6 +1092,7 @@ impl Runner {
                 .map(|d| d.as_str().to_owned())
                 .collect(),
             outputs,
+            item,
         })
     }
 

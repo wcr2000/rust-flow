@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, HashMap};
 use rustflow_core::{RunState, TaskState, UnixMillis, aggregate_run};
 use rustflow_dag::{PipelineSpec, TriggerRule, load_pipeline, plan};
 use rustflow_storage::{
-    Admission, AttemptRecord, CreatedRun, Finish, FinishOutcome, NewRun, NewTask, RunRecord, Store,
-    StoreError, TaskTransition, Trigger, WaitReason, base_task_id,
+    Admission, AttemptRecord, CreatedRun, Expansion, Finish, FinishOutcome, NewRun, NewTask,
+    RunRecord, Store, StoreError, TaskTransition, Trigger, WaitReason, base_task_id,
 };
 
 use crate::error::{Result, SchedulerError};
@@ -133,7 +133,7 @@ fn policy_for(store: &Store, specs: &mut Specs, attempt: &AttemptRecord) -> Resu
     let from_spec = match specs.get(store, &attempt.run_id) {
         Ok(spec) => spec
             .tasks
-            .get(attempt.task_id.as_str())
+            .get(base_task_id(&attempt.task_id))
             .map(TaskPolicy::from_spec),
         Err(SchedulerError::Snapshot { .. }) => None,
         Err(e) => return Err(e),
@@ -449,10 +449,61 @@ fn tick_run(
         }
     }
 
-    // 2.3 Pending tasks, by their trigger rules (RF-112), until nothing changes.
-    // Each pass resolves at least one task or stops, so this ends.
+    // 2.3 Pending tasks, by their trigger rules (RF-112), and mapped tasks
+    // whose copies have all ended (RF-117), until nothing changes. Each
+    // pass resolves at least one task or stops, so this ends.
+    let maps: BTreeMap<String, (rustflow_dag::MapSpec, u32)> = specs
+        .get(store, run_id)?
+        .tasks
+        .iter()
+        .filter_map(|(id, t)| {
+            t.map.clone().map(|m| {
+                (
+                    id.as_str().to_owned(),
+                    (m, TaskPolicy::from_spec(t).max_attempts),
+                )
+            })
+        })
+        .collect();
     loop {
         let mut changed = false;
+        let mapped: Vec<String> = states
+            .iter()
+            .filter(|(_, s)| **s == TaskState::Mapped)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for task_id in mapped {
+            let copies: Vec<TaskState> = states
+                .iter()
+                .filter(|(id, _)| *id != &task_id && base_task_id(id) == task_id)
+                .map(|(_, s)| *s)
+                .collect();
+            // No copies seen means this tick's view predates the expansion.
+            if copies.is_empty() || !copies.iter().all(|s| s.is_terminal()) {
+                continue;
+            }
+            let (target, reason) = if copies
+                .iter()
+                .any(|s| matches!(s, TaskState::Failed | TaskState::UpstreamFailed))
+            {
+                (TaskState::Failed, "a mapped copy failed")
+            } else if copies.contains(&TaskState::Canceled) {
+                (TaskState::Canceled, "a mapped copy was canceled")
+            } else {
+                (TaskState::Succeeded, "every mapped copy succeeded")
+            };
+            let m = TaskMove {
+                run_id,
+                task_id: &task_id,
+                from: TaskState::Mapped,
+                to: target,
+                reason,
+            };
+            if move_task(store, report, &m, now)? {
+                states.insert(task_id, target);
+                changed = true;
+            }
+        }
         let pending: Vec<String> = states
             .iter()
             .filter(|(_, s)| **s == TaskState::Pending)
@@ -462,6 +513,62 @@ fn tick_run(
             let Some((rule, target)) = resolve_pending(&task_id, &deps, &states) else {
                 continue;
             };
+            if target == TaskState::Ready
+                && let Some((map, max_attempts)) = maps.get(&task_id)
+            {
+                // A mapped task expands instead of becoming ready. If the
+                // task it maps over did not succeed (its rule let it run
+                // anyway), there is no list: skip it, or mark it
+                // upstream_failed if that task failed.
+                let over_state = states.get(map.over.as_str()).copied();
+                let list = match over_state {
+                    Some(TaskState::Succeeded) => map_list(store, run_id, map)?,
+                    _ => Ok(0),
+                };
+                let expansion = match (&list, over_state) {
+                    (_, Some(TaskState::Failed | TaskState::UpstreamFailed)) => {
+                        Expansion::UpstreamFailed
+                    }
+                    (Ok(0), _) => Expansion::Empty,
+                    (Ok(n), _) => Expansion::Copies(*n),
+                    (Err(why), _) => Expansion::Fail(why),
+                };
+                match store.expand_task(run_id, &task_id, expansion, *max_attempts, now) {
+                    Ok(()) => {
+                        let to = match expansion {
+                            Expansion::Copies(n) => {
+                                for i in 0..n {
+                                    states.insert(
+                                        rustflow_storage::copy_task_id(&task_id, i),
+                                        TaskState::Ready,
+                                    );
+                                }
+                                TaskState::Mapped
+                            }
+                            Expansion::Empty => TaskState::Skipped,
+                            Expansion::UpstreamFailed => TaskState::UpstreamFailed,
+                            Expansion::Fail(_) => TaskState::Failed,
+                        };
+                        report.tasks.push(TaskChange {
+                            run_id: run_id.to_owned(),
+                            task_id: task_id.clone(),
+                            from: TaskState::Pending,
+                            to,
+                        });
+                        states.insert(task_id, to);
+                        changed = true;
+                    }
+                    Err(StoreError::Conflict(_)) => {
+                        // Someone else expanded it: take every row as
+                        // stored, its copies included.
+                        for t in store.tasks(run_id)? {
+                            states.insert(t.task_id, t.state);
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+                continue;
+            }
             let reason = rules::reason(rule, target);
             let m = TaskMove {
                 run_id,
@@ -519,6 +626,44 @@ fn tick_run(
         });
     }
     Ok(())
+}
+
+/// The number of copies a mapped task gets: the length of the list in its
+/// upstream task's output, or why there is none.
+fn map_list(
+    store: &Store,
+    run_id: &str,
+    map: &rustflow_dag::MapSpec,
+) -> Result<std::result::Result<u32, String>> {
+    let over = map.over.as_str();
+    let Some(out) = store.output(run_id, over)? else {
+        return Ok(Err(format!("`{over}` has no output to map over")));
+    };
+    let Ok(value) = rustflow_core::Json::parse(&out.value) else {
+        return Ok(Err(format!("the output of `{over}` is not readable")));
+    };
+    let at = if map.path.is_empty() {
+        "the output".to_owned()
+    } else {
+        format!("`{}` in the output", map.path)
+    };
+    let Some(found) = value.at_path(&map.path) else {
+        return Ok(Err(format!("{at} of `{over}` does not exist")));
+    };
+    let rustflow_core::Json::Array(items) = found else {
+        return Ok(Err(format!(
+            "{at} of `{over}` is {}, not a list",
+            found.type_name()
+        )));
+    };
+    match u32::try_from(items.len()) {
+        Ok(n) if n <= map.max_copies => Ok(Ok(n)),
+        _ => Ok(Err(format!(
+            "{at} of `{over}` has {} elements, more than max_copies {}",
+            items.len(),
+            map.max_copies
+        ))),
+    }
 }
 
 /// Where a pending task goes by its trigger rule, or `None` to keep waiting.

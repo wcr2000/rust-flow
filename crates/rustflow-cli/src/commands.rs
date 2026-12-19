@@ -510,7 +510,7 @@ fn path_safe(s: &str) -> bool {
         && s != "."
         && s != ".."
         && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-[]".contains(&b))
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {

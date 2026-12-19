@@ -130,6 +130,11 @@ fn aggregation_follows_spec_order() {
     );
     assert_eq!(aggregate_run(&[T::Skipped]), RunState::Succeeded);
     assert_eq!(aggregate_run(&[T::Mapped, T::Failed]), RunState::Running);
+    // A copy waiting for review makes the run need review (RF-117).
+    assert_eq!(
+        aggregate_run(&[T::Mapped, T::NeedsReview]),
+        RunState::NeedsReview
+    );
     assert_eq!(
         aggregate_run(&[T::Succeeded, T::Succeeded]),
         RunState::Succeeded

@@ -25,10 +25,10 @@ pub use cron::valid_timezone_name;
 pub use diagnostic::{Diagnostic, DiagnosticKind, Diagnostics};
 pub use plan::{ExecutionPlan, plan};
 pub use schema::{
-    EnvValue, MAX_ACTIVE_RUNS_LIMIT, MAX_ATTEMPTS_LIMIT, MAX_CONCURRENCY_LIMIT, MAX_ID_LEN,
-    MAX_PARAMS, MAX_RETRY_DELAY_SECONDS, ParamSpec, ParamType, ParamValue, PipelineSpec,
-    RESERVED_ENV_PREFIX, SCHEMA_VERSION, TaskDefaults, TaskId, TaskSpec, TriggerRule, decode,
-    param_value,
+    DEFAULT_MAX_COPIES, EnvValue, MAX_ACTIVE_RUNS_LIMIT, MAX_ATTEMPTS_LIMIT, MAX_CONCURRENCY_LIMIT,
+    MAX_COPIES_LIMIT, MAX_ID_LEN, MAX_PARAMS, MAX_RETRY_DELAY_SECONDS, MapSpec, ParamSpec,
+    ParamType, ParamValue, PipelineSpec, RESERVED_ENV_PREFIX, SCHEMA_VERSION, TaskDefaults, TaskId,
+    TaskSpec, TriggerRule, decode, param_value,
 };
 pub use value::Value;
 pub use yaml::{MAX_YAML_BYTES, MAX_YAML_DEPTH, load_pipeline, parse_yaml};
