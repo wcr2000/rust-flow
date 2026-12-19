@@ -6,7 +6,7 @@ use std::fmt;
 
 use crate::cron::{CronExpr, valid_timezone_name};
 use crate::diagnostic::{Diagnostic, DiagnosticKind as K, Diagnostics};
-use crate::template::{Piece, parse_template};
+use crate::template::{Piece, parse_template, resolve_output};
 use crate::value::Value;
 
 /// The only schema version this crate understands.
@@ -184,11 +184,16 @@ impl ParamSpec {
 /// Convert a document value to a parameter of type `ty`, if it fits.
 pub fn param_value(ty: ParamType, v: &Value) -> Option<ParamValue> {
     match (ty, v) {
-        (ParamType::String, Value::Str(s)) => Some(ParamValue::Str(s.clone())),
+        (ParamType::String, Value::Str(s)) if !s.contains('\0') => Some(ParamValue::Str(s.clone())),
         (ParamType::Integer, Value::Int(n)) => Some(ParamValue::Int(*n)),
         (ParamType::Number, Value::Int(n)) => Some(ParamValue::Num(n.to_string())),
         (ParamType::Number, Value::Float(f)) if f.is_finite() => {
-            Some(ParamValue::Num(format!("{f}")))
+            // The same canonical form as values given at run time.
+            if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
+                Some(ParamValue::Num(format!("{}", *f as i64)))
+            } else {
+                Some(ParamValue::Num(format!("{f}")))
+            }
         }
         (ParamType::Boolean, Value::Bool(b)) => Some(ParamValue::Bool(*b)),
         _ => None,
@@ -771,14 +776,16 @@ impl Decoder {
                             path.clone(),
                             format!("parameter `{n}` is not declared under `params`"),
                         ),
-                        Piece::Output { task: t, .. }
-                            if !task.depends_on.iter().any(|d| d.as_str() == t) =>
-                        {
-                            self.push(
-                                K::InvalidValue,
-                                path.clone(),
-                                format!("reads the output of `{t}`, which is not in this task's `depends_on`"),
-                            )
+                        Piece::Output { task: t, path: p } => {
+                            let deps: Vec<&str> =
+                                task.depends_on.iter().map(TaskId::as_str).collect();
+                            if resolve_output(&t, &p, &deps).is_none() {
+                                self.push(
+                                    K::InvalidValue,
+                                    path.clone(),
+                                    format!("reads the output of `{t}`, which is not in this task's `depends_on`"),
+                                );
+                            }
                         }
                         _ => {}
                     }

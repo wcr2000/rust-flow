@@ -56,7 +56,14 @@ fn a_run_can_be_started_with_parameters() {
     assert!(r.body.contains(r#""params":{"n":3}"#), "{}", r.body);
 
     // Without a body, and with the defaults, params is null.
-    for body in ["", "  ", r#"{"params":{"n":1}}"#, r#"{}"#] {
+    for body in [
+        "",
+        "  ",
+        r#"{"params":{"n":1}}"#,
+        r#"{}"#,
+        r#"{"params":null}"#,
+        r#"{"params":{"n":1.0}}"#,
+    ] {
         let r = call(&s, &req("POST", "/api/v1/workflows/p/runs", body));
         assert_eq!(r.status, 201, "{body}: {}", r.body);
         assert!(r.body.contains(r#""params":null"#), "{body}: {}", r.body);

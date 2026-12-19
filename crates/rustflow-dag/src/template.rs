@@ -99,9 +99,16 @@ fn placeholder(inner: &str) -> Result<Piece, TemplateError> {
         "params" if is_name(rest) => Ok(Piece::Param(rest.to_owned())),
         "run" if RUN_FIELDS.contains(&rest) => Ok(Piece::Run(rest.to_owned())),
         "output" => {
+            // Task IDs may contain dots, so `task` and `path` are split at
+            // the first dot here and re-split against the task's
+            // dependencies by [`resolve_output`].
             let (task, path) = rest.split_once('.').unwrap_or((rest, ""));
-            let path_ok = path.is_empty() || path.split('.').all(|p| !p.is_empty());
-            if task.is_empty() || !path_ok {
+            let segment_ok = |p: &str| {
+                !p.is_empty()
+                    && p.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            };
+            if task.is_empty() || !rest.split('.').all(segment_ok) {
                 return Err(bad());
             }
             Ok(Piece::Output {
@@ -111,6 +118,22 @@ fn placeholder(inner: &str) -> Result<Piece, TemplateError> {
         }
         _ => Err(bad()),
     }
+}
+
+/// Split an output placeholder against the task's dependencies: the
+/// longest dependency ID that the reference starts with (whole dot-separated
+/// segments) is the task, the rest is the path. `None` if no dependency
+/// matches.
+pub fn resolve_output<'a>(task: &str, path: &str, deps: &[&'a str]) -> Option<(&'a str, String)> {
+    let full = if path.is_empty() {
+        task.to_owned()
+    } else {
+        format!("{task}.{path}")
+    };
+    deps.iter()
+        .filter(|d| full == **d || full.starts_with(&format!("{d}.")))
+        .max_by_key(|d| d.len())
+        .map(|d| (*d, full[d.len()..].trim_start_matches('.').to_owned()))
 }
 
 /// Values for placeholders.
@@ -129,20 +152,32 @@ pub fn render(text: &str, values: &dyn Lookup) -> Result<String, String> {
     let pieces = parse_template(text).map_err(|e| e.to_string())?;
     let mut out = String::new();
     for p in pieces {
-        match p {
-            Piece::Text(t) => out.push_str(&t),
-            Piece::Param(n) => out.push_str(
-                &values
-                    .param(&n)
-                    .ok_or_else(|| format!("parameter `{n}` has no value"))?,
-            ),
-            Piece::Run(f) => out.push_str(&values.run(&f).unwrap_or_default()),
-            Piece::Output { task, path } => {
-                out.push_str(&values.output(&task, &path)?.unwrap_or_default());
-            }
-        }
+        render_piece(&mut out, p, values)?;
+    }
+    if out.contains('\0') {
+        return Err(
+            "a placeholder's value contains a NUL byte, which no command line or \
+                    environment value can carry"
+                .to_owned(),
+        );
     }
     Ok(out)
+}
+
+fn render_piece(out: &mut String, p: Piece, values: &dyn Lookup) -> Result<(), String> {
+    match p {
+        Piece::Text(t) => out.push_str(&t),
+        Piece::Param(n) => out.push_str(
+            &values
+                .param(&n)
+                .ok_or_else(|| format!("parameter `{n}` has no value"))?,
+        ),
+        Piece::Run(f) => out.push_str(&values.run(&f).unwrap_or_default()),
+        Piece::Output { task, path } => {
+            out.push_str(&values.output(&task, &path)?.unwrap_or_default());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -177,11 +212,26 @@ mod tests {
                 "{shell}"
             );
         }
+        assert_eq!(
+            resolve_output("a", "b.k", &["a", "a.b"]),
+            Some(("a.b", "k".to_owned()))
+        );
+        assert_eq!(
+            resolve_output("my", "task", &["my.task"]),
+            Some(("my.task", String::new()))
+        );
+        assert_eq!(
+            resolve_output("a", "x", &["a"]),
+            Some(("a", "x".to_owned()))
+        );
+        assert_eq!(resolve_output("ab", "", &["a"]), None);
         for bad in [
             "${params.}",
             "${run.nope}",
             "${output.}",
             "${output.t..k}",
+            "${output.t.a b}",
+            "${output.t.${params.x}}",
             "${params.n",
         ] {
             assert!(parse_template(bad).is_err(), "{bad}");

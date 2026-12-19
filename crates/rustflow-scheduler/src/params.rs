@@ -7,14 +7,19 @@ use rustflow_core::Json;
 use rustflow_dag::{ParamType, ParamValue, PipelineSpec};
 
 /// A parameter value from JSON, if it has the declared type.
+/// Numbers are compared in canonical form, so `1.50` equals `1.5` and an
+/// integer parameter takes `100`, `100.0` or `1e2`. Strings may not hold
+/// NUL, which no command line or environment value can carry.
 fn from_json(ty: ParamType, v: &Json) -> Option<ParamValue> {
     match (ty, v) {
-        (ParamType::String, Json::String(s)) => Some(ParamValue::Str(s.clone())),
-        (ParamType::Integer, Json::Number(_)) => v.as_i64().map(ParamValue::Int),
-        (ParamType::Number, Json::Number(n)) => v
-            .as_f64()
-            .filter(|f| f.is_finite())
-            .map(|_| ParamValue::Num(n.clone())),
+        (ParamType::String, Json::String(s)) if !s.contains('\0') => {
+            Some(ParamValue::Str(s.clone()))
+        }
+        (ParamType::Integer, Json::Number(_)) => v
+            .canonical_number()
+            .and_then(|c| c.parse::<i64>().ok())
+            .map(ParamValue::Int),
+        (ParamType::Number, Json::Number(_)) => v.canonical_number().map(ParamValue::Num),
         (ParamType::Boolean, Json::Bool(b)) => Some(ParamValue::Bool(*b)),
         _ => None,
     }
@@ -23,9 +28,8 @@ fn from_json(ty: ParamType, v: &Json) -> Option<ParamValue> {
 /// A parameter value from command-line text, if it fits the declared type.
 fn from_text(ty: ParamType, s: &str) -> Option<ParamValue> {
     match ty {
-        ParamType::String => Some(ParamValue::Str(s.to_owned())),
-        ParamType::Integer => s.parse().ok().map(ParamValue::Int),
-        ParamType::Number => match Json::parse(s) {
+        ParamType::String => (!s.contains('\0')).then(|| ParamValue::Str(s.to_owned())),
+        ParamType::Integer | ParamType::Number => match Json::parse(s) {
             Ok(j @ Json::Number(_)) => from_json(ty, &j),
             _ => None,
         },

@@ -25,8 +25,29 @@ so shell syntax such as `${HOME}` or `${VAR%%-*}` passes through unchanged
 Values are written as text: strings as they are, numbers and booleans as
 written, `null` (or no output) as the empty string, arrays and objects as
 compact JSON. `$${params.` (likewise `$${run.`, `$${output.`) writes the
-text literally. There are no expressions, no nesting and no recursion: a
-substituted value is never scanned again.
+text literally (so `$$${params.x}` is `$${params.x}`, not `$` and the
+value). There are no expressions, no nesting and no recursion: a
+substituted value is never scanned again. A value containing NUL stops the
+task before it starts.
+
+Task IDs may contain dots. `${output.a.b.k}` reads from the longest
+dependency ID that the reference starts with, by whole segments: with
+`depends_on: [a, a.b]` it is field `k` of `a.b`. Path segments are 1 or
+more characters of `[A-Za-z0-9_-]`; keys with other characters cannot be
+addressed (read the whole output instead).
+
+**Parameters and outputs in shell scripts.** A placeholder inside a
+`sh -c` script becomes part of the script, and parameter values come from
+whoever starts the run. Pass values through `env` and quote them in the
+script instead:
+
+```yaml
+command: [sh, -c, 'process --date "$DATE"']
+env:
+  DATE: "${params.date}"
+```
+
+or restrict the parameter with `allowed`.
 
 Checked when the pipeline is loaded (`invalid_value` at the element's path):
 the placeholder parses; `params.NAME` is declared; `output.TASK` names a
@@ -51,14 +72,22 @@ starting with `RUSTFLOW_` are refused (`invalid_value`).
 | `RUSTFLOW_ATTEMPT` | the attempt number, from 1 |
 
 The file is in a directory private to the runner (mode 0700), named per
-attempt, and removed after the attempt. If the process exits 0 and the file
-is present and not empty (whitespace only counts as empty):
+attempt, and removed after the attempt. If that directory cannot be
+created, tasks still run, without `RUSTFLOW_OUTPUT_FILE`, and the attempt's
+system log says why. If the process exits 0 (also when the runner is
+shutting down and the process had already finished) and the path holds a
+file that is not empty (whitespace only counts as empty):
 
-1. at most 65,536 bytes are read; more is refused;
-2. the bytes are redacted with the attempt's secrets and patterns (RF-008);
-3. the text must be one JSON value (RFC 8259, nesting at most 64, no
-   duplicate keys);
-4. it is stored as compact JSON in `task_output`, in the same transaction
+1. anything other than a regular file at the path (a FIFO, device,
+   directory, or a symlink to one) is refused without being opened;
+2. at most 65,536 bytes are read; more is refused;
+3. the text must be UTF-8 and one JSON value (RFC 8259, at most 64 nested
+   arrays/objects, no duplicate keys);
+4. every string in it, keys included, is redacted with the attempt's
+   secrets and patterns (RF-008) in its decoded form, so redaction never
+   breaks the JSON and secrets written with escapes are still found;
+   numbers and booleans are left as they are;
+5. it is stored as compact JSON in `task_output`, in the same transaction
    that records the success, keyed by run and task.
 
 A refused output makes the attempt `failed` (exit code 0, the reason in its
@@ -88,14 +117,18 @@ params:
 | `allowed` | non-empty list; if given, the only values accepted |
 | `min`, `max` | bounds, for `integer` and `number` only |
 
-At most 64 parameters; names are 1–64 characters of `[A-Za-z0-9_-]`. The
+At most 64 parameters; names are 1–64 characters of `[A-Za-z0-9_-]`, not
+starting with `-`. The
 default must satisfy `allowed`, `min` and `max`.
 
 A manual run may give values:
 
 - API: `POST /api/v1/workflows/{name}/runs` with body
-  `{"params": {"batch": 100}}`. JSON types must match (`integer` takes an
-  integral number, `number` any finite number). An unknown or ill-typed
+  `{"params": {"batch": 100}}` (`"params": null` means the defaults).
+  JSON types must match: `integer` takes an integral number (`100`,
+  `100.0`, `1e2`), `number` any finite number; strings may not contain NUL.
+  Numbers are compared in canonical form, so `1.50` equals a default of
+  `1.5`. An unknown or ill-typed
   parameter, or a value outside its bounds, is `422 invalid_params`. Any
   other top-level body field is `400`.
 - CLI: `rustflow run FILE --param batch=100 --param mode=incremental`.
@@ -107,6 +140,13 @@ started without parameters and one started with exactly the defaults are
 the same for idempotency. Reusing an idempotency key with different
 parameters is a `409` conflict. The API shows `params` on runs (`null` for
 defaults).
+
+## Upgrading
+
+Pipelines that set `env` keys starting with `RUSTFLOW_`, or whose commands
+contain the literal text `${params.`, `${run.` or `${output.`, no longer
+load. That includes the stored snapshots of runs created before the
+upgrade, so finish or cancel such runs first.
 
 ## Storage
 

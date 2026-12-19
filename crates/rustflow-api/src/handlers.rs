@@ -529,7 +529,8 @@ fn create_run(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> A
                 "unknown field `{k}` in the request body; expected `params`"
             )));
         }
-        doc.get("params").cloned()
+        // `"params": null` means the defaults, like no `params` at all.
+        doc.get("params").filter(|p| **p != Json::Null).cloned()
     };
     let (status, run) = state.with_store(|st| -> Result<_, ApiError> {
         let input = match &params {

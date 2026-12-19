@@ -205,6 +205,93 @@ fn an_upstream_without_output_renders_empty() {
 }
 
 #[test]
+fn redaction_keeps_outputs_valid_and_finds_escaped_secrets() {
+    // Keys that look sensitive keep their numbers and booleans; the secret
+    // is found even when written with JSON escapes (\u0068 is `h`).
+    let pipeline = r#"
+version: 1
+name: red
+tasks:
+  t:
+    command:
+      - sh
+      - -c
+      - 'printf "%s" "{\"token_count\": 42, \"has_password\": true, \"tokens\": [\"a\"], \"s\": \"\\u0068unter2-secret-value\"}" > "$RUSTFLOW_OUTPUT_FILE"'
+    env:
+      S: {from_env: RF111_SECRET}
+"#;
+    let mut store = Store::open_in_memory().unwrap();
+    let run = start(&mut store, pipeline, ParamInput::None);
+    assert_eq!(drive(&mut store, &run), RunState::Succeeded);
+    let out = store.output(&run, "t").unwrap().unwrap();
+    let v = Json::parse(&out.value).unwrap();
+    assert_eq!(
+        v.get("token_count").and_then(Json::as_i64),
+        Some(42),
+        "{}",
+        out.value
+    );
+    assert_eq!(v.get("has_password"), Some(&Json::Bool(true)));
+    assert!(!out.value.contains("hunter2"), "{}", out.value);
+}
+
+#[test]
+fn a_fifo_at_the_output_path_is_refused_without_blocking() {
+    let pipeline = "version: 1\nname: fifo\ntasks:\n  t:\n    command: [sh, -c, 'mkfifo \"$RUSTFLOW_OUTPUT_FILE\"']\n";
+    let mut store = Store::open_in_memory().unwrap();
+    let run = start(&mut store, pipeline, ParamInput::None);
+    assert_eq!(drive(&mut store, &run), RunState::Failed);
+    let a = store.attempts(&run).unwrap().pop().unwrap();
+    assert!(
+        a.error
+            .as_deref()
+            .is_some_and(|e| e.contains("not a regular file")),
+        "{:?}",
+        a.error
+    );
+}
+
+#[test]
+fn shutdown_keeps_the_output_of_a_finished_process() {
+    let pipeline = "version: 1\nname: sd\ntasks:\n  t:\n    command: [sh, -c, 'echo \"{\\\"done\\\": 1}\" > \"$RUSTFLOW_OUTPUT_FILE\"']\n";
+    let mut store = Store::open_in_memory().unwrap();
+    let run = start(&mut store, pipeline, ParamInput::None);
+    let mut runner = Runner::new(RunnerConfig::default());
+    runner.step(&mut store, now()).unwrap();
+    // Let the process finish, then shut down before the next step collects it.
+    std::thread::sleep(Duration::from_millis(500));
+    runner.shutdown(&mut store, now()).unwrap();
+    assert_eq!(
+        store.task(&run, "t").unwrap().unwrap().state,
+        TaskState::Succeeded
+    );
+    assert_eq!(
+        store.output(&run, "t").unwrap().unwrap().value,
+        r#"{"done":1}"#
+    );
+}
+
+#[test]
+fn dotted_task_ids_are_read_by_the_longest_dependency() {
+    let pipeline = r#"
+version: 1
+name: dots
+tasks:
+  a:
+    command: [sh, -c, 'echo "{\"b\": {\"k\": \"from-a\"}}" > "$RUSTFLOW_OUTPUT_FILE"']
+  a.b:
+    command: [sh, -c, 'echo "{\"k\": \"from-a.b\"}" > "$RUSTFLOW_OUTPUT_FILE"']
+  c:
+    depends_on: [a, a.b]
+    command: [echo, "${output.a.b.k}"]
+"#;
+    let mut store = Store::open_in_memory().unwrap();
+    let run = start(&mut store, pipeline, ParamInput::None);
+    assert_eq!(drive(&mut store, &run), RunState::Succeeded);
+    assert!(logs(&store, &run, "c").0.contains("from-a.b"));
+}
+
+#[test]
 fn secrets_are_redacted_from_outputs() {
     let pipeline = "version: 1\nname: sec\ntasks:\n  t:\n    command: [sh, -c, 'printf \"{\\\"k\\\":\\\"%s\\\"}\" \"$S\" > \"$RUSTFLOW_OUTPUT_FILE\"']\n    env:\n      S: {from_env: RF111_SECRET}\n";
     let mut store = Store::open_in_memory().unwrap();
@@ -235,6 +322,12 @@ fn json_and_text_parameters_are_checked_by_type() {
     let spec = load_pipeline(P).unwrap();
     let j = |t: &str| params_from_json(&spec, &Json::parse(t).unwrap());
     assert_eq!(j("{}"), Ok(None), "defaults are stored as nothing");
+    assert_eq!(
+        j(r#"{"f":0.50,"i":1.0}"#),
+        Ok(None),
+        "numbers compare canonically"
+    );
+    assert_eq!(j(r#"{"f":5e-1,"i":1e0}"#), Ok(None));
     assert_eq!(j(r#"{"i":1,"s":"a"}"#), Ok(None), "explicit defaults too");
     assert_eq!(
         j(r#"{"i":3,"b":true}"#),
@@ -242,6 +335,7 @@ fn json_and_text_parameters_are_checked_by_type() {
     );
     assert!(j(r#"{"i":"3"}"#).unwrap_err().contains("must be integer"));
     assert!(j(r#"{"i":1.5}"#).is_err());
+    assert!(j(r#"{"s":"a\u0000"}"#).is_err(), "NUL is refused");
     assert!(j(r#"{"i":11}"#).unwrap_err().contains("at most 10"));
     assert!(j(r#"{"s":"c"}"#).unwrap_err().contains("one of"));
     assert!(j(r#"{"x":1}"#).unwrap_err().contains("not declared"));

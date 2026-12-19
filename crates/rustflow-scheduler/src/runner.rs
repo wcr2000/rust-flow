@@ -15,7 +15,7 @@ use std::time::Duration;
 use std::path::PathBuf;
 
 use rustflow_core::{Json, TaskState, UnixMillis, random_hex};
-use rustflow_dag::template::{Lookup, render};
+use rustflow_dag::template::{Lookup, Piece, parse_template, render, resolve_output};
 use rustflow_dag::{EnvValue, ParamValue, PipelineSpec, TaskSpec, load_pipeline};
 use rustflow_executor::{
     CancelToken, ChunkData, Executor, OutputChunk, ProcessEnd, ProcessSpec, TaskHandle,
@@ -170,6 +170,9 @@ struct PendingResult {
 struct Values {
     params: BTreeMap<String, ParamValue>,
     run: RunRecord,
+    /// The task's dependencies, to split output references (task IDs may
+    /// contain dots).
+    deps: Vec<String>,
     /// Outputs of the task's upstream tasks that reported one.
     outputs: BTreeMap<String, Json>,
 }
@@ -192,6 +195,11 @@ impl Lookup for Values {
     }
 
     fn output(&self, task: &str, path: &str) -> std::result::Result<Option<String>, String> {
+        let deps: Vec<&str> = self.deps.iter().map(String::as_str).collect();
+        let Some((task, path)) = resolve_output(task, path, &deps) else {
+            return Err(format!("`{task}` is not a dependency of this task"));
+        };
+        let path = path.as_str();
         let Some(value) = self.outputs.get(task) else {
             // No output: the upstream task reported none, or did not succeed.
             return Ok(None);
@@ -205,6 +213,42 @@ impl Lookup for Values {
     }
 }
 
+/// Whether any command element or literal env value of `task` has a
+/// placeholder.
+fn uses_placeholders(task: &TaskSpec) -> bool {
+    let has = |t: &str| {
+        parse_template(t).map_or(true, |p| p.iter().any(|x| !matches!(x, Piece::Text(_))))
+    };
+    task.command.iter().any(|a| has(a))
+        || task.env.values().any(|v| match v {
+            EnvValue::Literal(t) => has(t),
+            EnvValue::FromEnv(_) => false,
+        })
+}
+
+/// Redact every string (keys too) in `v` with `rules`, keeping strings as
+/// strings, so redaction never breaks the JSON and secrets written with
+/// escapes are found in their decoded form.
+fn redact_json(v: Json, rules: &Redactor) -> Json {
+    let red = |s: String| -> String {
+        String::from_utf8(rules.redact(s.as_bytes()))
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+    };
+    match v {
+        Json::String(s) => Json::String(red(s)),
+        Json::Array(items) => {
+            Json::Array(items.into_iter().map(|i| redact_json(i, rules)).collect())
+        }
+        Json::Object(members) => Json::Object(
+            members
+                .into_iter()
+                .map(|(k, v)| (red(k), redact_json(v, rules)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// Read and check the output file a task wrote: absent or empty means no
 /// output; otherwise it must be at most [`MAX_OUTPUT_BYTES`] of JSON.
 /// Secrets are redacted with the attempt's rules before checking.
@@ -213,31 +257,36 @@ fn read_output(
     rules: Option<&Redactor>,
 ) -> std::result::Result<Option<String>, String> {
     use std::io::Read as _;
-    let file = match std::fs::File::open(path) {
-        Ok(f) => f,
+    // Only a regular file is read: a FIFO, device or directory (or a
+    // symlink to one) would block or fail the runner.
+    match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("the output file could not be read: {e}")),
-    };
+        Ok(m) if !m.file_type().is_file() => {
+            return Err("the output path is not a regular file".to_owned());
+        }
+        Ok(_) => {}
+    }
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("the output file could not be read: {e}"))?;
     let mut bytes = Vec::new();
     let limit = u64::try_from(MAX_OUTPUT_BYTES).unwrap_or(u64::MAX) + 1;
     file.take(limit)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("the output file could not be read: {e}"))?;
-    if bytes.iter().all(u8::is_ascii_whitespace) {
-        return Ok(None);
-    }
     if bytes.len() > MAX_OUTPUT_BYTES {
         return Err(format!(
             "the task's output is larger than {MAX_OUTPUT_BYTES} bytes; put bulk data in storage \
              and output a reference to it"
         ));
     }
-    let bytes = match rules {
-        Some(r) => r.redact(&bytes),
-        None => Redactor::default().redact(&bytes),
-    };
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
     let text = String::from_utf8(bytes).map_err(|_| "the task's output is not UTF-8".to_owned())?;
     let value = Json::parse(&text).map_err(|e| format!("the task's output is not JSON: {e}"))?;
+    let default_rules = Redactor::default();
+    let value = redact_json(value, rules.unwrap_or(&default_rules));
     let compact = value.to_json();
     if compact.len() > MAX_OUTPUT_BYTES {
         return Err(format!(
@@ -379,13 +428,29 @@ impl Runner {
             // A process stopped because its run was canceled ended as
             // canceled; one stopped only by this shutdown has an unknown
             // outcome.
-            let end = if outcome.end == ProcessEnd::Canceled && !a.run_canceled {
+            let mut end = if outcome.end == ProcessEnd::Canceled && !a.run_canceled {
                 stopped += 1;
                 AttemptEnd::Unknown("the runner shut down and stopped the process".to_owned())
             } else {
                 AttemptEnd::from(&outcome.end)
             };
+            // A process that finished before the stop keeps its output.
+            let mut output = None;
             if let Some(p) = &a.output_path {
+                if end == AttemptEnd::Exited(0) {
+                    match read_output(p, rules.as_deref()) {
+                        Ok(o) => output = o,
+                        Err(message) => {
+                            self.queue_system(
+                                a.attempt_id,
+                                message.as_bytes(),
+                                now,
+                                rules.as_deref(),
+                            );
+                            end = AttemptEnd::BadOutput(message);
+                        }
+                    }
+                }
                 let _ = std::fs::remove_file(p);
             }
             self.pending_results.push_back(PendingResult {
@@ -394,7 +459,7 @@ impl Runner {
                 attempt_id: a.attempt_id,
                 fence: a.fence,
                 end,
-                output: None,
+                output,
             });
         }
         if let Err(e) = self.record_pending(store, now, None) {
@@ -776,6 +841,14 @@ impl Runner {
         now: UnixMillis,
         report: &mut StepReport,
     ) -> Result<()> {
+        // Read what the task's placeholders need before claiming: a store
+        // failure here costs no attempt. Upstream outputs cannot change
+        // once those tasks have succeeded.
+        let values = if uses_placeholders(task) {
+            Some(self.values(store, run_id, task)?)
+        } else {
+            None
+        };
         let lease_until = now.plus_millis(millis(self.config.lease));
         let claim = match store.claim_limited(
             run_id,
@@ -801,26 +874,38 @@ impl Runner {
             attempt_id: claim.attempt_id,
             number: claim.number,
         });
-        let prepared = self
-            .values(store, run_id, task)
-            .and_then(|values| {
-                let path = self
-                    .outputs_dir()?
-                    .join(format!("attempt-{}.json", claim.attempt_id));
-                Ok((values, path))
-            })
-            .and_then(|(values, path)| {
-                let mut spec = self.process_spec(task, &values)?;
+        // Without an output directory the task still runs, only without
+        // RUSTFLOW_OUTPUT_FILE; the attempt's log says why.
+        let output_path = match self.outputs_dir() {
+            Ok(dir) => Some(dir.join(format!("attempt-{}.json", claim.attempt_id))),
+            Err(message) => {
+                self.store_output_later(
+                    claim.attempt_id,
+                    format!("{message}; the task runs without RUSTFLOW_OUTPUT_FILE").as_bytes(),
+                    now,
+                );
+                None
+            }
+        };
+        let prepared = values
+            .as_ref()
+            .map_or_else(
+                || self.plain_process_spec(task),
+                |v| self.process_spec(task, v),
+            )
+            .map(|mut spec| {
                 spec.env.insert("RUSTFLOW_RUN_ID".into(), run_id.to_owned());
                 spec.env
                     .insert("RUSTFLOW_TASK_ID".into(), task_id.to_owned());
                 spec.env
                     .insert("RUSTFLOW_ATTEMPT".into(), claim.number.to_string());
-                spec.env
-                    .insert("RUSTFLOW_OUTPUT_FILE".into(), path.display().to_string());
-                Ok((spec, path))
+                if let Some(path) = &output_path {
+                    spec.env
+                        .insert("RUSTFLOW_OUTPUT_FILE".into(), path.display().to_string());
+                }
+                spec
             });
-        let (spec, output_path) = match prepared {
+        let spec = match prepared {
             Ok(p) => p,
             Err(message) => {
                 // Queued first, so a store failure here loses neither the
@@ -867,40 +952,58 @@ impl Runner {
             last_beat: now,
             fenced_out: false,
             run_canceled: false,
-            output_path: Some(output_path),
+            output_path,
         });
         Ok(())
     }
 
     /// The values `task`'s placeholders take in run `run_id`.
-    fn values(
-        &mut self,
-        store: &Store,
-        run_id: &str,
-        task: &TaskSpec,
-    ) -> std::result::Result<Values, String> {
-        let read = |e: StoreError| format!("could not read the run: {e}");
+    fn values(&mut self, store: &Store, run_id: &str, task: &TaskSpec) -> Result<Values> {
         let run = store
-            .run(run_id)
-            .map_err(read)?
-            .ok_or_else(|| format!("run {run_id} disappeared"))?;
+            .run(run_id)?
+            .ok_or_else(|| StoreError::NotFound(format!("run {run_id}")))?;
         let params = match self.specs.get(run_id) {
             Some(Ok(spec)) => effective_params(spec, run.params.as_deref()),
             _ => BTreeMap::new(),
         };
         let mut outputs = BTreeMap::new();
         for dep in &task.depends_on {
-            if let Some(o) = store.output(run_id, dep.as_str()).map_err(read)? {
-                let value = Json::parse(&o.value)
-                    .map_err(|e| format!("the stored output of `{dep}` is unreadable: {e}"))?;
-                outputs.insert(dep.as_str().to_owned(), value);
+            if let Some(o) = store.output(run_id, dep.as_str())? {
+                // Stored outputs were checked as JSON before they were
+                // stored; one that no longer parses reads as none.
+                if let Ok(value) = Json::parse(&o.value) {
+                    outputs.insert(dep.as_str().to_owned(), value);
+                }
             }
         }
         Ok(Values {
             params,
             run,
+            deps: task
+                .depends_on
+                .iter()
+                .map(|d| d.as_str().to_owned())
+                .collect(),
             outputs,
         })
+    }
+
+    /// The process for a task without placeholders.
+    fn plain_process_spec(&self, task: &TaskSpec) -> std::result::Result<ProcessSpec, String> {
+        struct NoValues;
+        impl Lookup for NoValues {
+            fn param(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn run(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn output(&self, _: &str, _: &str) -> std::result::Result<Option<String>, String> {
+                Ok(None)
+            }
+        }
+        // Rendering text without placeholders returns it unchanged.
+        self.process_spec_with(task, &NoValues)
     }
 
     /// The process to start for `task`, or why it cannot be started. The
@@ -909,6 +1012,14 @@ impl Runner {
         &self,
         task: &TaskSpec,
         values: &Values,
+    ) -> std::result::Result<ProcessSpec, String> {
+        self.process_spec_with(task, values)
+    }
+
+    fn process_spec_with(
+        &self,
+        task: &TaskSpec,
+        values: &dyn Lookup,
     ) -> std::result::Result<ProcessSpec, String> {
         let argv = task
             .command

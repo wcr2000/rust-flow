@@ -140,6 +140,25 @@ impl Json {
         }
     }
 
+    /// A number's canonical text: integers as written without a leading
+    /// `-0`, anything else as Rust's shortest round-trip form of the `f64`
+    /// (`1.50`, `15e-1` and `1.5` all become `1.5`). `None` if it is not
+    /// a finite number.
+    pub fn canonical_number(&self) -> Option<String> {
+        let Self::Number(n) = self else { return None };
+        if let Ok(i) = n.parse::<i64>() {
+            return Some(i.to_string());
+        }
+        let f: f64 = n.parse().ok()?;
+        if !f.is_finite() {
+            return None;
+        }
+        if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
+            return Some(format!("{}", f as i64));
+        }
+        Some(format!("{f}"))
+    }
+
     /// The number as an `f64`.
     pub fn as_f64(&self) -> Option<f64> {
         match self {
@@ -208,8 +227,9 @@ impl Parser<'_> {
         }
     }
 
+    /// `depth` is the number of arrays and objects around this value.
     fn value(&mut self, depth: usize) -> Result<Json, JsonError> {
-        if depth > MAX_JSON_DEPTH {
+        if matches!(self.b.get(self.i), Some(b'[' | b'{')) && depth >= MAX_JSON_DEPTH {
             return Err(self.err("nested too deeply"));
         }
         match self.b.get(self.i) {
@@ -243,6 +263,7 @@ impl Parser<'_> {
             Some(b'{') => {
                 self.i += 1;
                 let mut members: Vec<(String, Json)> = Vec::new();
+                let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
                 self.ws();
                 if self.b.get(self.i) == Some(&b'}') {
                     self.i += 1;
@@ -255,7 +276,7 @@ impl Parser<'_> {
                     }
                     let at = self.i;
                     let key = self.string()?;
-                    if members.iter().any(|(k, _)| *k == key) {
+                    if !seen.insert(key.clone()) {
                         return Err(JsonError {
                             offset: at,
                             message: format!("duplicate key {key:?}"),
@@ -435,8 +456,15 @@ mod tests {
         ] {
             assert!(Json::parse(bad).is_err(), "{bad:?} accepted");
         }
-        let deep = "[".repeat(MAX_JSON_DEPTH + 2);
-        assert!(Json::parse(&deep).is_err());
+        let nest = |n: usize| format!("{}1{}", "[".repeat(n), "]".repeat(n));
+        assert!(Json::parse(&nest(MAX_JSON_DEPTH)).is_ok());
+        assert!(Json::parse(&nest(MAX_JSON_DEPTH + 1)).is_err());
+        // Many keys parse in linear time.
+        let many: Vec<String> = (0..50_000).map(|i| format!("\"k{i}\":{i}")).collect();
+        let big = format!("{{{}}}", many.join(","));
+        let started = std::time::Instant::now();
+        assert!(Json::parse(&big).is_ok());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]
