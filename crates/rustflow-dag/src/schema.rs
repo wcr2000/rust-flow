@@ -6,6 +6,7 @@ use std::fmt;
 
 use crate::cron::{CronExpr, valid_timezone_name};
 use crate::diagnostic::{Diagnostic, DiagnosticKind as K, Diagnostics};
+use crate::template::{Piece, parse_template, resolve_output};
 use crate::value::Value;
 
 /// The only schema version this crate understands.
@@ -59,6 +60,144 @@ pub enum EnvValue {
     Literal(String),
     /// Read from the named variable of the runner's environment at execution time.
     FromEnv(String),
+}
+
+/// Environment variable prefix reserved for values RustFlow sets (RF-111).
+pub const RESERVED_ENV_PREFIX: &str = "RUSTFLOW_";
+
+/// Most parameters a pipeline may declare (RF-119).
+pub const MAX_PARAMS: usize = 64;
+
+/// Type of a run parameter (RF-119).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ParamType {
+    /// Text.
+    String,
+    /// A whole number (64-bit).
+    Integer,
+    /// Any number.
+    Number,
+    /// `true` or `false`.
+    Boolean,
+}
+
+impl ParamType {
+    /// The name used in pipelines.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::String => "string",
+            Self::Integer => "integer",
+            Self::Number => "number",
+            Self::Boolean => "boolean",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [Self::String, Self::Integer, Self::Number, Self::Boolean]
+            .into_iter()
+            .find(|t| t.as_str() == s)
+    }
+}
+
+/// A typed parameter value (RF-119).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParamValue {
+    /// For `string`.
+    Str(String),
+    /// For `integer`.
+    Int(i64),
+    /// For `number`: canonical decimal text.
+    Num(String),
+    /// For `boolean`.
+    Bool(bool),
+}
+
+impl ParamValue {
+    /// The value as it is substituted into commands and environment values.
+    pub fn to_text(&self) -> String {
+        match self {
+            Self::Str(s) | Self::Num(s) => s.clone(),
+            Self::Int(n) => n.to_string(),
+            Self::Bool(b) => b.to_string(),
+        }
+    }
+
+    /// The value as a number, for range checks.
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Self::Int(n) => Some(*n as f64),
+            Self::Num(s) => s.parse().ok(),
+            _ => None,
+        }
+    }
+}
+
+/// A declared run parameter (RF-119).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamSpec {
+    /// Its type.
+    pub ty: ParamType,
+    /// Used when a run does not give the parameter (always for scheduled runs).
+    pub default: ParamValue,
+    /// If not empty, the only values allowed.
+    pub allowed: Vec<ParamValue>,
+    /// Smallest allowed number (numeric types).
+    pub min: Option<ParamValue>,
+    /// Largest allowed number (numeric types).
+    pub max: Option<ParamValue>,
+}
+
+impl ParamSpec {
+    /// Check a value against the declaration; `Err` says why it is refused.
+    pub fn check(&self, v: &ParamValue) -> Result<(), String> {
+        if !self.allowed.is_empty() && !self.allowed.contains(v) {
+            let list: Vec<String> = self.allowed.iter().map(ParamValue::to_text).collect();
+            return Err(format!("must be one of: {}", list.join(", ")));
+        }
+        let x = v.as_f64();
+        if let (Some(x), Some(min)) = (x, self.min.as_ref().and_then(ParamValue::as_f64))
+            && x < min
+        {
+            return Err(format!(
+                "must be at least {}",
+                self.min
+                    .as_ref()
+                    .map(ParamValue::to_text)
+                    .unwrap_or_default()
+            ));
+        }
+        if let (Some(x), Some(max)) = (x, self.max.as_ref().and_then(ParamValue::as_f64))
+            && x > max
+        {
+            return Err(format!(
+                "must be at most {}",
+                self.max
+                    .as_ref()
+                    .map(ParamValue::to_text)
+                    .unwrap_or_default()
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Convert a document value to a parameter of type `ty`, if it fits.
+pub fn param_value(ty: ParamType, v: &Value) -> Option<ParamValue> {
+    match (ty, v) {
+        (ParamType::String, Value::Str(s)) if !s.contains('\0') => Some(ParamValue::Str(s.clone())),
+        (ParamType::Integer, Value::Int(n)) => Some(ParamValue::Int(*n)),
+        (ParamType::Number, Value::Int(n)) => Some(ParamValue::Num(n.to_string())),
+        (ParamType::Number, Value::Float(f)) if f.is_finite() => {
+            // The same canonical form as values given at run time.
+            if f.fract() == 0.0 && f.abs() < 9.007_199_254_740_992e15 {
+                Some(ParamValue::Num(format!("{}", *f as i64)))
+            } else {
+                Some(ParamValue::Num(format!("{f}")))
+            }
+        }
+        (ParamType::Boolean, Value::Bool(b)) => Some(ParamValue::Bool(*b)),
+        _ => None,
+    }
 }
 
 /// When a task runs, given how its upstream tasks ended (RF-112).
@@ -171,6 +310,8 @@ pub struct PipelineSpec {
     pub max_active_runs: Option<u32>,
     /// Defaults applied to every task (already merged into `tasks`).
     pub defaults: TaskDefaults,
+    /// Declared run parameters (RF-119), by name.
+    pub params: BTreeMap<String, ParamSpec>,
     /// Tasks keyed by ID, ordered by ID.
     pub tasks: BTreeMap<TaskId, TaskSpec>,
 }
@@ -193,8 +334,10 @@ const TOP_FIELDS: &[&str] = &[
     "catchup",
     "max_active_runs",
     "defaults",
+    "params",
     "tasks",
 ];
+const PARAM_FIELDS: &[&str] = &["type", "default", "allowed", "min", "max"];
 const DEFAULT_FIELDS: &[&str] = &[
     "timeout_seconds",
     "max_attempts",
@@ -223,6 +366,13 @@ fn is_identifier(s: &str) -> bool {
     s.len() <= MAX_ID_LEN
         && (first.is_ascii_alphanumeric() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn is_param_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 fn is_env_name(s: &str) -> bool {
@@ -439,9 +589,16 @@ impl Decoder {
             None => Some(TaskDefaults::default()),
             Some(v) => self.defaults(v),
         };
+        let params = match f.get("params") {
+            None => Some(BTreeMap::new()),
+            Some(v) => self.params(v),
+        };
         let tasks = self
             .required(&f, "", "tasks")
             .and_then(|v| self.tasks(v, defaults.as_ref()));
+        if let (Some(tasks), Some(params)) = (&tasks, &params) {
+            self.check_placeholders(tasks, params);
+        }
 
         Some(PipelineSpec {
             version: version?,
@@ -451,8 +608,190 @@ impl Decoder {
             catchup: catchup?,
             max_active_runs: max_active_runs.flatten(),
             defaults: defaults?,
+            params: params?,
             tasks: tasks?,
         })
+    }
+
+    fn params(&mut self, v: &Value) -> Option<BTreeMap<String, ParamSpec>> {
+        let Value::Map(entries) = v else {
+            self.wrong_type("params", "a mapping of parameter names to declarations", v);
+            return None;
+        };
+        let errors_before = self.diags.len();
+        if entries.len() > MAX_PARAMS {
+            self.push(
+                K::InvalidValue,
+                "params",
+                format!("at most {MAX_PARAMS} parameters are allowed"),
+            );
+        }
+        let mut out = BTreeMap::new();
+        for (name, decl) in entries {
+            let path = join("params", name);
+            if out.contains_key(name) {
+                self.push(
+                    K::DuplicateKey,
+                    path,
+                    format!("`{name}` is given more than once"),
+                );
+                continue;
+            }
+            if !is_param_name(name) {
+                self.push(
+                    K::InvalidValue,
+                    path,
+                    format!(
+                        "`{name}` is not a valid parameter name ([A-Za-z0-9_-], 1-64 characters)"
+                    ),
+                );
+                continue;
+            }
+            if let Some(p) = self.param(decl, &path) {
+                out.insert(name.clone(), p);
+            }
+        }
+        (self.diags.len() == errors_before).then_some(out)
+    }
+
+    fn param(&mut self, v: &Value, path: &str) -> Option<ParamSpec> {
+        let Value::Map(entries) = v else {
+            self.wrong_type(path, "a mapping with `type` and `default`", v);
+            return None;
+        };
+        let errors_before = self.diags.len();
+        let f = self.fields(entries, path, PARAM_FIELDS);
+        let ty = self.required(&f, path, "type").and_then(|v| match v {
+            Value::Str(s) => match ParamType::parse(s) {
+                Some(t) => Some(t),
+                None => {
+                    self.push(
+                        K::InvalidValue,
+                        join(path, "type"),
+                        format!("unknown parameter type `{s}`; expected one of: string, integer, number, boolean"),
+                    );
+                    None
+                }
+            },
+            other => {
+                self.wrong_type(&join(path, "type"), "a string", other);
+                None
+            }
+        })?;
+        let typed = |d: &mut Self, v: &Value, p: &str| -> Option<ParamValue> {
+            let r = param_value(ty, v);
+            if r.is_none() {
+                d.wrong_type(p, ty.as_str(), v);
+            }
+            r
+        };
+        let default = self
+            .required(&f, path, "default")
+            .and_then(|v| typed(self, v, &join(path, "default")));
+        let allowed = match f.get("allowed") {
+            None => Vec::new(),
+            Some(Value::Seq(items)) if !items.is_empty() => items
+                .iter()
+                .enumerate()
+                .filter_map(|(i, v)| typed(self, v, &index(&join(path, "allowed"), i)))
+                .collect(),
+            Some(other) => {
+                self.wrong_type(
+                    &join(path, "allowed"),
+                    "a non-empty sequence of values",
+                    other,
+                );
+                Vec::new()
+            }
+        };
+        let numeric = matches!(ty, ParamType::Integer | ParamType::Number);
+        let bound = |d: &mut Self, key: &str| -> Option<ParamValue> {
+            let v = f.get(key)?;
+            if !numeric {
+                d.push(
+                    K::InvalidValue,
+                    join(path, key),
+                    format!("`{key}` applies only to integer and number parameters"),
+                );
+                return None;
+            }
+            typed(d, v, &join(path, key))
+        };
+        let min = bound(self, "min");
+        let max = bound(self, "max");
+        if self.diags.len() != errors_before {
+            return None;
+        }
+        let spec = ParamSpec {
+            ty,
+            default: default?,
+            allowed,
+            min,
+            max,
+        };
+        if let Err(why) = spec.check(&spec.default) {
+            self.push(
+                K::InvalidValue,
+                join(path, "default"),
+                format!("default {why}"),
+            );
+            return None;
+        }
+        Some(spec)
+    }
+
+    /// Placeholders in commands and environment values must parse, name
+    /// declared parameters, and read outputs only of declared upstream
+    /// tasks.
+    fn check_placeholders(
+        &mut self,
+        tasks: &BTreeMap<TaskId, TaskSpec>,
+        params: &BTreeMap<String, ParamSpec>,
+    ) {
+        for (id, task) in tasks {
+            let base = join("tasks", id.as_str());
+            let mut texts: Vec<(String, &str)> = task
+                .command
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (index(&join(&base, "command"), i), a.as_str()))
+                .collect();
+            for (name, v) in &task.env {
+                if let EnvValue::Literal(text) = v {
+                    texts.push((join(&join(&base, "env"), name), text.as_str()));
+                }
+            }
+            for (path, text) in texts {
+                let pieces = match parse_template(text) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        self.push(K::InvalidValue, path, e.to_string());
+                        continue;
+                    }
+                };
+                for piece in pieces {
+                    match piece {
+                        Piece::Param(n) if !params.contains_key(&n) => self.push(
+                            K::InvalidValue,
+                            path.clone(),
+                            format!("parameter `{n}` is not declared under `params`"),
+                        ),
+                        Piece::Output { task: t, path: p } => {
+                            let deps: Vec<&str> =
+                                task.depends_on.iter().map(TaskId::as_str).collect();
+                            if resolve_output(&t, &p, &deps).is_none() {
+                                self.push(
+                                    K::InvalidValue,
+                                    path.clone(),
+                                    format!("reads the output of `{t}`, which is not in this task's `depends_on`"),
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 
     /// The shared numeric/boolean task settings, as found in `defaults` and
@@ -761,6 +1100,17 @@ impl Decoder {
                     p,
                     format!(
                         "`{name}` is not a valid environment variable name ([A-Za-z_][A-Za-z0-9_]*)"
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+            if name.starts_with(RESERVED_ENV_PREFIX) {
+                self.push(
+                    K::InvalidValue,
+                    p,
+                    format!(
+                        "`{name}`: names starting with {RESERVED_ENV_PREFIX} are set by RustFlow"
                     ),
                 );
                 ok = false;

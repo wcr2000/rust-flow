@@ -12,6 +12,7 @@
 
 mod error;
 mod evaluate;
+mod params;
 mod policy;
 mod resolve;
 mod rules;
@@ -22,10 +23,11 @@ pub mod tz;
 
 pub use error::{Result, SchedulerError};
 pub use evaluate::{
-    MAX_CATCHUP_RUNS, MAX_MISSED_COUNT, MAX_TOKEN_LEN, MissedReport, ResumeOutcome, ScheduleReport,
-    ScheduledRun, create_manual_run, evaluate_schedules, pause_schedule, register_schedule,
-    resume_schedule, valid_token,
+    MAX_CATCHUP_RUNS, MAX_MISSED_COUNT, MAX_TOKEN_LEN, MissedReport, ParamInput, ResumeOutcome,
+    ScheduleReport, ScheduledRun, create_manual_run, create_manual_run_with_params,
+    evaluate_schedules, pause_schedule, register_schedule, resume_schedule, valid_token,
 };
+pub use params::{effective_params, params_from_json, params_from_text};
 pub use policy::{
     AttemptEnd, DEFAULT_LEASE, DEFAULT_RETRY_DELAY, MAX_RETRY_DELAY, TaskPolicy, decide,
     retry_delay,
@@ -37,5 +39,6 @@ pub use rustflow_storage::WaitReason;
 pub use rustflow_storage::{MissedBatch, MissedReason, ScheduleRecord};
 pub use schedule::schedule_run_key;
 pub use tick::{
-    RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result, tick, tick_scoped,
+    RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result,
+    record_result_with_output, tick, tick_scoped,
 };

@@ -135,7 +135,28 @@ pub struct RunRecord {
     pub started_at: Option<UnixMillis>,
     /// When it reached a terminal state, if it has.
     pub ended_at: Option<UnixMillis>,
+    /// Parameters it was started with, as a JSON object (RF-119); `None`
+    /// means the pipeline's defaults.
+    pub params: Option<String>,
 }
+
+/// The output a task instance's succeeded attempt reported (RF-111).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskOutput {
+    /// Run ID.
+    pub run_id: String,
+    /// Task ID.
+    pub task_id: String,
+    /// The attempt that reported it.
+    pub attempt_id: i64,
+    /// JSON text.
+    pub value: String,
+    /// When it was stored.
+    pub created_at: UnixMillis,
+}
+
+/// Largest output a task may report, in bytes of JSON text (RF-111).
+pub const MAX_OUTPUT_BYTES: usize = 65_536;
 
 /// A stored task instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,12 +475,47 @@ impl Store {
     /// Run keys are unique per workflow. Reusing a key with a different
     /// snapshot, trigger or logical interval is a [`StoreError::Conflict`].
     pub fn create_run(&mut self, new: &NewRun, now: UnixMillis) -> Result<CreatedRun> {
+        self.create_run_with_params(new, None, now)
+    }
+
+    /// Like [`Store::create_run`], recording the run's parameters as a JSON
+    /// object (RF-119). Reusing a key with different parameters is a
+    /// [`StoreError::Conflict`].
+    pub fn create_run_with_params(
+        &mut self,
+        new: &NewRun,
+        params: Option<&str>,
+        now: UnixMillis,
+    ) -> Result<CreatedRun> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let created = create_run_in(&tx, &self.actor, new, now)?;
+        let created = create_run_in(&tx, &self.actor, new, params, now)?;
         tx.commit()?;
         Ok(created)
+    }
+
+    /// The output of a task instance, if its succeeded attempt reported one.
+    pub fn output(&self, run_id: &str, task_id: &str) -> Result<Option<TaskOutput>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT run_id, task_id, attempt_id, value, created_at FROM task_output
+                 WHERE run_id = ?1 AND task_id = ?2",
+                [run_id, task_id],
+                output_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Every output of a run, ordered by task ID.
+    pub fn outputs(&self, run_id: &str) -> Result<Vec<TaskOutput>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT run_id, task_id, attempt_id, value, created_at FROM task_output
+             WHERE run_id = ?1 ORDER BY task_id",
+        )?;
+        let rows = stmt.query_map([run_id], output_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// A run by ID.
@@ -885,7 +941,27 @@ impl Store {
         finish: &Finish,
         now: UnixMillis,
     ) -> Result<FinishOutcome> {
-        self.finish_checked(attempt_id, fence, finish, now, false)
+        self.finish_checked(attempt_id, fence, finish, None, now, false)
+    }
+
+    /// Like [`Store::finish_attempt`], also storing `output` (JSON text, at
+    /// most [`MAX_OUTPUT_BYTES`]) in the same transaction when the task
+    /// becomes `succeeded` (RF-111). The caller validates the JSON; an
+    /// output on any other outcome is ignored.
+    pub fn finish_attempt_with_output(
+        &mut self,
+        attempt_id: i64,
+        fence: i64,
+        finish: &Finish,
+        output: Option<&str>,
+        now: UnixMillis,
+    ) -> Result<FinishOutcome> {
+        if output.is_some_and(|o| o.is_empty() || o.len() > MAX_OUTPUT_BYTES) {
+            return Err(StoreError::Conflict(format!(
+                "an output must be 1 to {MAX_OUTPUT_BYTES} bytes"
+            )));
+        }
+        self.finish_checked(attempt_id, fence, finish, output, now, false)
     }
 
     /// Finish an attempt as lost because its lease expired, checking in the
@@ -907,7 +983,7 @@ impl Store {
                 to: finish.attempt_state.to_string(),
             });
         }
-        self.finish_checked(attempt_id, fence, finish, now, true)
+        self.finish_checked(attempt_id, fence, finish, None, now, true)
     }
 
     fn finish_checked(
@@ -915,6 +991,7 @@ impl Store {
         attempt_id: i64,
         fence: i64,
         finish: &Finish,
+        output: Option<&str>,
         now: UnixMillis,
         only_if_expired: bool,
     ) -> Result<FinishOutcome> {
@@ -1015,6 +1092,15 @@ impl Store {
                 now.0
             ],
         )?;
+        if let Some(value) = output
+            && finish.task_state == TaskState::Succeeded
+        {
+            tx.execute(
+                "INSERT OR REPLACE INTO task_output (run_id, task_id, attempt_id, value, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![run_id, task_id, attempt_id, value, now.0],
+            )?;
+        }
         let mut detail = finish.attempt_state.as_str().to_owned();
         if let Some(code) = finish.exit_code {
             detail.push_str(&format!("; exit {code}"));
@@ -1149,8 +1235,8 @@ impl Store {
 }
 
 const RUN_SELECT: &str = "SELECT run_id, workflow, version_id, run_key, trigger_kind,
-    logical_start, logical_end, state, cancel_requested, created_at, started_at, ended_at
-    FROM run";
+    logical_start, logical_end, state, cancel_requested, created_at, started_at, ended_at,
+    params FROM run";
 
 const TASK_SELECT: &str = "SELECT run_id, task_id, state, max_attempts, attempts, fence,
     eligible_at, updated_at FROM task_instance";
@@ -1192,6 +1278,17 @@ fn run_from_row(r: &Row<'_>) -> rusqlite::Result<RunRecord> {
         created_at: UnixMillis(r.get(9)?),
         started_at: opt_ms(r, 10)?,
         ended_at: opt_ms(r, 11)?,
+        params: r.get(12)?,
+    })
+}
+
+fn output_from_row(r: &Row<'_>) -> rusqlite::Result<TaskOutput> {
+    Ok(TaskOutput {
+        run_id: r.get(0)?,
+        task_id: r.get(1)?,
+        attempt_id: r.get(2)?,
+        value: r.get(3)?,
+        created_at: UnixMillis(r.get(4)?),
     })
 }
 
@@ -1358,6 +1455,7 @@ pub(crate) fn create_run_in(
     tx: &Connection,
     actor: &str,
     new: &NewRun,
+    params: Option<&str>,
     now: UnixMillis,
 ) -> Result<CreatedRun> {
     if new.tasks.iter().any(|t| t.max_attempts == 0) {
@@ -1365,24 +1463,43 @@ pub(crate) fn create_run_in(
             "max_attempts must be at least 1".to_owned(),
         ));
     }
-    type Existing = (String, String, String, Option<i64>, Option<i64>);
+    type Existing = (
+        String,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        Option<String>,
+    );
     let existing: Option<Existing> = tx
         .query_row(
-            "SELECT r.run_id, v.snapshot, r.trigger_kind, r.logical_start, r.logical_end
+            "SELECT r.run_id, v.snapshot, r.trigger_kind, r.logical_start, r.logical_end,
+                    r.params
              FROM run r
              JOIN workflow_version v ON v.version_id = r.version_id
              WHERE r.workflow = ?1 AND r.run_key = ?2",
             [&new.workflow, &new.run_key],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?;
-    if let Some((run_id, snapshot, trigger, start, end)) = existing {
+    if let Some((run_id, snapshot, trigger, start, end, stored_params)) = existing {
         let mismatch = if snapshot != new.snapshot {
             Some("a different pipeline")
         } else if trigger != new.trigger.as_str() {
             Some("a different trigger")
         } else if start != new.logical_start.map(|t| t.0) || end != new.logical_end.map(|t| t.0) {
             Some("a different logical interval")
+        } else if stored_params.as_deref() != params {
+            Some("different parameters")
         } else {
             None
         };
@@ -1400,8 +1517,8 @@ pub(crate) fn create_run_in(
     let run_id = new_run_id();
     tx.execute(
         "INSERT INTO run (run_id, workflow, version_id, run_key, trigger_kind,
-                          logical_start, logical_end, state, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                          logical_start, logical_end, state, created_at, params)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             run_id,
             new.workflow,
@@ -1411,7 +1528,8 @@ pub(crate) fn create_run_in(
             new.logical_start.map(|t| t.0),
             new.logical_end.map(|t| t.0),
             RunState::Queued.as_str(),
-            now.0
+            now.0,
+            params
         ],
     )?;
     for t in &new.tasks {

@@ -155,6 +155,7 @@ fn record(
     attempt: &AttemptRecord,
     fence: i64,
     end: &AttemptEnd,
+    output: Option<&str>,
     now: UnixMillis,
 ) -> Result<(FinishOutcome, Finish)> {
     let expiry = *end == AttemptEnd::LeaseExpired;
@@ -170,7 +171,7 @@ fn record(
     let outcome = if expiry {
         store.expire_attempt(attempt.attempt_id, fence, &finish, now)?
     } else {
-        store.finish_attempt(attempt.attempt_id, fence, &finish, now)?
+        store.finish_attempt_with_output(attempt.attempt_id, fence, &finish, output, now)?
     };
     Ok((outcome, finish))
 }
@@ -185,11 +186,24 @@ pub fn record_result(
     end: &AttemptEnd,
     now: UnixMillis,
 ) -> Result<FinishOutcome> {
+    record_result_with_output(store, attempt_id, fence, end, None, now)
+}
+
+/// Like [`record_result`], storing `output` (validated JSON text) with the
+/// result if the task succeeds (RF-111).
+pub fn record_result_with_output(
+    store: &mut Store,
+    attempt_id: i64,
+    fence: i64,
+    end: &AttemptEnd,
+    output: Option<&str>,
+    now: UnixMillis,
+) -> Result<FinishOutcome> {
     let attempt = store
         .attempt(attempt_id)?
         .ok_or_else(|| StoreError::NotFound(format!("attempt {attempt_id}")))?;
     let mut specs = Specs::default();
-    Ok(record(store, &mut specs, &attempt, fence, end, now)?.0)
+    Ok(record(store, &mut specs, &attempt, fence, end, output, now)?.0)
 }
 
 /// `Some` if applied, `None` if another writer changed the row first.
@@ -269,6 +283,7 @@ pub fn tick_scoped(
             &attempt,
             attempt.fence,
             &AttemptEnd::LeaseExpired,
+            None,
             now,
         );
         match result {

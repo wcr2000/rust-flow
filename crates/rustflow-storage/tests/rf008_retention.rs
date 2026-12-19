@@ -68,8 +68,9 @@ fn text(store: &Store, id: i64) -> Vec<(u32, LogStream, String)> {
 #[test]
 fn the_marker_is_as_specified_and_no_migration_is_added() {
     assert_eq!(RETENTION_MARKER, "output removed by log retention at ");
-    // RF-008 added no migration; version 4 is RF-112's table rebuild.
-    assert_eq!(LATEST_SCHEMA_VERSION, 4);
+    // RF-008 added no migration: version 3 (logs) came before it, and
+    // version 4 is RF-112's table rebuild.
+    const { assert!(LATEST_SCHEMA_VERSION >= 4) };
 }
 
 #[test]

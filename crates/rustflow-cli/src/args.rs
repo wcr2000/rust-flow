@@ -10,6 +10,8 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 pub const MAX_PARALLEL: usize = 256;
 /// Largest `--limit`.
 pub const MAX_LIMIT: u32 = 1000;
+/// Options that may be given more than once.
+const REPEATABLE: &[&str] = &["--param"];
 /// Largest `--log-retention-days` and `--older-than-days` (about 100 years).
 pub const MAX_RETENTION_DAYS: u32 = 36_500;
 
@@ -29,6 +31,8 @@ pub enum Command {
     Run {
         /// Pipeline file.
         file: PathBuf,
+        /// `--param NAME=VALUE`, in order (RF-119).
+        params: Vec<(String, String)>,
         /// `--key`: manual-run token.
         key: Option<String>,
         /// `--parallel`.
@@ -131,7 +135,8 @@ rustflow: run and schedule pipelines
 
 Usage:
   rustflow validate FILE...
-  rustflow run FILE [--key TOKEN] [--parallel N] [--state-dir DIR]
+  rustflow run FILE [--param NAME=VALUE]... [--key TOKEN] [--parallel N]
+               [--state-dir DIR]
   rustflow serve --pipelines DIR [--bind IP:PORT] [--allow-remote]
                  [--token-file FILE] [--parallel N] [--log-retention-days N]
                  [--state-dir DIR]
@@ -222,7 +227,9 @@ fn split(args: &[String], spec: &Spec) -> Result<Parsed, UsageError> {
             if value.is_empty() {
                 return Err(usage(format!("{known} needs a value")));
             }
-            if out.values.iter().any(|(n, _)| *n == known) {
+            if REPEATABLE.contains(&known) {
+                // Collected in order; checked by the command.
+            } else if out.values.iter().any(|(n, _)| *n == known) {
                 return Err(usage(format!("{known} was given more than once")));
             }
             out.values.push((known, value));
@@ -319,12 +326,24 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             let p = split(
                 rest,
                 &Spec {
-                    valued: &["--key", "--parallel", "--state-dir"],
+                    valued: &["--key", "--parallel", "--state-dir", "--param"],
                     flags: &[],
                 },
             )?;
+            let mut params = Vec::new();
+            for (name, v) in &p.values {
+                if *name != "--param" {
+                    continue;
+                }
+                let (k, val) = v
+                    .split_once('=')
+                    .filter(|(k, _)| !k.is_empty())
+                    .ok_or_else(|| usage(format!("--param needs NAME=VALUE, got `{v}`")))?;
+                params.push((k.to_owned(), val.to_owned()));
+            }
             Ok(Command::Run {
                 file: exactly_one(&p, "run", "a pipeline FILE")?.into(),
+                params,
                 key: p.value("--key").map(str::to_owned),
                 parallel: parallel(&p)?,
                 state_dir: p.path("--state-dir"),

@@ -43,6 +43,7 @@ fn req(method: &str, target: &str, headers: &[(&str, &str)]) -> Request {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect(),
+        body: Vec::new(),
     }
 }
 

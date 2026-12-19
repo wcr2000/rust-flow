@@ -247,11 +247,14 @@ fn migration_2_adds_schedules_to_an_existing_database() {
         };
         store.create_run(&run, at(0)).unwrap().run_id().to_owned()
     };
-    // Turn the file back into a version 1 database.
+    // Turn the file back into a version 1 database (undoing every later
+    // migration that adds a table; migration 4 rebuilds run and
+    // task_instance from their version-1 columns).
     {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
         conn.execute_batch(
-            "DROP TABLE log_chunk; DROP TABLE schedule; DROP INDEX workflow_version_owner;
+            "DROP TABLE task_output; DROP TABLE log_chunk; DROP TABLE schedule;
+             DROP INDEX workflow_version_owner;
              DELETE FROM schema_migrations WHERE version >= 2;",
         )
         .unwrap();

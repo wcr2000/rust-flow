@@ -132,8 +132,8 @@ RFC 3339 UTC strings with milliseconds.
 ### Limits
 
 Request head at most 16 KiB; request body at most 1 MiB (`Content-Length`
-only; `Transfer-Encoding` is refused with 400). No endpoint uses a request
-body; one that is sent is read and discarded. Reading a request (head and
+only; `Transfer-Encoding` is refused with 400). Only run creation reads a
+request body (`{"params": {...}}`, RF-119); other endpoints ignore one. Reading a request (head and
 body) must finish within 10 s of accepting the connection, however slowly
 the bytes arrive; otherwise the connection is closed without a response. At
 most 64 connections are handled at once; more get 503, written without

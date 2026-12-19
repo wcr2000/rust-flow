@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use rustflow_core::{UnixMillis, random_hex};
+use rustflow_core::{Json, UnixMillis, random_hex};
 use rustflow_dag::{PipelineSpec, load_pipeline};
 use rustflow_scheduler::{
-    Resolution, ResumeOutcome, SchedulerError, create_manual_run, pause_schedule, resolve_task,
-    resume_schedule,
+    ParamInput, Resolution, ResumeOutcome, SchedulerError, create_manual_run_with_params,
+    pause_schedule, resolve_task, resume_schedule,
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, RunRecord, Store, StoreError,
@@ -123,6 +123,7 @@ impl From<SchedulerError> for ApiError {
             SchedulerError::InvalidToken(_) => {
                 Self::bad("Idempotency-Key must be 1-128 characters of [A-Za-z0-9._:-]")
             }
+            SchedulerError::InvalidParams(why) => Self::new(422, "invalid_params", why),
             _ => Self::new(500, "internal", "internal error"),
         }
     }
@@ -304,6 +305,11 @@ fn dispatch(
             only(req, "GET")?;
             no_query(query)?;
             list_tasks(state, id)
+        }
+        ["runs", id, "tasks", task, "output"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            task_output(state, id, task)
         }
         ["runs", id, "cancel"] => {
             only(req, "POST")?;
@@ -508,8 +514,30 @@ fn create_run(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> A
             Some(k)
         }
     };
+    // Optional body: {"params": {...}} (RF-119).
+    let params = if req.body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        let body = std::str::from_utf8(&req.body)
+            .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
+        let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
+        let Json::Object(members) = &doc else {
+            return Err(ApiError::bad("the request body must be a JSON object"));
+        };
+        if let Some((k, _)) = members.iter().find(|(k, _)| k != "params") {
+            return Err(ApiError::bad(format!(
+                "unknown field `{k}` in the request body; expected `params`"
+            )));
+        }
+        // `"params": null` means the defaults, like no `params` at all.
+        doc.get("params").filter(|p| **p != Json::Null).cloned()
+    };
     let (status, run) = state.with_store(|st| -> Result<_, ApiError> {
-        let created = create_manual_run(st, &text, key, now)?;
+        let input = match &params {
+            Some(p) => ParamInput::Json(p),
+            None => ParamInput::None,
+        };
+        let created = create_manual_run_with_params(st, &text, key, input, now)?;
         let status = match created {
             CreatedRun::Created(_) => 201,
             CreatedRun::Existing(_) => 200,
@@ -694,6 +722,39 @@ pub fn run_export_json(store: &Store, run_id: &str) -> Result<Option<String>, St
     ))
 }
 
+fn task_output(state: &ApiState, run_id: &str, task_id: &str) -> ApiResult {
+    let (run, task, output) = state.with_store(|st| -> Result<_, StoreError> {
+        Ok((
+            st.run(run_id)?,
+            st.task(run_id, task_id)?,
+            st.output(run_id, task_id)?,
+        ))
+    })?;
+    if run.is_none() {
+        return Err(ApiError::not_found(format!("run `{run_id}`")));
+    }
+    if task.is_none() {
+        return Err(ApiError::not_found(format!(
+            "task `{task_id}` of run `{run_id}`"
+        )));
+    }
+    let body = match output {
+        Some(o) => Obj::new()
+            .str("run_id", run_id)
+            .str("task_id", task_id)
+            .int("attempt_id", o.attempt_id)
+            .raw("value", &o.value)
+            .time("created_at", o.created_at)
+            .finish(),
+        None => Obj::new()
+            .str("run_id", run_id)
+            .str("task_id", task_id)
+            .raw("value", "null")
+            .finish(),
+    };
+    Ok((200, body))
+}
+
 fn run_json(r: &RunRecord) -> String {
     run_obj(r).finish()
 }
@@ -711,6 +772,7 @@ fn run_obj(r: &RunRecord) -> Obj {
         .time("created_at", r.created_at)
         .opt_time("started_at", r.started_at)
         .opt_time("ended_at", r.ended_at)
+        .raw("params", r.params.as_deref().unwrap_or("null"))
 }
 
 fn task_obj(t: &TaskRecord) -> Obj {

@@ -366,3 +366,45 @@ pub fn create_manual_run(
         now,
     )
 }
+
+/// Parameters given for a manual run (RF-119).
+#[derive(Debug, Clone, Copy)]
+pub enum ParamInput<'a> {
+    /// None given: every parameter takes its default.
+    None,
+    /// A JSON object (API).
+    Json(&'a rustflow_core::Json),
+    /// `name=value` pairs read by the declared type (command line).
+    Text(&'a [(String, String)]),
+}
+
+/// Like [`create_manual_run`], with parameters checked against the
+/// pipeline's declarations. The same token with different parameters is a
+/// conflict.
+pub fn create_manual_run_with_params(
+    store: &mut Store,
+    pipeline: &str,
+    token: Option<&str>,
+    params: ParamInput<'_>,
+    now: UnixMillis,
+) -> Result<CreatedRun> {
+    let token = match token {
+        Some(t) if valid_token(t) => t.to_owned(),
+        Some(t) => return Err(SchedulerError::InvalidToken(t.chars().take(160).collect())),
+        None => format!("auto-{}", random_hex(12)),
+    };
+    let new = crate::tick::new_run_from_pipeline(
+        pipeline,
+        &format!("manual:{token}"),
+        Trigger::Manual,
+        None,
+    )?;
+    let spec = rustflow_dag::load_pipeline(pipeline).map_err(SchedulerError::Pipeline)?;
+    let stored = match params {
+        ParamInput::None => Ok(None),
+        ParamInput::Json(j) => crate::params_from_json(&spec, j),
+        ParamInput::Text(pairs) => crate::params_from_text(&spec, pairs),
+    }
+    .map_err(SchedulerError::InvalidParams)?;
+    Ok(store.create_run_with_params(&new, stored.as_deref(), now)?)
+}

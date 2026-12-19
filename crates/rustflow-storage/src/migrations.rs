@@ -204,10 +204,32 @@ CREATE INDEX task_instance_by_state ON task_instance (state);
 "#,
         rebuilds_tables: true,
     },
+    Migration {
+        version: 5,
+        name: "run parameters and task outputs",
+        sql: r#"
+-- RF-119: parameters a run was started with, as a JSON object; NULL means
+-- the pipeline's defaults.
+ALTER TABLE run ADD COLUMN params TEXT;
+
+-- RF-111: the small JSON value a succeeded attempt reported, one per task
+-- instance.
+CREATE TABLE task_output (
+    run_id     TEXT NOT NULL,
+    task_id    TEXT NOT NULL,
+    attempt_id INTEGER NOT NULL REFERENCES attempt (attempt_id),
+    value      TEXT NOT NULL CHECK (length(CAST(value AS BLOB)) BETWEEN 1 AND 65536),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (run_id, task_id),
+    FOREIGN KEY (run_id, task_id) REFERENCES task_instance (run_id, task_id)
+);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 4;
+pub const LATEST_SCHEMA_VERSION: u32 = 5;
 
 #[cfg(test)]
 mod tests {

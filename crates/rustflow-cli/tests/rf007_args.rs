@@ -48,10 +48,32 @@ fn validate_takes_one_or_more_files() {
 }
 
 #[test]
+fn run_takes_repeated_params() {
+    assert_eq!(
+        parse(&["run", "p.yaml", "--param", "n=3", "--param=mode=a=b"]).unwrap(),
+        Command::Run {
+            params: vec![
+                ("n".to_owned(), "3".to_owned()),
+                ("mode".to_owned(), "a=b".to_owned())
+            ],
+            file: "p.yaml".into(),
+            key: None,
+            parallel: None,
+            state_dir: None,
+        }
+    );
+    assert!(err(&["run", "p.yaml", "--param", "novalue"]).contains("NAME=VALUE"));
+    assert!(err(&["run", "p.yaml", "--param", "=x"]).contains("NAME=VALUE"));
+    // Other options still refuse repeats.
+    assert!(err(&["run", "p.yaml", "--key", "a", "--key", "b"]).contains("more than once"));
+}
+
+#[test]
 fn run_options() {
     assert_eq!(
         parse(&["run", "p.yaml"]).unwrap(),
         Command::Run {
+            params: vec![],
             file: "p.yaml".into(),
             key: None,
             parallel: None,
@@ -71,6 +93,7 @@ fn run_options() {
         ])
         .unwrap(),
         Command::Run {
+            params: vec![],
             file: "p.yaml".into(),
             key: Some("fix-1".into()),
             parallel: Some(3),
