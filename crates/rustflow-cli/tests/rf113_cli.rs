@@ -55,6 +55,7 @@ fn spawn(a: &[&str]) -> (Child, Receiver<String>) {
     let mut child = Command::new(BIN)
         .args(a)
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .env("RUSTFLOW_API_TOKEN", TOKEN)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -129,6 +130,7 @@ fn status(d: &TempDir, run_id: &str) -> String {
     let o = Command::new(BIN)
         .args(["status", run_id, "--state-dir", &d.state()])
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .output()
         .unwrap();
     String::from_utf8_lossy(&o.stdout).into_owned()

@@ -68,6 +68,7 @@ fn cmd(db: &str, a: &[&str]) -> Command {
     let mut c = Command::new(BIN);
     c.args(a)
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .env("RUSTFLOW_DATABASE_URL", db)
         .env("RUSTFLOW_API_TOKEN", TOKEN);
     c

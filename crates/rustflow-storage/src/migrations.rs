@@ -281,10 +281,20 @@ CREATE TABLE leader (
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 9,
+        name: "metrics indexes",
+        sql: r#"
+-- RF-131: attempts that ended recently, and the longest-waiting ready task.
+CREATE INDEX attempt_by_end ON attempt (ended_at) WHERE ended_at IS NOT NULL;
+CREATE INDEX task_instance_by_state_time ON task_instance (state, updated_at);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 8;
+pub const LATEST_SCHEMA_VERSION: u32 = 9;
 
 #[cfg(test)]
 mod tests {

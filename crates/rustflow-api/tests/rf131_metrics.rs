@@ -61,6 +61,9 @@ fn metrics_need_the_token_and_only_get() {
         T0,
     );
     assert_eq!(r.status, 401);
+    // The token is checked first, as for every API path.
+    let r = handle(&s, &req("POST", "/metrics", None), T0);
+    assert_eq!(r.status, 401);
     let r = handle(&s, &req("POST", "/metrics", Some(TOKEN)), T0);
     assert_eq!(r.status, 405);
     let r = handle(&s, &req("GET", "/metrics?x=1", Some(TOKEN)), T0);
@@ -147,12 +150,22 @@ fn metrics_count_runs_tasks_attempts_and_waiting() {
         assert!(value(&body, "process_resident_memory_bytes").unwrap() > 0.0);
         assert!(value(&body, "process_cpu_seconds_total").is_some());
     }
-    // Out of the 5-minute window, the recent series are gone.
+    // States without rows report 0 rather than disappearing.
+    assert_eq!(value(&body, "rustflow_runs{state=\"failed\"}"), Some(0.0));
+    assert_eq!(value(&body, "rustflow_attempts{state=\"lost\"}"), Some(0.0));
+    // Out of the 5-minute window, the recent counts drop to 0.
     let later = UnixMillis(T0.0 + 400_000);
     let body = handle(&s, &req("GET", "/metrics", Some(TOKEN)), later).body;
     assert_eq!(
         value(&body, "rustflow_attempts_ended_recent{state=\"succeeded\"}"),
-        None
+        Some(0.0)
+    );
+    assert_eq!(
+        value(
+            &body,
+            "rustflow_attempts_ended_recent_seconds{state=\"succeeded\"}"
+        ),
+        Some(0.0)
     );
 }
 

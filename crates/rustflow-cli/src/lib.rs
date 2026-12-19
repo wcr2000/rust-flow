@@ -137,7 +137,8 @@ pub fn run(args: &[String]) -> ExitCode {
     match outcome {
         Ok(code) => code,
         Err(f) => {
-            eprintln!("rustflow: {}", f.message);
+            // A JSON line too when serve or worker chose JSON logs.
+            log::line(true, &format!("rustflow: {}", f.message));
             ExitCode::from(f.code)
         }
     }

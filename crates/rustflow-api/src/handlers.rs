@@ -178,9 +178,9 @@ pub fn handle(state: &ApiState, req: &Request, now: UnixMillis) -> Response {
     }
     // Prometheus metrics (RF-131): plain text, behind the token like the API.
     let result = if path == "/metrics" {
-        let checked = only(req, "GET")
-            .and_then(|()| no_query(query))
-            .and_then(|()| authenticate(state, req));
+        let checked = authenticate(state, req)
+            .and_then(|()| only(req, "GET"))
+            .and_then(|()| no_query(query));
         match checked {
             Ok(()) => {
                 let body = state.with_store(|st| crate::metrics::render(st, now));

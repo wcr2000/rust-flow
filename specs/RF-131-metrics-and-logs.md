@@ -30,7 +30,7 @@ Series (all gauges unless noted):
 | `rustflow_runs{state}` | runs in the store by state |
 | `rustflow_task_instances{state}` | task instances by state |
 | `rustflow_attempts{state}` | attempts by state |
-| `rustflow_ready_oldest_age_seconds` | how long the longest-waiting `ready` task has waited for a worker; the main sign of too few workers |
+| `rustflow_ready_oldest_age_seconds` | how long the longest-waiting `ready` task has waited to start (tasks in retry backoff are not `ready`); a sign of too few workers in a pool, or of a concurrency limit holding tasks back |
 | `rustflow_attempts_ended_recent{state}` | attempts that ended in the last 5 minutes |
 | `rustflow_attempts_ended_recent_seconds{state}` | their total running time (divide by the count for the mean) |
 | `rustflow_schedules{paused}` | cron schedules |
@@ -40,17 +40,29 @@ Series (all gauges unless noted):
 | `process_resident_memory_bytes` | this process's resident memory (Linux) |
 | `process_cpu_seconds_total` (counter) | this process's CPU time (Linux) |
 
-The store's counts are read at each scrape with a handful of indexed
-`COUNT` queries, so every `serve` reports the same store-wide numbers; the
-`process_*` series are per process. Counts shrink when retention deletes
-old runs (RF-118), which is why they are gauges, not counters. Workers
+Every state is listed, with 0 when no row has it, so a series drops to 0
+instead of disappearing.
+
+The store's counts are read at each scrape: the counts by state scan the
+`state` indexes of the run, task and attempt tables, so their cost grows
+with those tables (keep history retention on, RF-118); the recent-attempt
+and oldest-ready readings use indexes added for them (schema version 9).
+A scrape holds the API's store connection while it runs, so scrape every
+15 to 60 seconds, not more often. The readings are separate statements,
+not one snapshot, so they can differ slightly from each other.
+
+Every `serve` reports the same store-wide numbers; aggregate them with
+`max` (or scrape one `serve`), not `sum`. The `process_*` series are per
+process. Counts shrink when retention deletes old runs, which is why they
+are gauges, not counters. Workers
 have no HTTP port; their resource use is visible to the container runtime
 (cgroup metrics) rather than here.
 
 Alert suggestions: `rustflow_store_up == 0`;
-`rustflow_ready_oldest_age_seconds > 60` for several minutes (not enough
-workers in a pool); no `rustflow_scheduler_leader` series for more than
-30 seconds (no `serve` is scheduling).
+`max(rustflow_ready_oldest_age_seconds) > 60` for several minutes (not
+enough workers, or a limit holding tasks back); no
+`rustflow_scheduler_leader` series for more than 30 seconds (no `serve` is
+scheduling).
 
 ## Structured logs
 
@@ -61,10 +73,15 @@ workers in a pool); no `rustflow_scheduler_leader` series for more than
 {"ts":"2026-12-19T07:40:01.123Z","level":"info","pid":7,"msg":"scheduling: this serve (serve-host-7-a1b2c3) leads"}
 ```
 
-- `level` is `info` for progress (what plain mode prints on stdout) and
-  `warn` for problems and notices (stderr); each keeps its stream.
+- Each line keeps its stream (progress on stdout, notices and problems on
+  stderr). `level` is `warn` for a stderr line that reports a problem (it
+  says something failed, could not be done, was skipped or ignored, or is
+  the final error), else `info`.
 - `msg` is exactly the plain line, so searches work in both formats.
-- Any other value of `RUSTFLOW_LOG_FORMAT` is a usage error (exit 2).
+- The command's final error, if it ends with one, is a JSON line too.
+  Panics are not (there should be none; Rust prints them as text).
+- `text` or an empty value means plain lines; any other value is a usage
+  error (exit 2).
 - Other commands (`status`, `run`, `logs`, ...) always print plain output.
 - Task output is not part of these logs; it is stored per attempt
   (RF-008) and read with `rustflow logs` or the API.

@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use rustflow_core::UnixMillis;
+use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis};
 use rustflow_storage::{LATEST_SCHEMA_VERSION, Store};
 
 /// Attempts that ended within this window are counted in the
@@ -49,11 +49,26 @@ fn escape(v: &str) -> String {
 }
 
 fn number(v: f64) -> String {
-    if v.fract() == 0.0 && v.abs() < 1e15 {
+    if v.is_nan() {
+        "NaN".to_owned()
+    } else if v.is_infinite() {
+        if v > 0.0 { "+Inf" } else { "-Inf" }.to_owned()
+    } else if v.fract() == 0.0 && v.abs() < 1e15 {
         format!("{v:.0}")
     } else {
         format!("{v}")
     }
+}
+
+/// Every state in `all`, with its count from `found` or 0, so a series
+/// drops to 0 instead of disappearing.
+fn every<'a>(all: &'a [&'a str], found: &[(String, u64)]) -> Vec<(&'a str, u64)> {
+    all.iter()
+        .map(|s| {
+            let n = found.iter().find(|(k, _)| k == s).map_or(0, |(_, n)| *n);
+            (*s, n)
+        })
+        .collect()
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -91,24 +106,27 @@ pub fn render(store: &Store, now: UnixMillis) -> String {
     o.sample("rustflow_store_up", &[], if up { 1.0 } else { 0.0 });
     if let Ok(s) = snapshot {
         o.family("rustflow_runs", "gauge", "Runs in the store, by state.");
-        for (state, n) in &s.runs {
-            o.sample("rustflow_runs", &[("state", state)], f(*n));
+        let runs: Vec<&str> = RunState::ALL.iter().map(|x| x.as_str()).collect();
+        for (state, n) in every(&runs, &s.runs) {
+            o.sample("rustflow_runs", &[("state", state)], f(n));
         }
         o.family(
             "rustflow_task_instances",
             "gauge",
             "Task instances in the store, by state.",
         );
-        for (state, n) in &s.tasks {
-            o.sample("rustflow_task_instances", &[("state", state)], f(*n));
+        let tasks: Vec<&str> = TaskState::ALL.iter().map(|x| x.as_str()).collect();
+        for (state, n) in every(&tasks, &s.tasks) {
+            o.sample("rustflow_task_instances", &[("state", state)], f(n));
         }
         o.family(
             "rustflow_attempts",
             "gauge",
             "Attempts in the store, by state.",
         );
-        for (state, n) in &s.attempts {
-            o.sample("rustflow_attempts", &[("state", state)], f(*n));
+        let attempts: Vec<&str> = AttemptState::ALL.iter().map(|x| x.as_str()).collect();
+        for (state, n) in every(&attempts, &s.attempts) {
+            o.sample("rustflow_attempts", &[("state", state)], f(n));
         }
         o.family(
             "rustflow_ready_oldest_age_seconds",
@@ -126,19 +144,34 @@ pub fn render(store: &Store, now: UnixMillis) -> String {
             "gauge",
             "Attempts that ended in the last 5 minutes, by state.",
         );
-        for (state, n, _) in &s.recent_attempts {
-            o.sample("rustflow_attempts_ended_recent", &[("state", state)], f(*n));
+        let ended: Vec<&str> = attempts
+            .iter()
+            .copied()
+            .filter(|a| *a != "running")
+            .collect();
+        let counts: Vec<(String, u64)> = s
+            .recent_attempts
+            .iter()
+            .map(|(k, n, _)| (k.clone(), *n))
+            .collect();
+        let times: Vec<(String, u64)> = s
+            .recent_attempts
+            .iter()
+            .map(|(k, _, ms)| (k.clone(), *ms))
+            .collect();
+        for (state, n) in every(&ended, &counts) {
+            o.sample("rustflow_attempts_ended_recent", &[("state", state)], f(n));
         }
         o.family(
             "rustflow_attempts_ended_recent_seconds",
             "gauge",
             "Total running time of the attempts that ended in the last 5 minutes, by state.",
         );
-        for (state, _, ms) in &s.recent_attempts {
+        for (state, ms) in every(&ended, &times) {
             o.sample(
                 "rustflow_attempts_ended_recent_seconds",
                 &[("state", state)],
-                f(*ms) / 1000.0,
+                f(ms) / 1000.0,
             );
         }
         o.family("rustflow_schedules", "gauge", "Cron schedules, by paused.");
@@ -243,6 +276,14 @@ fn process_metrics(o: &mut Out) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn special_numbers_use_the_exposition_spelling() {
+        assert_eq!(number(f64::INFINITY), "+Inf");
+        assert_eq!(number(f64::NEG_INFINITY), "-Inf");
+        assert_eq!(number(f64::NAN), "NaN");
+        assert_eq!(number(1e16), "10000000000000000");
+    }
 
     #[test]
     fn label_values_are_escaped_and_numbers_plain() {

@@ -63,7 +63,10 @@ impl Store {
         )?;
         let recent_attempts = {
             let mut stmt = self.conn.prepare(
-                "SELECT state, COUNT(*), SUM(ended_at - started_at) FROM attempt
+                "SELECT state, COUNT(*),
+                        SUM(CASE WHEN ended_at > started_at THEN ended_at - started_at
+                                 ELSE 0 END)
+                 FROM attempt
                  WHERE ended_at IS NOT NULL AND ended_at >= ?1
                  GROUP BY state ORDER BY state",
             )?;

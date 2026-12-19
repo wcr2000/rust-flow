@@ -25,14 +25,37 @@ pub(crate) fn configure() -> Result<(), String> {
     }
 }
 
-/// One line: stdout for progress (`info`), stderr for problems and notices
-/// (`warn`).
+/// Words that mark a stderr line as a problem (`warn`); other stderr lines
+/// are notices (`info`).
+const PROBLEM_WORDS: [&str; 9] = [
+    "failed",
+    "cannot",
+    "could not",
+    "error",
+    "skipped",
+    "ignored",
+    "pausing",
+    "rustflow:",
+    "not recorded",
+];
+
+fn level(to_stderr: bool, message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    if to_stderr && PROBLEM_WORDS.iter().any(|w| lower.contains(w)) {
+        "warn"
+    } else {
+        "info"
+    }
+}
+
+/// One line: stdout for progress, stderr for notices and problems. In JSON
+/// mode `level` is `warn` for a line that reports a problem, else `info`.
 pub(crate) fn line(to_stderr: bool, message: &str) {
     let text = if JSON.load(Ordering::SeqCst) {
         format!(
             "{{\"ts\":\"{}\",\"level\":\"{}\",\"pid\":{},\"msg\":{}}}",
             SystemClock.now().to_rfc3339(),
-            if to_stderr { "warn" } else { "info" },
+            level(to_stderr, message),
             std::process::id(),
             json_string(message)
         )
@@ -67,12 +90,13 @@ fn json_string(s: &str) -> String {
     out
 }
 
-/// `println!` for `serve` and `worker`.
+/// `println!` for the commands' own output (JSON only in `serve` and
+/// `worker` with `RUSTFLOW_LOG_FORMAT=json`). Write errors are ignored.
 macro_rules! say {
     ($($t:tt)*) => { $crate::log::line(false, &format!($($t)*)) };
 }
 
-/// `eprintln!` for `serve` and `worker`.
+/// `eprintln!` likewise.
 macro_rules! notice {
     ($($t:tt)*) => { $crate::log::line(true, &format!($($t)*)) };
 }
@@ -82,6 +106,14 @@ pub(crate) use {notice, say};
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn problems_are_warnings_and_notices_info() {
+        assert_eq!(level(true, "schedule evaluation failed: x"), "warn");
+        assert_eq!(level(true, "Cannot renew the scheduler lease"), "warn");
+        assert_eq!(level(true, "shutting down"), "info");
+        assert_eq!(level(false, "step failed"), "info");
+    }
 
     #[test]
     fn json_strings_escape_controls() {

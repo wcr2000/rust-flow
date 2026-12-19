@@ -59,6 +59,7 @@ fn serve_logs_json_lines_and_serves_metrics() {
             d.0.join("state").to_str().unwrap(),
         ])
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .env("RUSTFLOW_API_TOKEN", TOKEN)
         .env("RUSTFLOW_LOG_FORMAT", "json")
         .stdout(Stdio::piped())
@@ -102,6 +103,7 @@ fn an_unknown_log_format_is_a_usage_error() {
     let o = Command::new(BIN)
         .args(["worker", "--state-dir", d.0.join("state").to_str().unwrap()])
         .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
         .env("RUSTFLOW_LOG_FORMAT", "yaml")
         .output()
         .unwrap();

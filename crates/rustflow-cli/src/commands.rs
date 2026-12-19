@@ -1050,8 +1050,8 @@ pub(crate) fn serve(
             },
         execution,
     } = opts;
-    check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
     crate::log::configure().map_err(config)?;
+    check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
     let stop = shutdown_on_signal()?;
     let (dir, mut store) = open_store(state_flag, "scheduler")?;
     let (token, source) = load_token(token_file, &dir)?;
