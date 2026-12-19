@@ -55,6 +55,100 @@ pub struct RunnerConfig {
     /// finish runs, recover expired leases). A standing worker (RF-113)
     /// leaves that to `serve`.
     pub tick: bool,
+    /// How `runtime: container` tasks start (RF-120); `None` makes them
+    /// fail with a message saying no container backend is configured.
+    pub container: Option<ContainerConfig>,
+}
+
+/// How a runner starts `runtime: container` tasks (RF-120): through a
+/// container runner program (the CLI's `__container-run`) given the
+/// backend, the engine's tool and the task's container settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerConfig {
+    /// The container runner and its first arguments.
+    pub program: Vec<String>,
+    /// `docker`, `podman` or `kubernetes`.
+    pub backend: String,
+    /// The engine's command-line tool.
+    pub cli: String,
+    /// Environment for that tool (the task's own is separate).
+    pub cli_env: Vec<(String, String)>,
+    /// Kubernetes namespace.
+    pub namespace: String,
+}
+
+/// A stable short key for a task instance (FNV-1a, 64 bits, hex), used to
+/// find containers left by earlier attempts of the same task (RF-120).
+pub fn container_task_key(run_id: &str, task_id: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in run_id.bytes().chain(*b"/").chain(task_id.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{h:016x}")
+}
+
+/// Turn a task's process into its container runner process (RF-120).
+fn containerize(
+    config: Option<&ContainerConfig>,
+    mut spec: ProcessSpec,
+    task: &TaskSpec,
+    container: &rustflow_dag::ContainerSpec,
+    run_id: &str,
+    task_id: &str,
+    attempt_id: i64,
+) -> std::result::Result<ProcessSpec, String> {
+    let Some(cfg) = config else {
+        return Err(
+            "this task has `runtime: container`, but this runner has no container backend; \
+             start serve or worker with --container-backend docker, podman or kubernetes"
+                .to_owned(),
+        );
+    };
+    let key = container_task_key(run_id, task_id);
+    let mut argv: Vec<String> = cfg.program.clone();
+    let mut opt = |k: &str, v: String| {
+        argv.push(k.to_owned());
+        argv.push(v);
+    };
+    opt("--backend", cfg.backend.clone());
+    opt("--cli", cfg.cli.clone());
+    for (k, v) in &cfg.cli_env {
+        opt("--cli-env", format!("{k}={v}"));
+    }
+    opt("--name", format!("rf-{attempt_id}-{}", &key[..8]));
+    opt("--task-key", key);
+    opt("--attempt", attempt_id.to_string());
+    opt("--image", container.image.clone());
+    opt("--namespace", cfg.namespace.clone());
+    if let (Some(text), Some(n)) = (&container.cpu, container.cpu_millis) {
+        opt("--cpu", text.clone());
+        opt("--cpu-millis", n.to_string());
+    }
+    if let (Some(text), Some(n)) = (&container.memory, container.memory_bytes) {
+        opt("--memory", text.clone());
+        opt("--memory-bytes", n.to_string());
+    }
+    for (k, v) in &container.node_selector {
+        opt("--node-selector", format!("{k}={v}"));
+    }
+    for (k, v) in &container.labels {
+        opt("--label", format!("{k}={v}"));
+    }
+    for (k, v) in &container.annotations {
+        opt("--annotation", format!("{k}={v}"));
+    }
+    // Only the task's own variables and RustFlow's go into the container,
+    // not the worker's PATH, HOME and the like.
+    for k in spec.env.keys() {
+        if task.env.contains_key(k) || (k.starts_with("RUSTFLOW_") && k != "RUSTFLOW_OUTPUT_FILE") {
+            opt("--forward", k.clone());
+        }
+    }
+    argv.push("--".to_owned());
+    argv.append(&mut spec.argv);
+    spec.argv = argv;
+    Ok(spec)
 }
 
 fn process_env(name: &str) -> Option<String> {
@@ -72,6 +166,7 @@ impl Default for RunnerConfig {
             launcher: Vec::new(),
             pools: Vec::new(),
             tick: true,
+            container: None,
         }
     }
 }
@@ -990,6 +1085,20 @@ impl Runner {
                 }
                 spec
             });
+        let prepared = match &task.container {
+            None => prepared,
+            Some(c) => prepared.and_then(|spec| {
+                containerize(
+                    self.config.container.as_ref(),
+                    spec,
+                    task,
+                    c,
+                    run_id,
+                    task_id,
+                    claim.attempt_id,
+                )
+            }),
+        };
         let spec = match prepared {
             Ok(p) => p,
             Err(message) => {

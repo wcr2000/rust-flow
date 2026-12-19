@@ -16,12 +16,13 @@ use rustflow_api::{ApiState, Server, Token, check_bind, run_export_json};
 use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
-    ParamInput, Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run_with_params,
-    evaluate_datasets_in, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
+    ContainerConfig, ParamInput, Runner, RunnerConfig, SchedulerError, StepReport,
+    create_manual_run_with_params, evaluate_datasets_in, evaluate_schedules,
+    register_dataset_trigger, register_schedule, tick,
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
-use crate::args::{Execution, resolve_state_dir};
+use crate::args::{ContainerArgs, Execution, resolve_state_dir};
 
 /// Exit code: the operation ran but did not succeed.
 pub(crate) const FAILED: u8 = 1;
@@ -172,6 +173,62 @@ fn shutdown_on_signal() -> Result<Arc<AtomicBool>, Failure> {
     Ok(flag)
 }
 
+// ---- container tasks (RF-120) ----
+
+/// Variables of this process that the container tools need, passed to
+/// them (task processes otherwise start with a clean environment).
+const CONTAINER_CLI_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "XDG_RUNTIME_DIR",
+    "DOCKER_HOST",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+    "DOCKER_CERT_PATH",
+    "DOCKER_TLS_VERIFY",
+    "CONTAINER_HOST",
+    "CONTAINERS_CONF",
+    "KUBECONFIG",
+    "KUBERNETES_SERVICE_HOST",
+    "KUBERNETES_SERVICE_PORT",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+];
+
+fn container_config(args: Option<&ContainerArgs>) -> Option<ContainerConfig> {
+    let args = args?;
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!(
+                "warning: cannot locate the rustflow binary ({e}); container tasks will fail"
+            );
+            return None;
+        }
+    };
+    Some(ContainerConfig {
+        program: vec![exe.display().to_string(), crate::CONTAINER_RUN.to_owned()],
+        backend: args.backend.as_str().to_owned(),
+        cli: args
+            .cli
+            .clone()
+            .unwrap_or_else(|| args.backend.default_cli().to_owned()),
+        cli_env: CONTAINER_CLI_ENV
+            .iter()
+            .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_owned(), v)))
+            .collect(),
+        namespace: args
+            .namespace
+            .clone()
+            .unwrap_or_else(|| "default".to_owned()),
+    })
+}
+
 // ---- standing workers (RF-113) ----
 
 /// Stop starting tasks and let running ones finish for up to `seconds`,
@@ -201,6 +258,7 @@ pub(crate) fn worker(
     parallel: Option<usize>,
     pools: Vec<String>,
     drain_seconds: u32,
+    container: Option<ContainerArgs>,
     state_flag: Option<PathBuf>,
 ) -> Outcome {
     let stop = shutdown_on_signal()?;
@@ -233,6 +291,7 @@ pub(crate) fn worker(
         launcher: launcher(),
         pools: pools.clone(),
         tick: false,
+        container: container_config(container.as_ref()),
         ..RunnerConfig::default()
     });
     let pools = if pools.is_empty() {
@@ -334,6 +393,7 @@ pub(crate) fn run(
     params: &[(String, String)],
     key: Option<&str>,
     parallel: Option<usize>,
+    container: Option<&ContainerArgs>,
     state_flag: Option<PathBuf>,
 ) -> Outcome {
     let (text, _) = load_file(file).map_err(failed)?;
@@ -358,6 +418,7 @@ pub(crate) fn run(
         parallel: parallel.unwrap_or_else(default_parallel),
         only_run: Some(run_id.clone()),
         launcher: launcher(),
+        container: container_config(container),
         ..RunnerConfig::default()
     });
     let mut interrupted = false;
@@ -1002,6 +1063,7 @@ pub(crate) fn serve(
         parallel: parallel.unwrap_or_else(default_parallel),
         launcher: launcher(),
         pools: execution.pools.clone(),
+        container: container_config(execution.container.as_ref()),
         ..RunnerConfig::default()
     });
     if execution.no_execute {

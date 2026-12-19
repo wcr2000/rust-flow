@@ -113,6 +113,8 @@ pub enum Command {
         /// `--drain-seconds`: on a stop signal, how long to let running
         /// tasks finish before stopping them.
         drain_seconds: u32,
+        /// `--container-backend` and friends (RF-120).
+        container: Option<ContainerArgs>,
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
@@ -156,6 +158,19 @@ pub struct Execution {
     /// `--drain-seconds`: on a stop signal, how long to let running tasks
     /// finish before stopping them (0 stops them at once).
     pub drain_seconds: u32,
+    /// `--container-backend` and friends (RF-120).
+    pub container: Option<ContainerArgs>,
+}
+
+/// Where `runtime: container` tasks run (RF-120).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerArgs {
+    /// `--container-backend docker|podman|kubernetes`.
+    pub backend: crate::Backend,
+    /// `--container-cli PATH`; the backend's usual tool when absent.
+    pub cli: Option<String>,
+    /// `--kube-namespace NS` (Kubernetes only); `default` when absent.
+    pub namespace: Option<String>,
 }
 
 /// A usage error. The message names the offending word or option.
@@ -181,13 +196,13 @@ rustflow: run and schedule pipelines
 Usage:
   rustflow validate FILE...
   rustflow run FILE [--param NAME=VALUE]... [--key TOKEN] [--parallel N]
-               [--state-dir DIR]
+               [CONTAINER OPTIONS] [--state-dir DIR]
   rustflow serve --pipelines DIR [--bind IP:PORT] [--allow-remote]
                  [--token-file FILE] [--parallel N] [--log-retention-days N]
                  [--history-retention-days N] [--no-execute] [--pool NAME]...
-                 [--drain-seconds N] [--state-dir DIR]
+                 [--drain-seconds N] [CONTAINER OPTIONS] [--state-dir DIR]
   rustflow worker [--parallel N] [--pool NAME]... [--drain-seconds N]
-                  [--state-dir DIR]
+                  [CONTAINER OPTIONS] [--state-dir DIR]
   rustflow status [RUN_ID] [--workflow NAME] [--limit N] [--state-dir DIR]
   rustflow cancel RUN_ID [--state-dir DIR]
   rustflow logs RUN_ID [--task TASK [--attempt N]] [--state-dir DIR]
@@ -210,6 +225,10 @@ Commands:
   prune-history  delete finished runs that ended more than N days ago (the
             newest run of each pipeline is kept)
   export    write a run's record and output to files under DIR
+
+Container options (for tasks with `runtime: container`):
+  --container-backend docker|podman|kubernetes  [--container-cli PATH]
+  [--kube-namespace NS]
 
 The state directory is --state-dir, else $RUSTFLOW_HOME, else ./.rustflow.
 Exit codes: 0 success, 1 operation did not succeed, 2 usage or configuration error.
@@ -351,6 +370,51 @@ fn pools(p: &Parsed) -> Result<Vec<String>, UsageError> {
     Ok(out)
 }
 
+fn container_args(p: &Parsed) -> Result<Option<ContainerArgs>, UsageError> {
+    let Some(name) = p.value("--container-backend") else {
+        if p.value("--container-cli").is_some() || p.value("--kube-namespace").is_some() {
+            return Err(usage(
+                "--container-cli and --kube-namespace need --container-backend",
+            ));
+        }
+        return Ok(None);
+    };
+    let backend = crate::Backend::parse(name).ok_or_else(|| {
+        usage(format!(
+            "--container-backend must be docker, podman or kubernetes, not `{name}`"
+        ))
+    })?;
+    let namespace = p.value("--kube-namespace").map(str::to_owned);
+    if let Some(ns) = &namespace {
+        if backend != crate::Backend::Kubernetes {
+            return Err(usage(
+                "--kube-namespace needs --container-backend kubernetes",
+            ));
+        }
+        let ok = !ns.is_empty()
+            && ns.len() <= 63
+            && ns
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !ns.starts_with('-')
+            && !ns.ends_with('-');
+        if !ok {
+            return Err(usage(format!(
+                "--kube-namespace `{ns}` is not a valid namespace name"
+            )));
+        }
+    }
+    let cli = p.value("--container-cli").map(str::to_owned);
+    if cli.as_deref().is_some_and(str::is_empty) {
+        return Err(usage("--container-cli needs a path"));
+    }
+    Ok(Some(ContainerArgs {
+        backend,
+        cli,
+        namespace,
+    }))
+}
+
 fn drain_seconds(p: &Parsed) -> Result<Option<u32>, UsageError> {
     p.value("--drain-seconds")
         .map(|v| {
@@ -417,7 +481,15 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             let p = split(
                 rest,
                 &Spec {
-                    valued: &["--key", "--parallel", "--state-dir", "--param"],
+                    valued: &[
+                        "--key",
+                        "--parallel",
+                        "--state-dir",
+                        "--param",
+                        "--container-backend",
+                        "--container-cli",
+                        "--kube-namespace",
+                    ],
                     flags: &[],
                 },
             )?;
@@ -432,6 +504,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                     .ok_or_else(|| usage(format!("--param needs NAME=VALUE, got `{v}`")))?;
                 params.push((k.to_owned(), val.to_owned()));
             }
+            execution.container = container_args(&p)?;
             Ok(Command::Run {
                 file: exactly_one(&p, "run", "a pipeline FILE")?.into(),
                 params,
@@ -453,6 +526,9 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         "--history-retention-days",
                         "--pool",
                         "--drain-seconds",
+                        "--container-backend",
+                        "--container-cli",
+                        "--kube-namespace",
                         "--state-dir",
                     ],
                     flags: &["--allow-remote", "--no-execute"],
@@ -474,14 +550,16 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 no_execute: p.flag("--no-execute"),
                 pools: pools(&p)?,
                 drain_seconds: drain_seconds(&p)?.unwrap_or(0),
+                container: container_args(&p)?,
             };
             if execution.no_execute
                 && (!execution.pools.is_empty()
                     || p.value("--parallel").is_some()
-                    || p.value("--drain-seconds").is_some())
+                    || p.value("--drain-seconds").is_some()
+                    || execution.container.is_some())
             {
                 return Err(usage(
-                    "--no-execute cannot be used with --pool, --parallel or --drain-seconds",
+                    "--no-execute cannot be used with --pool, --parallel, --drain-seconds or container options",
                 ));
             }
             Ok(Command::Serve {
@@ -583,7 +661,15 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             let p = split(
                 rest,
                 &Spec {
-                    valued: &["--parallel", "--pool", "--drain-seconds", "--state-dir"],
+                    valued: &[
+                        "--parallel",
+                        "--pool",
+                        "--drain-seconds",
+                        "--container-backend",
+                        "--container-cli",
+                        "--kube-namespace",
+                        "--state-dir",
+                    ],
                     flags: &[],
                 },
             )?;
@@ -594,6 +680,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 parallel: parallel(&p)?,
                 pools: pools(&p)?,
                 drain_seconds: drain_seconds(&p)?.unwrap_or(DEFAULT_WORKER_DRAIN_SECONDS),
+                container: container_args(&p)?,
                 state_dir: p.path("--state-dir"),
             })
         }
