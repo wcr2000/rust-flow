@@ -1,0 +1,20 @@
+# A check that may fail without failing the run (allow_failure), and an
+# alert step that runs only when something upstream failed.
+#   rustflow run examples/alert-on-failure.yaml
+version: 1
+name: alert_on_failure
+tasks:
+  load:
+    command: [echo, "load"]
+  check_counts:
+    depends_on: [load]
+    allow_failure: true
+    command: [sh, -c, 'echo "row count lower than expected" >&2; exit 1']
+  alert:
+    depends_on: [check_counts]
+    trigger_rule: one_failed
+    command: [echo, "send the alert to the team here"]
+  done:
+    depends_on: [check_counts]
+    trigger_rule: all_done
+    command: [echo, "finished"]

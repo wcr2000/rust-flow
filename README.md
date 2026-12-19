@@ -1,14 +1,15 @@
 # RustFlow
 
-RustFlow is an independent workflow orchestrator written in Rust. The goal is a
-single binary with durable local state that runs dependency graphs of tasks
-(Python, SQL, shell, anything with a command line) with retries, schedules,
-logs and an original dashboard, using far less infrastructure than a typical
-Apache Airflow deployment.
+RustFlow is an independent workflow orchestrator written in Rust. It is one
+binary that runs dependency graphs of tasks (any program with a command
+line) on schedules or when data arrives, with retries, logs, an API and a
+dashboard, on SQLite for one host or PostgreSQL for many, using far less
+infrastructure than a typical Apache Airflow deployment.
 
-> **Status: pre-alpha.** Nothing here is released or production-ready. The
-> features below are *planned* unless a row in the compatibility matrix says
-> otherwise. RustFlow does not claim drop-in Airflow compatibility.
+> **Status: pre-release.** No version has been released yet. Everything in
+> the table below is implemented and tested, but it has not run in
+> production. RustFlow does not claim drop-in Airflow compatibility, and it
+> does not run Python DAG files: pipelines are YAML, and tasks are commands.
 
 RustFlow is an independent workflow orchestration project. It is not
 affiliated with or endorsed by the Apache Software Foundation. Relevant
@@ -16,65 +17,85 @@ upstream material is attributed under its applicable license.
 
 ## What works today
 
-| Area | Status |
+| Area | Spec |
 |---|---|
-| Cargo workspace, CI (fmt, clippy, test, cargo-deny) | in place |
-| RF-001 YAML v1 pipeline schema | YAML loader, schema decoder and diagnostics implemented and tested |
-| RF-002 DAG validation and deterministic plan | implemented and tested |
-| RF-003 run persistence (SQLite state, run keys, claims with fences) | implemented and tested |
-| RF-004 local process executor (no shell, clean env, timeout, cancel, group kill, output cap, slots; Linux/macOS) | implemented and tested |
-| RF-005 retries with backoff, lost-lease recovery, failure propagation (scheduler tick) | implemented and tested |
-| RF-006 cron schedules (IANA timezones, DST policy, catchup, pause/resume) and manual runs with idempotency tokens | implemented and tested |
-| RF-007 CLI (`validate`, `run`, `serve`, `status`, `cancel`, `logs`) and versioned HTTP API with bearer-token auth, loopback-only by default; stored task logs | implemented and tested |
-| Benchmark suite vs Airflow 3.1.7 (`benchmarks/`) | tooling, configs and CI smoke in place; **no results yet** |
-| RF-008 best-effort log redaction, log retention (`serve --log-retention-days`, `prune-logs`), run export, graph endpoints and an original dashboard at `/ui/` | implemented and tested |
+| YAML pipelines: tasks as argv commands, dependencies, validation with precise diagnostics, deterministic plans | RF-001, RF-002 |
+| Durable runs, claims with fences, retries with backoff, lost-lease recovery, failure propagation | RF-003, RF-005 |
+| Local process executor: no shell, clean environment, timeouts, cancel, process-group kill, output cap | RF-004 |
+| Cron schedules with IANA time zones, DST policy, catchup, pause and resume; manual runs with idempotency keys | RF-006 |
+| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
+| Stored task logs with best-effort redaction and retention, run export, graph endpoints, dashboard at `/ui/` | RF-008 |
+| PostgreSQL store for many hosts, next to the SQLite default | RF-101 |
+| Task outputs passed between tasks as JSON; typed run parameters | RF-111, RF-119 |
+| Trigger rules, a `skipped` state, tasks allowed to fail | RF-112 |
+| Standing workers with pools and draining; a crate for tasks written in Rust | RF-113 |
+| Run and task concurrency limits, pipeline-level defaults | RF-115 |
+| Dynamic task mapping | RF-117 |
+| Run history retention | RF-118 |
+| Tasks in containers (Docker, Podman) or Kubernetes pods | RF-120 |
+| Runs started when another pipeline updates a dataset | RF-121 |
+| Scheduler failover between `serve` processes | RF-130 |
+| Prometheus `/metrics`, health checks, JSON logs | RF-131 |
+| `rustflow db status` and `db upgrade` | RF-132 |
+| Deployment files (Kubernetes, single host) and a side-by-side trial kit | RF-140 |
+| Benchmark suite against Airflow (`benchmarks/`) | tooling in place; **no results yet** |
+
+Not done yet: TLS in RustFlow itself (it ends at a proxy, ADR-008), TLS to
+PostgreSQL, users and roles in the API (one shared token, ADR-006).
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
-acceptance criteria, and [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md)
-for the design.
+[docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md) for
+the design.
+
+## Documentation
+
+- [Getting started](docs/getting-started.md)
+- [Pipeline YAML reference](docs/pipeline-reference.md)
+- [Operations guide](docs/operations.md)
+- [Examples](examples/)
+- [Deployment files](deploy/README.md)
+- [Trying RustFlow next to Airflow](docs/trial/side-by-side.md)
+- Behaviour specifications per feature: [`specs/`](specs/)
 
 ## Pipeline format
 
 ```yaml
 version: 1
 name: daily_etl
-schedule: "0 8 * * *"
+schedule: "0 2 * * *"
 timezone: Asia/Bangkok
+defaults:
+  max_attempts: 3
+  retry_delay_seconds: 60
 tasks:
   extract:
-    command: ["python", "extract.py"]
+    command: [./bin/extract, --since, "${run.logical_start}"]
     timeout_seconds: 300
-    max_attempts: 3
   transform:
-    command: ["python", "transform.py"]
+    command: [./bin/transform]
     depends_on: [extract]
   load:
-    command: ["python", "load.py"]
+    command: [./bin/load]
     depends_on: [transform]
+    produces: [warehouse.orders]
 ```
 
-## Quick start (pre-alpha)
+## Quick start
 
 ```sh
-cargo build --release
-./target/release/rustflow validate dags/daily_etl.yaml
-./target/release/rustflow run dags/daily_etl.yaml          # one run in the foreground
-./target/release/rustflow serve --pipelines dags           # schedules and API on 127.0.0.1:8080
+cargo build --release --locked
+./target/release/rustflow validate examples/daily-etl.yaml
+./target/release/rustflow run examples/daily-etl.yaml      # one run in the foreground
+./target/release/rustflow serve --pipelines examples       # schedules, API and dashboard on 127.0.0.1:8080
 ./target/release/rustflow status                            # recent runs
 ./target/release/rustflow logs RUN_ID
-./target/release/rustflow export RUN_ID --out exports      # run record and logs as files
-./target/release/rustflow prune-logs --older-than-days 30  # drop old stored output
 ```
 
 State lives in `--state-dir` (default `$RUSTFLOW_HOME` or `./.rustflow`).
 `serve` creates an API token in `STATE_DIR/api-token` unless one is given;
 every API endpoint except the health checks needs `Authorization: Bearer
-TOKEN`. See [specs/RF-007-cli-and-api.md](specs/RF-007-cli-and-api.md).
-
-`serve` also serves a dashboard at `http://ADDR/ui/` (it asks for the same
-token). Task output is redacted best-effort before it is stored; see
-[specs/RF-008-logs-and-dashboard.md](specs/RF-008-logs-and-dashboard.md) for
-what is and is not caught.
+TOKEN`, and the dashboard at `http://ADDR/ui/` asks for the same token. The
+[getting started guide](docs/getting-started.md) goes further.
 
 ## Upstream baseline
 
@@ -85,12 +106,15 @@ Behavior comparisons target a pinned Apache Airflow release, recorded in
 
 ```text
 crates/          Rust workspace members (rustflow-*)
+docs/            User guides; docs/trial/ for the side-by-side trial
 docs/sop/        Engineering SOP, PRD, architecture, policies
 docs/adr/        Architecture decision records
 specs/           Behavior specifications per feature ID
 legal/provenance Provenance records per feature ID
 upstream/        Pinned baseline and upstream triage records
 benchmarks/      Benchmark scripts and raw results
+deploy/          Container image, Kubernetes and single-host files
+examples/        Example pipelines
 tests/           Cross-crate test suites
 ```
 

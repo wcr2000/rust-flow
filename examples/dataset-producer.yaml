@@ -1,0 +1,10 @@
+# Updates the dataset `example.orders` when `load` succeeds. Under
+# `rustflow serve`, that starts every pipeline whose trigger lists it, such
+# as dataset-consumer.yaml.
+version: 1
+name: dataset_producer
+schedule: "0 * * * *"
+tasks:
+  load:
+    produces: [example.orders]
+    command: [echo, "loaded orders"]

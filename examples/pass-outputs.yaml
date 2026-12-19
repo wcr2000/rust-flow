@@ -1,0 +1,12 @@
+# A task hands a small JSON result to the tasks after it: it writes JSON to
+# the file named by $RUSTFLOW_OUTPUT_FILE, and later tasks read it with
+# ${output.TASK} or ${output.TASK.field}.
+#   rustflow run examples/pass-outputs.yaml
+version: 1
+name: pass_outputs
+tasks:
+  count_rows:
+    command: [sh, -c, 'printf "{\"rows\": 42, \"table\": \"orders\"}" > "$RUSTFLOW_OUTPUT_FILE"']
+  report:
+    depends_on: [count_rows]
+    command: [echo, "${output.count_rows.table} has ${output.count_rows.rows} rows"]
