@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Import the benchmark DAG file with Airflow installed and check its DAGs.
 
-  PYTHONPATH=benchmarks/payload python3 benchmarks/scripts/check_airflow_dags.py
+  python3 benchmarks/scripts/check_airflow_dags.py   (with apache-airflow 3.1.x installed)
 
 Fails if the file does not import, if the DAG ids differ from the pipelines in
 workloads.json, or if a DAG's task count differs from its definition (mapped

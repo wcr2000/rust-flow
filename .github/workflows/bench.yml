@@ -28,7 +28,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: unit tests
+      - name: install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: payload fmt, clippy, test, build
+        working-directory: benchmarks/payload
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+      - name: harness unit tests (with the payload binary)
         run: python3 --version && python3 -m unittest discover -s benchmarks/tests -v
       - name: shell syntax
         run: bash -n benchmarks/scripts/run_suite.sh && bash -n benchmarks/scripts/env_manifest.sh
@@ -68,17 +77,17 @@ jobs:
         run: >
           benchmarks/scripts/run_suite.sh --no-build --status smoke --repeats 1
           --results "$RUNNER_TEMP/bench" --engines rustflow,airflow-local,airflow-celery
-          --workload w1_sequential --pipelines w1_seq_d100ms --runs 2
+          --run-timeout 300 --workload w1_sequential --pipelines w1_seq_d100ms --runs 2
       - name: w3 retry and timeout (1 run)
         run: >
           benchmarks/scripts/run_suite.sh --no-build --status smoke --repeats 1
           --results "$RUNNER_TEMP/bench" --engines rustflow,airflow-local
-          --workload w3_retry_timeout --runs 1
+          --run-timeout 300 --workload w3_retry_timeout --runs 1
       - name: w4 short tasks under load (1 minute at 30 runs/min)
         run: >
           benchmarks/scripts/run_suite.sh --no-build --status smoke --repeats 1
           --results "$RUNNER_TEMP/bench" --engines rustflow,airflow-local
-          --workload w4_short_tasks_load --rate 30 --minutes 1
+          --run-timeout 300 --workload w4_short_tasks_load --rate 30 --minutes 1
       - name: print smoke output
         if: always()
         run: |

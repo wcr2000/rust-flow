@@ -153,7 +153,12 @@ class Airflow:
 def wait_all(engine, runs: list[dict], timeout_s: float, poll_s: float = 1.0) -> None:
     deadline = time.monotonic() + timeout_s
     pending = [r for r in runs if "final_state" not in r]
+    last_note = time.monotonic()
     while pending:
+        if time.monotonic() - last_note > 30:
+            last_note = time.monotonic()
+            print(f"waiting for {len(pending)} runs, e.g. {pending[0]['pipeline']}/"
+                  f"{pending[0]['engine_run_id']}", flush=True)
         for r in pending:
             s = engine.state(r["pipeline"], r["engine_run_id"])
             if engine.terminal(s):

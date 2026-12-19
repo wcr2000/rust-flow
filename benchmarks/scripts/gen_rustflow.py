@@ -3,7 +3,7 @@
 
 Usage:
   gen_rustflow.py --workload w1_sequential --out DIR --sink /abs/sink \
-      [--python /usr/bin/python3] [--payload-dir benchmarks/payload] \
+      [--payload-bin /usr/local/bin/rf-bench-payload] \
       [--engine-label rustflow] [--spec benchmarks/config/workloads.json]
 
 Writes one file per pipeline into DIR plus DIR/meta.json (pipeline names,
@@ -38,15 +38,15 @@ def fmt_seconds(x: float) -> str:
     return str(int(x)) if float(x).is_integer() else repr(float(x))
 
 
-def render(p: bench_spec.PipelineDef, *, python: str, payload_dir: str, sink: str,
-           engine: str) -> str:
+def render(p: bench_spec.PipelineDef, *, payload_bin: str, sink: str, engine: str,
+           seed: str) -> str:
     lines = ["version: 1", f"name: {q(p.name)}"]
     if p.schedule:
         lines += [f"schedule: {q(p.schedule)}", "timezone: \"UTC\"", "catchup: false"]
     lines.append("tasks:")
     for t in p.tasks:
-        argv = [python, "-m", "rf_payload", "--engine", engine, "--pipeline", p.name,
-                "--task", t.task_id, "--duration", fmt_seconds(t.duration_s), "--sink", sink]
+        argv = [payload_bin, "--engine", engine, "--pipeline", p.name, "--task", t.task_id,
+                "--duration", fmt_seconds(t.duration_s), "--sink", sink, "--seed", seed]
         if t.flaky:
             argv.append("--flaky")
         if t.fail_every:
@@ -60,9 +60,6 @@ def render(p: bench_spec.PipelineDef, *, python: str, payload_dir: str, sink: st
         if t.max_attempts > 1:
             lines.append(f"    max_attempts: {t.max_attempts}")
             lines.append(f"    retry_delay_seconds: {t.retry_delay_s}")
-        lines.append("    env:")
-        lines.append(f"      PYTHONPATH: {q(payload_dir)}")
-        lines.append("      PYTHONDONTWRITEBYTECODE: \"1\"")
     return "\n".join(lines) + "\n"
 
 
@@ -71,14 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workload", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--sink", required=True)
-    ap.add_argument("--python", default="/usr/bin/python3")
-    ap.add_argument("--payload-dir", default=str(HERE.parent / "payload"))
+    ap.add_argument("--payload-bin", default="/usr/local/bin/rf-bench-payload")
     ap.add_argument("--engine-label", default="rustflow")
     ap.add_argument("--spec")
     a = ap.parse_args(argv)
 
-    for label, path in (("--sink", a.sink), ("--python", a.python),
-                        ("--payload-dir", a.payload_dir)):
+    for label, path in (("--sink", a.sink), ("--payload-bin", a.payload_bin)):
         if not os.path.isabs(path):
             ap.error(f"{label} must be an absolute path (tasks run with a clean environment)")
 
@@ -97,8 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     meta = {"workload": a.workload, "pipelines": []}
     for p in pls:
         (out / f"{p.name}.yaml").write_text(
-            render(p, python=a.python, payload_dir=a.payload_dir, sink=a.sink,
-                   engine=a.engine_label), encoding="utf-8")
+            render(p, payload_bin=a.payload_bin, sink=a.sink, engine=a.engine_label,
+                   seed=spec["seed"]), encoding="utf-8")
         meta["pipelines"].append({"name": p.name, "schedule": p.schedule,
                                   "concurrency": p.concurrency, "tasks": len(p.tasks)})
     (out / "meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")

@@ -3,6 +3,9 @@
 Both the Airflow DAG fixture and the RustFlow pipeline generator call
 ``pipelines(...)``, so the two engines get identical graphs. Standard library
 only; importing this module has no side effects (safe at DAG parse time).
+
+This is benchmark harness code, not part of RustFlow. The task body both
+engines run is the native binary built from benchmarks/payload (Rust).
 """
 
 from __future__ import annotations
@@ -44,6 +47,21 @@ class PipelineDef:
     concurrency: int | None = None
     rustflow_supported: bool = True
     notes: tuple[str, ...] = field(default_factory=tuple)
+
+
+def fnv1a64(data: bytes) -> int:
+    """FNV-1a 64-bit, identical to the payload binary's hash."""
+    h = 0xCBF29CE484222325
+    for b in data:
+        h ^= b
+        h = (h * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def result_hash(pipeline: str, task_id: str, item: str | None, seed: str) -> str:
+    """The payload's deterministic result for a task (16 hex digits)."""
+    text = f"{seed}|{pipeline}|{task_id}|{item if item is not None else ''}"
+    return f"{fnv1a64(text.encode()):016x}"
 
 
 def load_spec(path: str | os.PathLike | None = None) -> dict:

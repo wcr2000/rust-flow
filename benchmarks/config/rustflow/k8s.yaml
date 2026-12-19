@@ -20,7 +20,9 @@ spec:
         - name: rustflow
           image: rustflow-bench/rustflow:dev
           imagePullPolicy: Never
-          args: [serve, --pipelines, /bench/pipelines, --bind, "127.0.0.1:8080",
+          # Bound on the pod address so the kubelet probe can reach it; the
+          # port is not exposed by any Service (reach it with port-forward).
+          args: [serve, --pipelines, /bench/pipelines, --bind, "0.0.0.0:8080", --allow-remote,
                  --parallel, "32", --state-dir, /state, --token-file, /run/bench/api-token]
           resources:
             requests: {cpu: 500m, memory: 512Mi}
@@ -29,7 +31,7 @@ spec:
             - {name: state, mountPath: /state}
             - {name: token, mountPath: /run/bench, readOnly: true}
           readinessProbe:
-            exec: {command: [/bin/sh, -c, "python3 -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health/ready')\""]}
+            httpGet: {path: /api/v1/health/ready, port: 8080}
             periodSeconds: 2
       volumes:
         - name: bench

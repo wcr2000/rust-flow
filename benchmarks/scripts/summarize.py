@@ -37,7 +37,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "payload"))
 
 import bench_spec  # noqa: E402
-import rf_payload  # noqa: E402
 
 OK_STATES = {"succeeded", "success"}
 SCHEMA = ["run_id", "engine", "version", "commit", "profile", "workload", "repeat",
@@ -206,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Correctness: every effect has the expected hash; no task ran its payload
     # to completion more often than successful attempts say.
-    bad_hash = [e for e in effects if e["result_hash"] != rf_payload.result_hash(
+    bad_hash = [e for e in effects if e["result_hash"] != bench_spec.result_hash(
         e["pipeline"], e["task_id"], e["item"], spec["seed"])]
     ok_attempts = sum(1 for x in attempts if x["state"] in OK_STATES)
     unmatched_ok = sum(1 for x in attempts if x["state"] in OK_STATES and "user_start_ms" not in x)

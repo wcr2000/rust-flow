@@ -21,7 +21,6 @@ sys.path.insert(0, str(BENCH / "scripts"))
 
 import bench_spec  # noqa: E402
 import collect  # noqa: E402
-import rf_payload  # noqa: E402
 import summarize  # noqa: E402
 
 
@@ -58,8 +57,8 @@ class GeneratorTests(unittest.TestCase):
     def run_gen(self, workload, out):
         return subprocess.run(
             [sys.executable, str(BENCH / "scripts" / "gen_rustflow.py"), "--workload", workload,
-             "--out", out, "--sink", "/bench/sink", "--python", "/usr/bin/python3",
-             "--payload-dir", "/opt/bench/payload"], capture_output=True, text=True)
+             "--out", out, "--sink", "/bench/sink", "--payload-bin", "/usr/local/bin/rf-bench-payload"],
+            capture_output=True, text=True)
 
     def test_generates_every_supported_pipeline(self):
         spec = bench_spec.load_spec()
@@ -75,6 +74,7 @@ class GeneratorTests(unittest.TestCase):
                         text = Path(d, f"{name}.yaml").read_text()
                         self.assertIn("version: 1", text)
                         self.assertIn(f'"--pipeline", "{name}"', text)
+                        self.assertNotIn("python", text.lower())
                 else:
                     self.assertEqual(p.returncode, 3)
                     self.assertIn("N/A", p.stderr)
@@ -97,50 +97,48 @@ class GeneratorTests(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0)
 
 
-class PayloadTests(unittest.TestCase):
-    def test_hash_is_deterministic(self):
-        a = rf_payload.result_hash("p", "t", None, "s")
-        self.assertEqual(a, rf_payload.result_hash("p", "t", None, "s"))
-        self.assertNotEqual(a, rf_payload.result_hash("p", "t", "000", "s"))
+class HashTests(unittest.TestCase):
+    def test_known_vectors(self):
+        # Same vectors as the payload binary's tests (benchmarks/payload/src/main.rs).
+        self.assertEqual(bench_spec.fnv1a64(b""), 0xCBF29CE484222325)
+        self.assertEqual(bench_spec.fnv1a64(b"a"), 0xAF63DC4C8601EC8C)
+        self.assertEqual(bench_spec.result_hash("p", "t", None, "s"),
+                         f"{bench_spec.fnv1a64(b's|p|t|'):016x}")
+        self.assertNotEqual(bench_spec.result_hash("p", "t", None, "s"),
+                            bench_spec.result_hash("p", "t", "000", "s"))
 
-    def test_effect_written(self):
+
+PAYLOAD_BIN = os.environ.get(
+    "BENCH_PAYLOAD_BIN", str(BENCH / "payload" / "target" / "release" / "rf-bench-payload"))
+
+
+@unittest.skipUnless(os.path.exists(PAYLOAD_BIN), "payload binary not built")
+class PayloadBinaryTests(unittest.TestCase):
+    """Runs the native payload; CI builds it first. Checks it agrees with bench_spec."""
+
+    def run_bin(self, sink, *extra):
+        return subprocess.run([PAYLOAD_BIN, "--engine", "e", "--pipeline", "p", "--task", "t",
+                               "--duration", "0", "--sink", sink, *extra],
+                              capture_output=True, text=True)
+
+    def test_hash_matches_harness(self):
         with tempfile.TemporaryDirectory() as d:
-            out = rf_payload.work(engine="e", pipeline="p", task_id="t", duration_s=0, sink=d)
-            lines = Path(d, "effects.jsonl").read_text().splitlines()
-            self.assertEqual(len(lines), 1)
-            rec = json.loads(lines[0])
-            self.assertEqual(rec["result_hash"], out["result_hash"])
+            p = self.run_bin(d, "--item", "007")
+            self.assertEqual(p.returncode, 0, p.stderr)
+            rec = json.loads(Path(d, "effects.jsonl").read_text().splitlines()[0])
+            self.assertEqual(rec["result_hash"],
+                             bench_spec.result_hash("p", "t", "007", "rf-bench-1"))
+            self.assertEqual(rec["item"], "007")
             self.assertLessEqual(rec["user_start_ns"], rec["user_end_ns"])
 
-    def test_flaky_fails_odd_calls_only(self):
+    def test_flaky_exit_codes(self):
         with tempfile.TemporaryDirectory() as d:
-            kw = dict(engine="e", pipeline="p", task_id="f", duration_s=0, sink=d, flaky=True)
-            with self.assertRaises(rf_payload.PayloadFailure):
-                rf_payload.work(**kw)
-            rf_payload.work(**kw)
-            with self.assertRaises(rf_payload.PayloadFailure):
-                rf_payload.work(**kw)
-            self.assertEqual(len(Path(d, "effects.jsonl").read_text().splitlines()), 1)
+            self.assertEqual(self.run_bin(d, "--flaky").returncode, 1)
+            self.assertEqual(self.run_bin(d, "--flaky").returncode, 0)
 
-    def test_fail_every(self):
-        with tempfile.TemporaryDirectory() as d:
-            results = []
-            for _ in range(6):
-                try:
-                    rf_payload.work(engine="e", pipeline="p", task_id="x", duration_s=0, sink=d,
-                                    fail_every=3)
-                    results.append(True)
-                except rf_payload.PayloadFailure:
-                    results.append(False)
-            self.assertEqual(results, [True, True, False, True, True, False])
-
-    def test_cli_exit_codes(self):
-        with tempfile.TemporaryDirectory() as d:
-            env = {**os.environ, "PYTHONPATH": str(BENCH / "payload")}
-            base = [sys.executable, "-m", "rf_payload", "--engine", "e", "--pipeline", "p",
-                    "--task", "f", "--duration", "0", "--sink", d, "--flaky"]
-            self.assertEqual(subprocess.run(base, env=env, capture_output=True).returncode, 1)
-            self.assertEqual(subprocess.run(base, env=env, capture_output=True).returncode, 0)
+    def test_usage_error(self):
+        p = subprocess.run([PAYLOAD_BIN, "--engine"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
 
 
 def write_window(d: Path, workload: str, pipelines: list[str], kind="serial"):
@@ -197,7 +195,7 @@ class SummarizeTests(unittest.TestCase):
                     "start_ms": start, "end_ms": end})
                 effects.append({"engine": "rustflow", "pipeline": "w1_seq_d100ms", "task_id": tid,
                                 "item": None, "pid": 1,
-                                "result_hash": rf_payload.result_hash("w1_seq_d100ms", tid, None,
+                                "result_hash": bench_spec.result_hash("w1_seq_d100ms", tid, None,
                                                                       "rf-bench-1"),
                                 "user_start_ns": (start + 30) * 1_000_000,
                                 "user_end_ns": (start + 130) * 1_000_000})
@@ -230,7 +228,7 @@ class SummarizeTests(unittest.TestCase):
             with open(d / "attempts.csv", "w", newline="") as f:
                 csv.DictWriter(f, fieldnames=collect.COLUMNS).writeheader()
             e = {"engine": "x", "pipeline": "w1_seq_d100ms", "task_id": "t01", "item": None,
-                 "pid": 1, "result_hash": rf_payload.result_hash("w1_seq_d100ms", "t01", None,
+                 "pid": 1, "result_hash": bench_spec.result_hash("w1_seq_d100ms", "t01", None,
                                                                  "rf-bench-1"),
                  "user_start_ns": 1, "user_end_ns": 2}
             (d / "effects.jsonl").write_text(json.dumps(e) + "\n")

@@ -17,6 +17,7 @@
 #   --minutes M       w4/w5: override the window length (smoke tests only)
 #   --parallel N      engine-wide task concurrency (default 32; w2 uses the pipeline's cap)
 #   --status S        measurement_status written to results.csv (default measured)
+#   --run-timeout S   give up waiting for triggered runs after S seconds (default 3600)
 #   --results DIR     default benchmarks/results/<date>/<commit>/
 #   --no-build        do not build images
 #
@@ -38,6 +39,7 @@ MINUTES=""
 REPEATS=5
 PARALLEL=32
 STATUS=measured
+RUN_TIMEOUT=3600
 RESULTS=""
 BUILD=1
 AIRFLOW_CHART_VERSION="${AIRFLOW_CHART_VERSION:-1.22.0}"
@@ -54,6 +56,7 @@ while [[ $# -gt 0 ]]; do
     --repeats) REPEATS="$2"; shift 2 ;;
     --parallel) PARALLEL="$2"; shift 2 ;;
     --status) STATUS="$2"; shift 2 ;;
+    --run-timeout) RUN_TIMEOUT="$2"; shift 2 ;;
     --results) RESULTS="$2"; shift 2 ;;
     --no-build) BUILD=0; shift ;;
     -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
@@ -229,7 +232,7 @@ for ((r = 0; r < REPEATS; r++)); do
 
     if [[ "$engine_kind" == rustflow ]]; then
       if ! python3 "$HERE/gen_rustflow.py" --workload "$WORKLOAD" --out "$PIPES" \
-            --sink /bench/sink --python /usr/local/bin/python3 --payload-dir /opt/bench/payload \
+            --sink /bench/sink --payload-bin /usr/local/bin/rf-bench-payload \
             --engine-label "$e" 2> "$d/na.txt"; then
         log "$e $WORKLOAD: N/A ($(cat "$d/na.txt"))"; continue
       fi
@@ -257,7 +260,8 @@ for ((r = 0; r < REPEATS; r++)); do
     # shellcheck disable=SC2086
     python3 "$HERE/sample_resources.py" --out "$d/samples.csv" $sampler_args & SAMPLER=$!
 
-    drv=(python3 "$HERE/driver.py" "$engine_kind" --url "$URL" --workload "$WORKLOAD" --out "$d" --repeat "$r")
+    drv=(python3 "$HERE/driver.py" "$engine_kind" --url "$URL" --workload "$WORKLOAD" --out "$d"
+         --repeat "$r" --run-timeout "$RUN_TIMEOUT")
     [[ "$engine_kind" == rustflow ]] && drv+=(--token-file "$TOKEN_FILE") || drv+=(--user admin --password admin)
     [[ -n "$PIPELINES" ]] && drv+=(--pipelines "$PIPELINES")
     [[ -n "$RATE" ]] && drv+=(--rate "$RATE")
@@ -266,6 +270,15 @@ for ((r = 0; r < REPEATS; r++)); do
     set +e; "${drv[@]}" 2>&1 | tee "$d/driver.log"; drv_rc=${PIPESTATUS[0]}; set -e
 
     kill -INT "$SAMPLER" 2>/dev/null || true; wait "$SAMPLER" 2>/dev/null || true
+    if [[ "$drv_rc" != 0 ]]; then
+      log "driver exited $drv_rc; container logs in $d/diag.log"
+      if [[ "$PROFILE" == single-host ]]; then
+        for c in $(docker ps -a --format '{{.Names}}' | grep '^rfbench-'); do
+          { echo "=== $c"; docker logs --tail 200 "$c" 2>&1; } >> "$d/diag.log"
+        done
+        tail -n 120 "$d/diag.log" >&2 || true
+      fi
+    fi
     if [[ -f "$d/window.json" ]]; then
       if [[ "$PROFILE" == kind ]]; then kind_collect "$e" "$d"; else sh_collect "$e" "$d"; fi
       cp "$SINK/effects.jsonl" "$d/effects.jsonl" 2>/dev/null || touch "$d/effects.jsonl"

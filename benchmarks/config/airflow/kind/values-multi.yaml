@@ -15,7 +15,7 @@ env:
   - name: BENCH_SINK
     value: /bench/sink
   - name: PYTHONPATH
-    value: /opt/bench/payload
+    value: /opt/bench/harness
   - name: BENCH_WORKLOADS_FILE
     value: /opt/bench/config/workloads.json
   - name: BENCH_TASK_EXECUTOR
