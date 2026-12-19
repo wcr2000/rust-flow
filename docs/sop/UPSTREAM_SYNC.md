@@ -1,6 +1,6 @@
 # Upstream Intelligence & Continuous Synchronization
 Version 1.0.0 | First upstream: https://github.com/apache/airflow
-Status: design, no scheduled tasks configured
+Status: manual cadence, no scheduled tasks (operating decisions: docs/adr/ADR-007-upstream-sync-operating-decisions.md)
 
 ## Purpose
 Observe all relevant upstream change streams, classify every discovered event, implement only applicable changes. A Python-specific fix may not apply to Rust; providers and feature semantics require separate decisions. Security and correctness outrank parity count.
