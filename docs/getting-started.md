@@ -20,7 +20,8 @@ rustflow --version
 ## 2. Write a pipeline
 
 A pipeline is a YAML file. Each task runs a command, given as a list of
-words (never one shell string). This one is in `examples/daily-etl.yaml`:
+words (never one shell string). This is a shorter version of
+`examples/daily-etl.yaml`:
 
 ```yaml
 version: 1

@@ -1,6 +1,6 @@
 # RF-001 — YAML v1 pipeline schema
 
-Status: specified, implementation in progress
+Status: implemented
 Upstream reference: none. This is RustFlow's own format; it is not the
 Airflow DAG file format and Airflow code was not consulted.
 

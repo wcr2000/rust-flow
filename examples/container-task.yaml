@@ -1,8 +1,10 @@
-# A heavy step in its own container, served by workers started for pool
-# `heavy`:
+# A heavy step in its own container. By hand:
+#   rustflow run examples/container-task.yaml --container-backend docker
+# Under serve, a worker for pool `heavy` runs it:
 #   rustflow worker --pool heavy --container-backend docker
-# (or podman, or kubernetes with --kube-namespace NS). The light steps run
-# as plain processes on the default workers.
+# (or podman, or kubernetes with --kube-namespace NS), while serve and the
+# other workers are started with --pool default, since a runner without
+# --pool takes every pool and has no container backend.
 version: 1
 name: container_task
 tasks:

@@ -150,8 +150,8 @@ avoid it. Its value is a mapping:
 | `type` | string | yes | — | `string`, `integer` (64-bit), `number`, `boolean` | the parameter's type | RF-119 |
 | `default` | the declared type | yes | — | must satisfy `allowed`, `min`, `max` | value when a run gives none; scheduled and dataset runs always use defaults | RF-119 |
 | `allowed` | list of the declared type | no | any value | non-empty | the only values accepted | RF-119 |
-| `min` | number | no | none | `integer` and `number` only | smallest value accepted | RF-119 |
-| `max` | number | no | none | `integer` and `number` only | largest value accepted | RF-119 |
+| `min` | the declared type | no | none | `integer` and `number` only | smallest value accepted | RF-119 |
+| `max` | the declared type | no | none | `integer` and `number` only | largest value accepted | RF-119 |
 
 A `string` value may not contain NUL. A manual run gives values with
 `rustflow run FILE --param batch=100` or the API body
@@ -211,7 +211,9 @@ with a letter or digit.
 | `{from_env: NAME}` | `API_TOKEN: { from_env: EXAMPLE_API_TOKEN }` | read from the runner's own environment when the task starts | RF-001, RF-007 |
 
 `from_env` is the only key of the reference mapping, and `NAME` follows the
-same name rule. Write secrets with `from_env`, never as literals. If the
+same name rule. Write secrets with `from_env`, never as literals (for
+container tasks on Kubernetes the value still ends up in the pod spec,
+RF-120). If the
 variable is not set, the attempt fails without starting a process and the
 retry policy applies (RF-007). Its value is redacted in logs and outputs
 when it is at least 4 bytes long (RF-008). `from_env: RUSTFLOW_DATABASE_URL`
@@ -316,8 +318,8 @@ the task's `env` (RF-004). A container gets only its `env` and the
 Output rules (RF-111). The output is read only if the process exits 0 and
 the file is not empty (whitespace only counts as empty):
 
-1. only a regular file is read (a FIFO, device, directory or symlink to one
-   is refused without being opened);
+1. only a regular file is read: a FIFO, device, directory or any symbolic
+   link is refused without being opened;
 2. at most 65,536 bytes (64 KiB); more is refused;
 3. UTF-8, one JSON value (RFC 8259), at most 64 nested arrays/objects, no
    duplicate keys;
@@ -341,7 +343,7 @@ so it is limited to 4 KiB (RF-120).
 | `none_failed` | no upstream task failed; succeeded and skipped are fine |
 | `one_failed` | at least one upstream task failed (or is `upstream_failed`); otherwise `skipped` |
 | `all_failed` | every upstream task failed; otherwise `skipped` |
-| `one_success` | at least one upstream task succeeded |
+| `one_success` | at least one upstream task succeeded; otherwise `upstream_failed` if one failed, else `skipped` |
 
 A task with no upstream tasks is always ready. Some rules decide early,
 while upstream tasks are still running: a failure decides `all_success`,
@@ -375,7 +377,7 @@ operator. RustFlow does not promise exactly-once side effects.
 
 `timeout_seconds` limits each attempt's wall time from start. When it
 passes, the process group gets SIGTERM, then SIGKILL after the grace period
-(5 s by default); the attempt is `timed_out` and retried like a failure.
+(5 s); the attempt is `timed_out` and retried like a failure.
 Without `timeout_seconds` there is no limit.
 
 ## Schedules (RF-006)

@@ -21,8 +21,10 @@ Useful `serve` options:
   needs `--allow-remote`.
 - `--parallel N`: task slots in this process (default: the number of CPUs,
   at most 16; at most 256).
-- `--pool NAME` (repeatable): which worker pools this process serves
-  (default `default`).
+- `--pool NAME` (repeatable): run only tasks of these worker pools.
+  Without it, the process runs tasks of every pool, so when some pools need
+  special workers (for example container tasks on a `heavy` pool), start
+  the other runners with `--pool default`.
 - `--drain-seconds N`: on SIGTERM or SIGINT, let running tasks finish for up
   to `N` seconds before stopping them (default 0 for `serve`, 60 for
   `worker`).
@@ -31,11 +33,14 @@ Useful `serve` options:
 - `--token-file FILE`: where the API token comes from (see
   [Access](#access)).
 
-Workers take `--parallel`, `--pool` and `--drain-seconds` too. A worker only
-runs tasks whose `pool` it serves; a task without `pool` is in `default`.
-Tasks with `runtime: container` also need `--container-backend
-docker|podman|kubernetes` (and `--kube-namespace NS` for Kubernetes) on the
-process that runs them.
+Workers take `--parallel`, `--pool` and `--drain-seconds` too. A task
+without `pool` is in `default`. Tasks with `runtime: container` also need
+`--container-backend docker|podman|kubernetes` on the process that runs them
+(for Kubernetes, `--kube-namespace NS` picks the namespace; it defaults to
+`default`). A runner without a container backend fails a container task it
+claims, so keep container tasks in their own pool. With `--no-execute`,
+`serve` refuses the options that only matter for running tasks (`--pool`,
+`--parallel`, `--drain-seconds` and the container options).
 
 ## The store
 
@@ -59,14 +64,17 @@ token, unless the token comes from the environment or `--token-file`.
 ### Backups
 
 - SQLite: use SQLite's online backup (`sqlite3 rustflow.db ".backup FILE"`)
-  or copy the file while every RustFlow process is stopped. A plain copy of
-  the file while RustFlow runs is not safe (ADR-002).
+  or, with every RustFlow process stopped, copy `rustflow.db` together with
+  any `rustflow.db-wal` and `rustflow.db-shm` beside it. A plain copy while
+  RustFlow runs is not safe (ADR-002).
 - PostgreSQL: your usual `pg_dump` or physical backups.
 
 ## High availability
 
-With PostgreSQL, run two or more `serve` processes. One holds a lease and
-schedules; the others answer the API and stand by. The lease lasts 15
+Run two or more `serve` processes on the same store (PostgreSQL for
+several hosts, or one SQLite state directory on one host). One holds a lease
+and schedules; the others answer the API and stand by. Standby processes
+still run tasks unless started with `--no-execute`. The lease lasts 15
 seconds and is renewed every 5. A leader that stops normally hands over in
 about 2 seconds; one that crashes or hangs is replaced within about 17.
 Even if two processes briefly both act as leader, the store does not let
@@ -85,12 +93,19 @@ Details: `specs/RF-130-scheduler-failover.md`.
   It must be at least 32 characters.
 - There is one token with full access; there are no users or roles yet
   (ADR-006). Put the API behind your SSO proxy if you need more.
+- The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
+  `prune-history`, `db`) read and write the store directly and need no
+  token. Whoever can read the state directory, or holds the PostgreSQL
+  credentials, has full access: protect those like the token (ADR-006).
 - TLS ends at a reverse proxy or ingress in front of RustFlow (ADR-008).
   `serve` listens on loopback by default; `--allow-remote` is for when the
   proxy is on another host or pod.
 - Secrets that tasks need come from the environment of the process that
   runs them, with `env: { NAME: { from_env: VAR } }` in the pipeline.
-  Task output is redacted best-effort before it is stored (RF-008).
+  Task output is redacted best-effort before it is stored (RF-008). For
+  container tasks on Kubernetes, these values are written into the pod
+  spec, so anyone who can read pods in that namespace can read them
+  (RF-120).
 
 ## Monitoring
 
@@ -100,7 +115,7 @@ Details: `specs/RF-130-scheduler-failover.md`.
 - `GET /metrics`: Prometheus text format, from `serve`. It covers runs, task
   instances and attempts by state, the age of the oldest ready task, the
   scheduler leader and lease, schedules, dataset triggers, and the `serve`
-  process's memory and CPU. Every series: `specs/RF-131-metrics-and-logs.md`.
+  process's memory and CPU (on Linux; these two come from `/proc`). Every series: `specs/RF-131-metrics-and-logs.md`.
   Workers have no HTTP port; take their CPU and memory from your host or
   container metrics.
 
@@ -116,14 +131,14 @@ Signs worth an alert:
 
 `serve` and `worker` write one line per event to standard output and
 standard error. With `RUSTFLOW_LOG_FORMAT=json` each line is a JSON object
-with a time, level and message, for a log collector. What tasks print is
+with the keys `ts`, `level`, `pid` and `msg`, for a log collector. What tasks print is
 not in these logs; it is stored per attempt and read with
 `rustflow logs RUN_ID`, the API or the dashboard.
 
 ## Upgrades
 
-Every process upgrades the store's schema when it opens it. To see where a
-store stands, or to upgrade it as a separate step before rolling out a new
+`serve`, `worker` and `run` upgrade the store's schema when they open it.
+To see where a store stands, or to upgrade it as a separate step before rolling out a new
 version:
 
 ```sh
@@ -159,5 +174,6 @@ rustflow logs RUN_ID --task load --attempt 2
 rustflow cancel RUN_ID
 ```
 
-Exit codes for every command: 0 success, 1 the operation did not succeed
-(for example a failed run), 2 usage or configuration error.
+Exit codes: 0 success, 1 the operation did not succeed (for example a
+failed run), 2 usage or configuration error. A second SIGINT or SIGTERM
+during shutdown exits at once with 128 plus the signal number.

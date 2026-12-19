@@ -1,6 +1,6 @@
 # RF-002 — DAG validation and deterministic planning
 
-Status: specified, implementation in progress
+Status: implemented
 Upstream reference: none. Behavior comes from the RustFlow PRD; Airflow code
 was not consulted.
 

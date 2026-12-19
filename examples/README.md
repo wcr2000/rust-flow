@@ -1,6 +1,7 @@
 # Example pipelines
 
-Each file runs as it is; the commands only print, so they are safe to try.
+The commands only print, so the examples are safe to try. All but
+`container-task.yaml` run with plain `rustflow run`.
 Check them all with `rustflow validate examples/*.yaml`.
 
 | File | Shows |
@@ -21,9 +22,15 @@ rustflow run examples/daily-etl.yaml --param target=production
 ```
 
 The dataset pair only makes sense under `rustflow serve`, with both files in
-the `--pipelines` directory. `container-task.yaml` needs a worker started
-with `--pool heavy --container-backend docker` (or `podman`, or
-`kubernetes`).
+the `--pipelines` directory. `container-task.yaml` needs Docker or Podman:
+
+```sh
+rustflow run examples/container-task.yaml --container-backend docker
+```
+
+Under `serve`, run its `heavy` pool on a worker started with
+`--pool heavy --container-backend docker`, and start `serve` and the other
+workers with `--pool default` so they leave the container step alone.
 
 The pipelines in [`deploy/kubernetes/pipelines/`](../deploy/kubernetes/pipelines/)
 are the shapes used for a side-by-side trial; see

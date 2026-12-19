@@ -49,6 +49,7 @@ fn code_blocks(text: &str) -> Vec<(String, String)> {
             body.push('\n');
         }
     }
+    assert!(current.is_none(), "a code block is not closed");
     out
 }
 
@@ -77,6 +78,8 @@ fn example_pipelines_validate() {
     files.sort();
     assert!(files.len() >= 5, "{files:?}");
     let listed = read("examples/README.md");
+    let state = std::env::temp_dir().join(format!("rustflow-rf150-ex-{}", std::process::id()));
+    let mut ran = 0;
     for f in &files {
         validate(f);
         let name = f.file_name().unwrap().to_str().unwrap();
@@ -84,7 +87,32 @@ fn example_pipelines_validate() {
             listed.contains(name),
             "examples/README.md does not list {name}"
         );
+        // Every example that needs no container engine runs to success.
+        if std::fs::read_to_string(f)
+            .unwrap()
+            .contains("runtime: container")
+        {
+            continue;
+        }
+        let out = Command::new(BIN)
+            .arg("run")
+            .arg(f)
+            .arg("--state-dir")
+            .arg(state.join(name))
+            .env_remove("RUSTFLOW_DATABASE_URL")
+            .env_remove("RUSTFLOW_HOME")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{name} did not succeed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        ran += 1;
     }
+    let _ = std::fs::remove_dir_all(&state);
+    assert!(ran >= 5, "{ran}");
 }
 
 #[test]
@@ -122,12 +150,16 @@ fn command_lines_in_the_docs_parse() {
     let mut n = 0;
     for doc in DOCS {
         for (info, body) in code_blocks(&read(doc)) {
-            if !matches!(info.as_str(), "" | "sh" | "console") {
+            if !matches!(info.as_str(), "" | "sh" | "bash" | "console") {
                 continue;
             }
             for line in body.lines() {
                 let line = line.split(" #").next().unwrap_or(line).trim();
-                let mut words = line.split_whitespace();
+                let line = line.strip_prefix("$ ").unwrap_or(line);
+                // Skip leading `NAME=value` assignments.
+                let mut words = line
+                    .split_whitespace()
+                    .skip_while(|w| w.contains('=') && !w.starts_with('-'));
                 let Some(first) = words.next() else { continue };
                 if first != "rustflow" && !first.ends_with("/rustflow") {
                     continue;
@@ -156,33 +188,62 @@ fn schema_list(source: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
+/// The keys in the first column of the tables under `heading`, up to the
+/// next heading: `` `key` `` or `` `{key: ...}` ``.
+fn section_keys(text: &str, heading: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut found = false;
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with('#') {
+            if inside {
+                break;
+            }
+            inside = line.trim() == heading;
+            found |= inside;
+            continue;
+        }
+        if !inside || !line.starts_with("| `") {
+            continue;
+        }
+        let cell = line.split('|').nth(1).unwrap().trim();
+        let key = cell
+            .trim_start_matches("`{")
+            .trim_start_matches('`')
+            .split(['`', ':', ' '])
+            .next()
+            .unwrap();
+        keys.push(key.to_owned());
+    }
+    assert!(found, "no section `{heading}`");
+    keys
+}
+
 #[test]
 fn reference_names_every_schema_key() {
     let source = read("crates/rustflow-dag/src/schema.rs");
     let reference = read("docs/pipeline-reference.md");
     let mut n = 0;
-    for list in [
-        "TOP_FIELDS",
-        "TRIGGER_FIELDS",
-        "PARAM_FIELDS",
-        "DEFAULT_FIELDS",
-        "TASK_FIELDS",
-        "RESOURCE_FIELDS",
-        "MAP_FIELDS",
-        "ENV_REF_FIELDS",
+    for (list, heading) in [
+        ("TOP_FIELDS", "## Top-level keys"),
+        ("PARAM_FIELDS", "## `params` entries"),
+        ("DEFAULT_FIELDS", "## `defaults` keys"),
+        ("TASK_FIELDS", "## Task keys"),
+        ("ENV_REF_FIELDS", "### `env` values"),
+        ("MAP_FIELDS", "### `map` keys"),
+        ("RESOURCE_FIELDS", "### `resources` keys"),
+        ("TRIGGER_FIELDS", "## `trigger` keys"),
     ] {
-        for key in schema_list(&source, list) {
-            // A table row that names the key: `key` or `{key: ...}`.
-            let in_table = reference.lines().any(|l| {
-                l.starts_with('|')
-                    && (l.contains(&format!("`{key}`")) || l.contains(&format!("`{{{key}:")))
-            });
-            assert!(
-                in_table,
-                "docs/pipeline-reference.md has no table row for `{key}` ({list})"
-            );
-            n += 1;
-        }
+        let mut want = schema_list(&source, list);
+        // Rows are keys in backticks; the env table's literal-string row is not.
+        let mut have = section_keys(&reference, heading);
+        want.sort();
+        have.sort();
+        assert_eq!(
+            have, want,
+            "docs/pipeline-reference.md `{heading}` against {list}"
+        );
+        n += want.len();
     }
     assert!(n >= 40, "{n}");
 }

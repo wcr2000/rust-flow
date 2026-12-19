@@ -10,15 +10,15 @@ RF-008 (redaction).
 ## Placeholders
 
 Task `command` elements and literal `env` values may contain placeholders.
-Only `${` directly followed by `params.`, `run.` or `output.` (or `map.`,
-in a mapped task, RF-117) starts one, so shell syntax such as `${HOME}` or `${VAR%%-*}` passes through unchanged
+Only `${` directly followed by `params.`, `run.` or `output.` (or
+`map.` in a mapped task, RF-117) starts one, so shell syntax such as `${HOME}` or `${VAR%%-*}` passes through unchanged
 (a dot is not allowed in shell variable names).
 
 | Placeholder | Value |
 |---|---|
 | `${params.NAME}` | the run's value of a declared parameter |
 | `${run.id}`, `${run.key}`, `${run.trigger}` | the run's ID, run key and trigger (`manual`, `schedule`, or `dataset` from RF-121) |
-| `${run.logical_start}`, `${run.logical_end}` | the scheduled interval, in Unix milliseconds; empty for manual runs |
+| `${run.logical_start}`, `${run.logical_end}` | the scheduled interval, in Unix milliseconds; empty for manual and dataset runs |
 | `${output.TASK}` | the whole output of upstream task `TASK` |
 | `${output.TASK.a.b.0}` | a field of it: object keys, or array indices as numbers |
 

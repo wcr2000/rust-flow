@@ -19,7 +19,8 @@ to run RustFlow for real, and examples to copy.
   retries; schedules; dataset triggers; pools; container tasks.
 - `docs/operations.md`: processes and options, SQLite and PostgreSQL,
   backups, failover, access, monitoring, logs, upgrades, retention.
-- `examples/`: eight pipelines that run as they are, with an index.
+- `examples/`: eight pipelines with an index; all but the container example
+  run with plain `rustflow run`.
 - `README.md`: the feature table now lists what is implemented (it still
   said most of it was planned), the pipeline example no longer suggests
   Python scripts, and the docs are linked.

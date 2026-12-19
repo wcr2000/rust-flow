@@ -6,9 +6,10 @@ line) on schedules or when data arrives, with retries, logs, an API and a
 dashboard, on SQLite for one host or PostgreSQL for many, using far less
 infrastructure than a typical Apache Airflow deployment.
 
-> **Status: pre-release.** No version has been released yet. Everything in
-> the table below is implemented and tested, but it has not run in
-> production. RustFlow does not claim drop-in Airflow compatibility, and it
+> **Status: pre-release.** No version has been released yet. The rows in
+> the table below are implemented and covered by automated tests (container
+> and Kubernetes tasks against stand-in `docker` and `kubectl` programs; the
+> deployment files by static checks), but none of it has run in production. RustFlow does not claim drop-in Airflow compatibility, and it
 > does not run Python DAG files: pipelines are YAML, and tasks are commands.
 
 RustFlow is an independent workflow orchestration project. It is not
@@ -40,8 +41,11 @@ upstream material is attributed under its applicable license.
 | Deployment files (Kubernetes, single host) and a side-by-side trial kit | RF-140 |
 | Benchmark suite against Airflow (`benchmarks/`) | tooling in place; **no results yet** |
 
-Not done yet: TLS in RustFlow itself (it ends at a proxy, ADR-008), TLS to
-PostgreSQL, users and roles in the API (one shared token, ADR-006).
+Not done yet: backfill of past intervals (RF-102), dataset events from
+outside RustFlow, mapping over a mapped task, secret references for
+container tasks (RF-116), TLS in RustFlow itself (it ends at a proxy,
+ADR-008), TLS to PostgreSQL, and users and roles in the API (one shared
+token, ADR-006).
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
 [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md) for

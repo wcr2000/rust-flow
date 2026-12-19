@@ -12,7 +12,8 @@ tasks:
     map: { over: list_files, path: files }
     max_concurrency: 4
     max_attempts: 2
-    command: [sh, -c, 'echo "copy ${map.index}: ${map.item}"; printf "{\"file\": \"${map.item}\"}" > "$RUSTFLOW_OUTPUT_FILE"']
+    # The item is passed as an argument ($1), not pasted into the script.
+    command: [sh, -c, 'echo "copy ${map.index}: $1"; printf "{\"file\": \"%s\"}" "$1" > "$RUSTFLOW_OUTPUT_FILE"', sh, "${map.item}"]
   combine:
     depends_on: [process]
     trigger_rule: all_done
