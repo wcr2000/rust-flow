@@ -146,7 +146,120 @@ pub struct PruneReport {
     pub chunks: u64,
 }
 
+/// What [`Store::prune_history`] removed (or would remove, in a dry run),
+/// per table (RF-118).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HistoryReport {
+    /// Runs.
+    pub runs: u64,
+    /// Task instances.
+    pub task_instances: u64,
+    /// Attempts.
+    pub attempts: u64,
+    /// Event log entries.
+    pub events: u64,
+    /// Task outputs.
+    pub outputs: u64,
+    /// Stored output chunks.
+    pub log_chunks: u64,
+}
+
 impl Store {
+    /// Delete finished runs (succeeded, failed or canceled) that ended
+    /// strictly before `ended_before`, with their task instances, attempts,
+    /// events, outputs and stored output (RF-118). The newest run of each
+    /// pipeline is always kept, and runs that are not finished are never
+    /// touched. Each run is deleted in its own short transaction, so the
+    /// write lock is never held for long, an interruption leaves whole runs,
+    /// and running it again deletes nothing more. With `dry_run` nothing is
+    /// deleted and the report says what would be. At most `max_runs` runs
+    /// are handled per call (the rest wait for the next call).
+    pub fn prune_history(
+        &mut self,
+        ended_before: UnixMillis,
+        dry_run: bool,
+        max_runs: u32,
+    ) -> Result<HistoryReport> {
+        let candidates: Vec<String> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT r.run_id FROM run r
+                 WHERE r.state IN ('succeeded', 'failed', 'canceled')
+                   AND r.ended_at IS NOT NULL AND r.ended_at < ?1
+                   AND r.run_id <> (SELECT n.run_id FROM run n WHERE n.workflow = r.workflow
+                                    ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1)
+                 ORDER BY r.ended_at, r.rowid
+                 LIMIT ?2",
+            )?;
+            let rows = stmt.query_map(params![ended_before.0, max_runs], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let mut report = HistoryReport::default();
+        for run_id in candidates {
+            let one = self.delete_run(&run_id, ended_before, dry_run)?;
+            report.runs += one.runs;
+            report.task_instances += one.task_instances;
+            report.attempts += one.attempts;
+            report.events += one.events;
+            report.outputs += one.outputs;
+            report.log_chunks += one.log_chunks;
+        }
+        Ok(report)
+    }
+
+    /// Delete one run and everything that belongs to it, if it is still
+    /// finished before the cutoff (checked again inside the transaction).
+    fn delete_run(
+        &mut self,
+        run_id: &str,
+        ended_before: UnixMillis,
+        dry_run: bool,
+    ) -> Result<HistoryReport> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let still: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM run
+                 WHERE run_id = ?1 AND state IN ('succeeded', 'failed', 'canceled')
+                   AND ended_at IS NOT NULL AND ended_at < ?2)",
+            params![run_id, ended_before.0],
+            |r| r.get(0),
+        )?;
+        if !still {
+            return Ok(HistoryReport::default());
+        }
+        let count = |sql: &str| -> Result<u64> {
+            let n: i64 = tx.query_row(sql, [run_id], |r| r.get(0))?;
+            Ok(u64::try_from(n).unwrap_or(0))
+        };
+        let report = HistoryReport {
+            runs: 1,
+            task_instances: count("SELECT COUNT(*) FROM task_instance WHERE run_id = ?1")?,
+            attempts: count("SELECT COUNT(*) FROM attempt WHERE run_id = ?1")?,
+            events: count("SELECT COUNT(*) FROM event WHERE run_id = ?1")?,
+            outputs: count("SELECT COUNT(*) FROM task_output WHERE run_id = ?1")?,
+            log_chunks: count(
+                "SELECT COUNT(*) FROM log_chunk
+                 WHERE attempt_id IN (SELECT attempt_id FROM attempt WHERE run_id = ?1)",
+            )?,
+        };
+        if dry_run {
+            return Ok(report);
+        }
+        for sql in [
+            "DELETE FROM log_chunk
+             WHERE attempt_id IN (SELECT attempt_id FROM attempt WHERE run_id = ?1)",
+            "DELETE FROM task_output WHERE run_id = ?1",
+            "DELETE FROM attempt WHERE run_id = ?1",
+            "DELETE FROM event WHERE run_id = ?1",
+            "DELETE FROM task_instance WHERE run_id = ?1",
+            "DELETE FROM run WHERE run_id = ?1",
+        ] {
+            tx.execute(sql, [run_id])?;
+        }
+        tx.commit()?;
+        Ok(report)
+    }
+
     /// Remove the stored output of attempts in runs that ended (succeeded,
     /// failed or canceled) strictly before `ended_before`, leaving one system
     /// chunk per attempt that says when, numbered after the removed ones.

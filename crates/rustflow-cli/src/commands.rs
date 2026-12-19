@@ -19,7 +19,7 @@ use rustflow_scheduler::{
     ParamInput, Runner, RunnerConfig, SchedulerError, StepReport, create_manual_run_with_params,
     evaluate_schedules, register_schedule, tick,
 };
-use rustflow_storage::{AttemptRecord, PruneReport, Store, StoreError};
+use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
 use crate::args::resolve_state_dir;
 
@@ -485,8 +485,7 @@ pub(crate) fn logs(
 
 /// Remove the output of runs that ended more than `days` days before `now`.
 fn prune(store: &mut Store, days: u32, now: UnixMillis) -> Result<PruneReport, StoreError> {
-    let cutoff = UnixMillis(now.0.saturating_sub(i64::from(days).saturating_mul(DAY_MS)));
-    store.prune_logs(cutoff, now)
+    store.prune_logs(cutoff(days, now), now)
 }
 
 fn prune_line(r: PruneReport) -> String {
@@ -494,6 +493,75 @@ fn prune_line(r: PruneReport) -> String {
         "removed output of {} attempts ({} chunks)",
         r.attempts, r.chunks
     )
+}
+
+/// `serve` retention options (RF-008, RF-118).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Retention {
+    /// `--log-retention-days`.
+    pub(crate) log_days: Option<u32>,
+    /// `--history-retention-days`.
+    pub(crate) history_days: Option<u32>,
+}
+
+/// Runs deleted per call of [`Store::prune_history`]; each run is its own
+/// short transaction, so this only bounds how long one call takes.
+const HISTORY_BATCH: u32 = 200;
+
+fn cutoff(days: u32, now: UnixMillis) -> UnixMillis {
+    UnixMillis(now.0.saturating_sub(i64::from(days).saturating_mul(DAY_MS)))
+}
+
+fn add(total: &mut HistoryReport, r: HistoryReport) {
+    total.runs += r.runs;
+    total.task_instances += r.task_instances;
+    total.attempts += r.attempts;
+    total.events += r.events;
+    total.outputs += r.outputs;
+    total.log_chunks += r.log_chunks;
+}
+
+fn history_line(r: HistoryReport, dry_run: bool) -> String {
+    format!(
+        "{} {} runs, {} task instances, {} attempts, {} events, {} outputs, {} output chunks",
+        if dry_run { "would delete" } else { "deleted" },
+        r.runs,
+        r.task_instances,
+        r.attempts,
+        r.events,
+        r.outputs,
+        r.log_chunks
+    )
+}
+
+/// Delete (or, with `dry_run`, count) finished runs that ended more than
+/// `days` days before `now`, in batches until none are left.
+fn prune_history_all(
+    store: &mut Store,
+    days: u32,
+    dry_run: bool,
+    now: UnixMillis,
+) -> Result<HistoryReport, StoreError> {
+    let before = cutoff(days, now);
+    if dry_run {
+        return store.prune_history(before, true, u32::MAX);
+    }
+    let mut total = HistoryReport::default();
+    loop {
+        let r = store.prune_history(before, false, HISTORY_BATCH)?;
+        add(&mut total, r);
+        if r.runs < u64::from(HISTORY_BATCH) {
+            return Ok(total);
+        }
+    }
+}
+
+pub(crate) fn prune_history(days: u32, dry_run: bool, state_flag: Option<PathBuf>) -> Outcome {
+    let mut store = open_existing_store(state_flag)?;
+    let report = prune_history_all(&mut store, days, dry_run, now())
+        .map_err(|e| failed(format!("deleting old runs failed: {e}")))?;
+    println!("{}", history_line(report, dry_run));
+    Ok(ExitCode::SUCCESS)
 }
 
 pub(crate) fn prune_logs(days: u32, state_flag: Option<PathBuf>) -> Outcome {
@@ -737,9 +805,13 @@ pub(crate) fn serve(
     allow_remote: bool,
     token_file: Option<&Path>,
     parallel: Option<usize>,
-    log_retention_days: Option<u32>,
+    retention: Retention,
     state_flag: Option<PathBuf>,
 ) -> Outcome {
+    let Retention {
+        log_days: log_retention_days,
+        history_days: history_retention_days,
+    } = retention;
     check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
     let stop = shutdown_on_signal()?;
     let (dir, mut store) = open_store(state_flag, "scheduler")?;
@@ -780,8 +852,36 @@ pub(crate) fn serve(
         ..RunnerConfig::default()
     });
     let mut last_prune: Option<std::time::Instant> = None;
+    // History: one batch per loop turn while a backlog remains (so a large
+    // first cleanup never holds up the scheduler), then hourly.
+    let mut last_history: Option<std::time::Instant> = None;
+    let mut history_backlog = false;
+    let mut history_total = HistoryReport::default();
     while !stop.load(Ordering::SeqCst) {
         let t = now();
+        if let Some(days) = history_retention_days
+            && (history_backlog || last_history.is_none_or(|at| at.elapsed() >= PRUNE_EVERY))
+        {
+            let first = last_history.is_none();
+            last_history = Some(std::time::Instant::now());
+            match store.prune_history(cutoff(days, t), false, HISTORY_BATCH) {
+                Ok(r) => {
+                    add(&mut history_total, r);
+                    history_backlog = r.runs >= u64::from(HISTORY_BATCH);
+                    if !history_backlog && (first || history_total.runs > 0) {
+                        println!("{}", history_line(history_total, false));
+                        let _ = io::stdout().flush();
+                    }
+                    if !history_backlog {
+                        history_total = HistoryReport::default();
+                    }
+                }
+                Err(e) => {
+                    history_backlog = false;
+                    eprintln!("deleting old runs failed: {e}");
+                }
+            }
+        }
         if let Some(days) = log_retention_days
             && last_prune.is_none_or(|at| at.elapsed() >= PRUNE_EVERY)
         {

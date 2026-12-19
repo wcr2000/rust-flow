@@ -12,7 +12,8 @@ pub const MAX_PARALLEL: usize = 256;
 pub const MAX_LIMIT: u32 = 1000;
 /// Options that may be given more than once.
 const REPEATABLE: &[&str] = &["--param"];
-/// Largest `--log-retention-days` and `--older-than-days` (about 100 years).
+/// Largest `--log-retention-days`, `--history-retention-days` and
+/// `--older-than-days` (about 100 years).
 pub const MAX_RETENTION_DAYS: u32 = 36_500;
 
 /// A parsed command line.
@@ -91,6 +92,15 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `prune-history --older-than-days N [--dry-run]` (RF-118).
+    PruneHistory {
+        /// Delete finished runs that ended more than this many days ago.
+        older_than_days: u32,
+        /// Report what would be deleted without deleting anything.
+        dry_run: bool,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
     /// `export RUN_ID --out DIR` (RF-008).
     Export {
         /// Run to export.
@@ -103,7 +113,8 @@ pub enum Command {
 }
 
 /// A parsed command line with the options that do not belong to one
-/// [`Command`] variant: `serve --log-retention-days` (RF-008).
+/// [`Command`] variant: `serve --log-retention-days` (RF-008) and
+/// `serve --history-retention-days` (RF-118).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
     /// The command.
@@ -111,6 +122,9 @@ pub struct Invocation {
     /// `serve --log-retention-days`: prune output of runs that ended more
     /// than this many days ago, at start and then hourly.
     pub log_retention_days: Option<u32>,
+    /// `serve --history-retention-days` (RF-118): delete finished runs that
+    /// ended more than this many days ago, at start and then hourly.
+    pub history_retention_days: Option<u32>,
 }
 
 /// A usage error. The message names the offending word or option.
@@ -139,11 +153,12 @@ Usage:
                [--state-dir DIR]
   rustflow serve --pipelines DIR [--bind IP:PORT] [--allow-remote]
                  [--token-file FILE] [--parallel N] [--log-retention-days N]
-                 [--state-dir DIR]
+                 [--history-retention-days N] [--state-dir DIR]
   rustflow status [RUN_ID] [--workflow NAME] [--limit N] [--state-dir DIR]
   rustflow cancel RUN_ID [--state-dir DIR]
   rustflow logs RUN_ID [--task TASK [--attempt N]] [--state-dir DIR]
   rustflow prune-logs --older-than-days N [--state-dir DIR]
+  rustflow prune-history --older-than-days N [--dry-run] [--state-dir DIR]
   rustflow export RUN_ID --out DIR [--state-dir DIR]
   rustflow --version | help
 
@@ -156,6 +171,8 @@ Commands:
   cancel    request cancellation of a run
   logs      print the captured output of a run's tasks
   prune-logs  remove stored output of runs that ended more than N days ago
+  prune-history  delete finished runs that ended more than N days ago (the
+            newest run of each pipeline is kept)
   export    write a run's record and output to files under DIR
 
 The state directory is --state-dir, else $RUSTFLOW_HOME, else ./.rustflow.
@@ -304,6 +321,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
         return Err(usage("missing command; run `rustflow help` for usage"));
     };
     let mut log_retention_days = None;
+    let mut history_retention_days = None;
     let command = match first.as_str() {
         "--version" | "-V" if rest.is_empty() => Ok(Command::Version),
         "help" | "--help" | "-h" => Ok(Command::Help),
@@ -359,6 +377,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         "--token-file",
                         "--parallel",
                         "--log-retention-days",
+                        "--history-retention-days",
                         "--state-dir",
                     ],
                     flags: &["--allow-remote"],
@@ -375,6 +394,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 usage("--bind must be IP:PORT, for example 127.0.0.1:8080 or [::1]:8080")
             })?;
             log_retention_days = days(&p, "--log-retention-days")?;
+            history_retention_days = days(&p, "--history-retention-days")?;
             Ok(Command::Serve {
                 pipelines,
                 bind,
@@ -470,6 +490,25 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 state_dir: p.path("--state-dir"),
             })
         }
+        "prune-history" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--older-than-days", "--state-dir"],
+                    flags: &["--dry-run"],
+                },
+            )?;
+            if let Some(extra) = p.positionals.first() {
+                return Err(usage(format!("unexpected argument `{extra}`")));
+            }
+            let older_than_days = days(&p, "--older-than-days")?
+                .ok_or_else(|| usage("prune-history needs --older-than-days N"))?;
+            Ok(Command::PruneHistory {
+                older_than_days,
+                dry_run: p.flag("--dry-run"),
+                state_dir: p.path("--state-dir"),
+            })
+        }
         "export" => {
             let p = split(
                 rest,
@@ -495,6 +534,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
     Ok(Invocation {
         command,
         log_retention_days,
+        history_retention_days,
     })
 }
 
