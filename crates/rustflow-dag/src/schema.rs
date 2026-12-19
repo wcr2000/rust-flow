@@ -296,6 +296,28 @@ pub struct TaskSpec {
     pub map: Option<MapSpec>,
     /// Datasets this task updates when it succeeds (RF-121).
     pub produces: Vec<String>,
+    /// Worker pool that runs this task (RF-113); `None` means
+    /// [`DEFAULT_POOL`].
+    pub pool: Option<String>,
+}
+
+/// Pool of a task without `pool` (RF-113).
+pub const DEFAULT_POOL: &str = "default";
+
+impl TaskSpec {
+    /// The worker pool that runs this task (RF-113).
+    pub fn pool(&self) -> &str {
+        self.pool.as_deref().unwrap_or(DEFAULT_POOL)
+    }
+}
+
+/// Whether `s` is a valid pool name (RF-113): 1 to 64 characters of
+/// `[A-Za-z0-9_-]`.
+pub fn is_pool_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
 /// Most datasets one task may produce (RF-121).
@@ -439,6 +461,7 @@ const TASK_FIELDS: &[&str] = &[
     "allow_failure",
     "map",
     "produces",
+    "pool",
 ];
 const MAP_FIELDS: &[&str] = &["over", "path", "max_copies"];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
@@ -1210,6 +1233,22 @@ impl Decoder {
             None => Some(None),
             Some(v) => self.map(v, &join(path, "map")).map(Some),
         };
+        let pool = match f.get("pool") {
+            None => Some(None),
+            Some(Value::Str(s)) if is_pool_name(s) => Some(Some(s.clone())),
+            Some(Value::Str(s)) => {
+                self.push(
+                    K::InvalidValue,
+                    join(path, "pool"),
+                    format!("`{s}` is not a valid pool name ([A-Za-z0-9_-], 1-64 characters)"),
+                );
+                None
+            }
+            Some(other) => {
+                self.wrong_type(&join(path, "pool"), "a pool name", other);
+                None
+            }
+        };
         let produces = match f.get("produces") {
             None => Some(Vec::new()),
             Some(v) => self.dataset_list(v, &join(path, "produces"), MAX_PRODUCES),
@@ -1239,6 +1278,7 @@ impl Decoder {
             allow_failure: allow_failure?,
             map: map?,
             produces: produces?,
+            pool: pool?,
         })
     }
 

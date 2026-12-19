@@ -1,0 +1,126 @@
+# RF-113 — Standing workers, pools, draining and native Rust tasks
+
+Status: implemented (single host; workers on several hosts need a shared
+store, RF-101)
+Upstream reference: none. Behavior comes from RustFlow's own requirements
+(issue #25); no Airflow code was consulted.
+Builds on: RF-003 (claims, fences, leases), RF-004 (executor), RF-005
+(lease recovery, unknown outcomes), RF-007 (`serve`).
+
+## Why
+
+Where an orchestrator starts a container or pod for every task, a task of a
+few seconds can spend longer starting than running. RustFlow runs tasks as
+processes on standing workers: starting a native binary takes milliseconds.
+Tasks that need their own image or node go to the container mode (RF-120).
+
+## Processes
+
+| Process | Does |
+|---|---|
+| `rustflow serve` | loads pipelines, evaluates schedules and dataset triggers, ticks (moves tasks to `ready`, finishes runs, recovers expired leases), serves the API; by default also runs tasks |
+| `rustflow serve --no-execute` | all of the above except running tasks |
+| `rustflow worker` | runs `ready` tasks of every run in the state directory; no tick, no schedules, no API |
+
+```
+rustflow serve --pipelines dags --no-execute --state-dir /var/lib/rustflow
+rustflow worker --parallel 16 --state-dir /var/lib/rustflow
+rustflow worker --pool big --parallel 2 --state-dir /var/lib/rustflow
+```
+
+With the SQLite store all processes must be on one host and share the state
+directory. Claims go through the fenced claim path (RF-003): two runners
+never start the same attempt, whichever process they are in.
+
+A worker starts tasks only after `serve` has made them `ready`; without a
+running `serve`, a worker waits, and a worker started before `serve` has
+created the store waits for it. A worker records its claims and results
+under its own ID in the event log. If a worker dies, its leases expire and
+`serve` recovers the attempts (RF-005: retried if the task is `idempotent`,
+otherwise `needs_review`).
+
+## Pools
+
+A task may name a pool:
+
+| Key | Where | Type | Default |
+|---|---|---|---|
+| `pool` | task | 1–64 characters of `[A-Za-z0-9_-]` | `default` |
+
+A runner given `--pool NAME` (repeatable, on `serve` or `worker`) starts only
+tasks of those pools; without `--pool` it starts tasks of every pool. A
+task whose pool no running worker serves stays `ready` until one starts.
+
+```yaml
+tasks:
+  extract:
+    command: [/opt/tasks/extract]          # pool "default"
+  train:
+    pool: big
+    command: [/opt/tasks/train]
+    depends_on: [extract]
+```
+
+`--parallel N` is the number of task slots per runner (RF-007 default).
+
+## Draining
+
+On SIGTERM or SIGINT a runner stops claiming, lets running tasks go on for
+up to `--drain-seconds` (worker default 60, `serve` default 0), keeps
+renewing their leases and recording their output and results, then stops
+whatever still runs. A stopped task ends with an unknown outcome (RF-005):
+retried if `idempotent`, otherwise `needs_review`. Results the store could
+not take at that moment (for example while other processes stop too) are
+retried for up to ten seconds; a worker that still could not record them
+exits with code 1, and their leases expire and are recovered by `serve`.
+
+A second signal exits at once, as before, without stopping running task
+processes: they run on unwatched, and once their leases expire `serve`
+retries an `idempotent` one while the first may still be running. Prefer
+waiting for the drain, and keep tasks that must never run twice
+non-idempotent.
+
+`serve --no-execute` cannot be combined with `--pool`, `--parallel` or
+`--drain-seconds`.
+
+On Kubernetes, set the pod's termination grace period longer than
+`--drain-seconds`, and use a PodDisruptionBudget so voluntary evictions do
+not stop running tasks.
+
+## Native Rust tasks
+
+A task is any executable. The `rustflow-task` crate saves boilerplate for
+tasks written in Rust: `TaskContext::from_env()` reads `RUSTFLOW_RUN_ID`,
+`RUSTFLOW_TASK_ID`, `RUSTFLOW_ATTEMPT`, `RUSTFLOW_MAP_INDEX` and
+`RUSTFLOW_OUTPUT_FILE`; `write_output` reports a JSON output (RF-111, at most
+64 KiB); `rustflow_task::run(|ctx| …)` turns the body's result into an exit
+code and output. See `crates/rustflow-task/examples/count_args.rs`.
+
+An in-process mode (tasks compiled into the worker) was considered and is
+not provided: it would save only the process start, which is already cheap
+for a native binary, and would give up crash and memory isolation.
+
+## Failure cases
+
+| Case | What happens |
+|---|---|
+| task crashes or is killed (OOM) | the attempt fails with its signal or exit code (RF-004); retry policy applies |
+| worker stopped with enough drain time | running tasks finish and are recorded; nothing is stopped |
+| worker stopped, drain too short | remaining tasks are stopped: retried if `idempotent`, else `needs_review` |
+| worker crashes | leases expire; `serve` recovers them as above |
+| no worker serves a pool | its tasks stay `ready` |
+| `serve` stopped while workers run | workers finish what they started; nothing new becomes `ready` until `serve` is back |
+
+## Not in this change
+
+- Per-task memory limits inside a shared worker (cgroups); route heavy tasks
+  to a pool on a bigger host or to containers (RF-120).
+- A worker registry in the API (which workers are up, their pools).
+- Versioned task bundles recorded on the run; deploy task binaries so that a
+  path keeps meaning the same program while runs use it.
+- Workers on several hosts: needs the shared store (RF-101).
+- No warning when a task waits for a pool no worker serves (for example a
+  misspelled pool name); `status` shows it as `ready`.
+- With tick and claims in separate processes, each dependency adds up to two
+  poll intervals (about 0.4 s) between one task ending and the next
+  starting; the benchmark measures it.

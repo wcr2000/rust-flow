@@ -47,6 +47,7 @@ fn serve_takes_a_log_retention_in_days() {
             command: plain.command.clone(),
             log_retention_days: None,
             history_retention_days: None,
+            execution: Default::default(),
         }
     );
     for bad in ["0", "36501", "-1", "x"] {
