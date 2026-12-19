@@ -39,6 +39,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let Invocation {
         command,
         log_retention_days,
+        history_retention_days,
     } = match parse_invocation(args) {
         Ok(i) => i,
         Err(e) => {
@@ -76,7 +77,10 @@ pub fn run(args: &[String]) -> ExitCode {
             allow_remote,
             token_file.as_deref(),
             parallel,
-            log_retention_days,
+            commands::Retention {
+                log_days: log_retention_days,
+                history_days: history_retention_days,
+            },
             state_dir,
         ),
         Command::Status {
@@ -96,6 +100,11 @@ pub fn run(args: &[String]) -> ExitCode {
             older_than_days,
             state_dir,
         } => commands::prune_logs(older_than_days, state_dir),
+        Command::PruneHistory {
+            older_than_days,
+            dry_run,
+            state_dir,
+        } => commands::prune_history(older_than_days, dry_run, state_dir),
         Command::Export {
             run_id,
             out,

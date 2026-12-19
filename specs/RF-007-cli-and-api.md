@@ -200,7 +200,7 @@ else (including percent-encoding) is 400.
 | `GET /health/live` | 200 `{"status":"ok"}` |
 | `GET /health/ready` | 200 `{"status":"ok"}` if the store answers, else 503 |
 | `GET /workflows` | 200 `{"workflows":[{name, tasks, schedule, timezone, paused}]}` for every loaded pipeline, by name |
-| `POST /workflows/{name}/runs` | Manual run (RF-006). `Idempotency-Key` header is the token; without one a token is generated. 201 with the run when created, 200 when the key already named a run of the same pipeline. 409 if the key was used with another pipeline, 422 if the pipeline is invalid |
+| `POST /workflows/{name}/runs` | Manual run (RF-006). `Idempotency-Key` header is the token; without one a token is generated. 201 with the run when created, 200 when the key already named a run of the same pipeline. 409 if the key was used with another pipeline, 422 if the pipeline is invalid. A key is reserved only while its run exists (RF-118 history retention may delete old runs) |
 | `POST /workflows/{name}/pause` | 200 `{"workflow", "paused": true, "changed"}`; 404 if the workflow has no schedule |
 | `POST /workflows/{name}/resume` | 200 `{"workflow", "paused": false, "changed", "missed"}` (missed fire times while paused, or null) |
 | `GET /runs?workflow=NAME&limit=N` | 200 `{"runs":[…]}`, newest first; limit 1–1000, default 50 |

@@ -45,7 +45,8 @@ fn serve_takes_a_log_retention_in_days() {
         plain,
         Invocation {
             command: plain.command.clone(),
-            log_retention_days: None
+            log_retention_days: None,
+            history_retention_days: None,
         }
     );
     for bad in ["0", "36501", "-1", "x"] {
