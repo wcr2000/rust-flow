@@ -43,14 +43,16 @@ fn quantities_parse() {
     assert_eq!(parse_cpu("0.5"), Some(500));
     assert_eq!(parse_cpu(".25"), Some(250));
     assert_eq!(parse_cpu("250m"), Some(250));
-    for bad in ["", "0", "0m", "1.2345", "-1", "1e3", "m", "2 ", "1001"] {
+    for bad in [
+        "", "0", "0m", "5m", "1.2345", "-1", "1e3", "m", "2 ", "1001",
+    ] {
         assert_eq!(parse_cpu(bad), None, "{bad:?}");
     }
-    assert_eq!(parse_memory("1Mi"), Some(1 << 20));
+    assert_eq!(parse_memory("6Mi"), Some(6 << 20));
     assert_eq!(parse_memory("4Gi"), Some(4 << 30));
     assert_eq!(parse_memory("1G"), Some(1_000_000_000));
-    assert_eq!(parse_memory("2097152"), Some(2 << 20));
-    for bad in ["", "1Ki", "1", "4gi", "1.5Gi", "-1Mi", "17Ti", "Mi"] {
+    assert_eq!(parse_memory("8388608"), Some(8 << 20));
+    for bad in ["", "1Ki", "1Mi", "1", "4gi", "1.5Gi", "-1Mi", "17Ti", "Mi"] {
         assert_eq!(parse_memory(bad), None, "{bad:?}");
     }
 }
@@ -72,7 +74,7 @@ tasks:
     runtime: container
     image: "bad image"
     resources: { cpu: lots, memory: 1Ki, gpu: 1 }
-    labels: { "Bad Key": x, ok: "not ok!" }
+    labels: { "Bad Key": x, ok: "not ok!", rustflow.task-key: x, "-bad.example.com/x": y }
     command: [x]
   d:
     image: busybox
@@ -90,6 +92,14 @@ tasks:
     assert!(has(K::UnknownField, "tasks.c.resources.gpu"), "{d}");
     assert!(has(K::InvalidValue, "tasks.c.labels.Bad Key"), "{d}");
     assert!(has(K::InvalidValue, "tasks.c.labels.ok"), "{d}");
+    assert!(
+        has(K::InvalidValue, "tasks.c.labels.rustflow.task-key"),
+        "{d}"
+    );
+    assert!(
+        has(K::InvalidValue, "tasks.c.labels.-bad.example.com/x"),
+        "{d}"
+    );
     assert!(has(K::InvalidValue, "tasks.d.image"), "{d}");
     assert!(has(K::InvalidValue, "tasks.d.resources"), "{d}");
 }

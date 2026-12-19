@@ -203,13 +203,12 @@ fn a_docker_task_runs_with_limits_env_and_output() {
     let log = d.log();
     // The secret reaches the container through the environment only.
     assert!(!log.contains(SECRET), "{log}");
-    assert!(log.contains("--env MODE --env RUSTFLOW_ATTEMPT"), "{log}");
-    assert!(log.contains("env-names: MODE RUSTFLOW_ATTEMPT"), "{log}");
-    assert!(log.contains(" TOKEN"), "{log}");
-    // The worker's own PATH and HOME stay out of the container.
+    assert!(log.contains("--env-file "), "{log}");
     assert!(
-        !log.contains("--env PATH") && !log.contains("--env HOME"),
-        "{log}"
+        log.contains(
+            "env-names: MODE RUSTFLOW_ATTEMPT RUSTFLOW_RUN_ID RUSTFLOW_TASK_ID TOKEN RUSTFLOW_OUTPUT_FILE"
+        ),
+        "the worker's own PATH and HOME stay out of the container: {log}"
     );
     assert!(log.contains("--cpus 0.500 --memory 268435456b"), "{log}");
     assert!(log.contains("--label team=data"), "{log}");
@@ -237,7 +236,7 @@ fn a_timed_out_docker_task_is_removed() {
     );
     assert_eq!(o.status.code(), Some(1), "{}\n{logs}", text(&o.stderr));
     assert!(logs.contains("stopping container rf-"), "{logs}");
-    assert!(d.log().contains("rm -f rf-"), "{}", d.log());
+    assert!(d.log().contains("rm -f --time 0 rf-"), "{}", d.log());
 }
 
 const KUBE_TASK: &str = r#"
@@ -302,9 +301,12 @@ fn a_kubernetes_task_runs_as_a_pod_and_reports_its_output() {
     ] {
         assert!(pod.contains(needle), "pod lacks {needle}: {pod}");
     }
-    assert!(log.contains("--namespace etl create -f -"), "{log}");
     assert!(
-        log.contains("--namespace etl delete pod -l rustflow.dev/task-key="),
+        log.contains("--namespace etl --request-timeout=20s create -f -"),
+        "{log}"
+    );
+    assert!(
+        log.contains("--namespace etl --request-timeout=20s delete pod -l rustflow.dev/task-key="),
         "{log}"
     );
     // The secret is in the pod spec (sent on standard input), never in an
@@ -378,4 +380,56 @@ fn a_container_task_without_a_backend_fails_with_a_reason() {
         logs.contains("this runner has no container backend"),
         "{logs}"
     );
+}
+
+#[test]
+fn a_task_path_reaches_the_container_but_not_the_engine() {
+    let d = TempDir::new("rf120-path");
+    let docker = d.engine("fake-docker");
+    let pipeline = "version: 1\nname: c\ntasks:\n  t:\n    runtime: container\n    image: busybox\n    env:\n      PATH: /opt/app/bin:/usr/bin:/bin\n      DOCKER_HOST: tcp://elsewhere:2375\n    command: [sh, -c, 'echo \"path=$PATH host=$DOCKER_HOST\"']\n";
+    let (o, logs) = run(
+        &d,
+        pipeline,
+        &["--container-backend", "docker", "--container-cli", &docker],
+        "",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}\n{logs}\n{}",
+        text(&o.stderr),
+        d.log()
+    );
+    assert!(
+        logs.contains("path=/opt/app/bin:/usr/bin:/bin host=tcp://elsewhere:2375"),
+        "{logs}"
+    );
+    // Every engine call, `run` included, went to the configured tool.
+    assert!(
+        d.log().lines().any(|l| l.starts_with("run --name rf-")),
+        "{}",
+        d.log()
+    );
+}
+
+#[test]
+fn a_pod_deleted_while_running_fails_the_task() {
+    let d = TempDir::new("rf120-kube-gone");
+    let kubectl = d.engine("fake-kubectl");
+    let pipeline = "version: 1\nname: k\ntasks:\n  t:\n    runtime: container\n    image: busybox\n    timeout_seconds: 60\n    command: [sh, -c, 'sleep 1; rm -rf \"$FAKE_POD_DIR\"; sleep 30']\n";
+    let started = std::time::Instant::now();
+    let (o, logs) = run(
+        &d,
+        pipeline,
+        &[
+            "--container-backend",
+            "kubernetes",
+            "--container-cli",
+            &kubectl,
+        ],
+        "",
+    );
+    assert_eq!(o.status.code(), Some(1), "{}\n{logs}", text(&o.stderr));
+    assert!(logs.contains("was deleted before it finished"), "{logs}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
 }

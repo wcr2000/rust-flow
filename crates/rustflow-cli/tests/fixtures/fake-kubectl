@@ -22,6 +22,7 @@ with open(log, "a") as f:
 ns = "default"
 if args[:1] == ["--namespace"]:
     ns, args = args[1], args[2:]
+args = [a for a in args if not a.startswith("--request-timeout=")]
 
 
 def pod_dir(name):
@@ -38,7 +39,8 @@ if cmd == "create":
     os.makedirs(d, exist_ok=True)
     c = pod["spec"]["containers"][0]
     env = {e["name"]: e["value"] for e in c.get("env", [])}
-    env["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
+    env.setdefault("PATH", os.environ.get("PATH", "/usr/bin:/bin"))
+    env["FAKE_POD_DIR"] = d
     term = os.path.join(d, "termination-log")
     if env.get("RUSTFLOW_OUTPUT_FILE") == "/dev/termination-log":
         env["RUSTFLOW_OUTPUT_FILE"] = term

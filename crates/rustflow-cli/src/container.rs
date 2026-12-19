@@ -254,9 +254,12 @@ impl Engine<'_> {
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("cannot run {}: {e}", self.opts.cli))?;
-        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-            pipe.write_all(text.as_bytes())
-                .map_err(|e| format!("writing to {}: {e}", self.opts.cli))?;
+        if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take())
+            && let Err(e) = pipe.write_all(text.as_bytes())
+        {
+            drop(pipe);
+            let _ = child.wait();
+            return Err(format!("writing to {}: {e}", self.opts.cli));
         }
         let out = child
             .wait_with_output()
@@ -291,6 +294,52 @@ impl Engine<'_> {
 
     // ---- local engines (docker, podman) ----
 
+    /// `rm -f NAME`, without podman's default 10 s stop wait.
+    fn rm_args(&self, name: &str) -> Vec<String> {
+        let mut v = vec!["rm".to_owned(), "-f".to_owned()];
+        if self.opts.backend == Some(Backend::Podman) {
+            v.push("--time".to_owned());
+            v.push("0".to_owned());
+        }
+        v.push(name.to_owned());
+        v
+    }
+
+    /// Write the task's variables to a file only this user can read, in
+    /// the output directory's parent (the runner's private directory) or
+    /// the temporary directory. `None` when there are none.
+    fn write_env_file(&self, out_dir: Option<&Path>) -> Result<Option<PathBuf>, String> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        if self.task_env.is_empty() {
+            return Ok(None);
+        }
+        let mut text = String::new();
+        for (k, v) in &self.task_env {
+            if v.contains(['\n', '\r']) {
+                return Err(format!(
+                    "the value of {k} has a line break, which a container's environment file cannot hold"
+                ));
+            }
+            text.push_str(k);
+            text.push('=');
+            text.push_str(v);
+            text.push('\n');
+        }
+        let dir = out_dir
+            .and_then(Path::parent)
+            .map_or_else(std::env::temp_dir, Path::to_path_buf);
+        let path = dir.join(format!("{}.env", self.opts.name));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        f.write_all(text.as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        Ok(Some(path))
+    }
+
     fn run_local(&self) -> u8 {
         let o = self.opts;
         // A container left by an earlier attempt of this task (its runner
@@ -305,7 +354,7 @@ impl Engine<'_> {
             None,
         ) {
             for id in ids.split_whitespace() {
-                let _ = self.output_of(&["rm".into(), "-f".into(), id.to_owned()], None);
+                let _ = self.output_of(&self.rm_args(id), None);
             }
         }
         let out_dir = match self.output.as_deref().map(prepare_output_dir).transpose() {
@@ -336,15 +385,25 @@ impl Engine<'_> {
             args.push("--memory".into());
             args.push(format!("{b}b"));
         }
-        // Values reach the engine through its environment, not its
-        // arguments, so they never show in a process listing.
-        for k in self.task_env.keys() {
-            args.push("--env".into());
-            args.push(k.clone());
+        // Values go through a private file, never through the engine's
+        // arguments (a process listing) or its own environment (where a
+        // task's PATH or DOCKER_HOST would change the engine itself).
+        let env_file = match self.write_env_file(out_dir.as_deref()) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("rustflow container runner: {e}");
+                return RUNNER_FAILED;
+            }
+        };
+        if let Some(f) = &env_file {
+            args.push("--env-file".into());
+            args.push(f.display().to_string());
         }
         if let Some(dir) = &out_dir {
             args.push("--volume".into());
-            args.push(format!("{}:{OUTPUT_MOUNT}", dir.display()));
+            // `z` lets the container write on SELinux hosts; elsewhere it
+            // changes nothing.
+            args.push(format!("{}:{OUTPUT_MOUNT}:z", dir.display()));
             args.push("--env".into());
             args.push(format!("RUSTFLOW_OUTPUT_FILE={OUTPUT_MOUNT}/output.json"));
         }
@@ -353,14 +412,14 @@ impl Engine<'_> {
         args.push(o.image.clone());
         args.extend(o.command[1..].iter().cloned());
 
-        let mut cmd = self.cli(&args, &self.task_env);
+        let mut cmd = self.cli(&args, &BTreeMap::new());
         cmd.stdin(Stdio::null());
         let code = match cmd.spawn() {
             Ok(mut child) => {
                 let code = self.wait(&mut child);
                 if code.is_none() {
                     eprintln!("rustflow container runner: stopping container {}", o.name);
-                    let _ = self.output_of(&["rm".into(), "-f".into(), o.name.clone()], None);
+                    let _ = self.output_of(&self.rm_args(&o.name), None);
                     let _ = child.kill();
                     let _ = child.wait();
                 }
@@ -371,7 +430,10 @@ impl Engine<'_> {
                 Some(i32::from(RUNNER_FAILED))
             }
         };
-        let _ = self.output_of(&["rm".into(), "-f".into(), o.name.clone()], None);
+        if let Some(f) = &env_file {
+            let _ = std::fs::remove_file(f);
+        }
+        let _ = self.output_of(&self.rm_args(&o.name), None);
         if let (Some(dir), Some(host)) = (&out_dir, &self.output) {
             hand_back(&dir.join("output.json"), host);
             let _ = std::fs::remove_dir_all(dir);
@@ -383,6 +445,11 @@ impl Engine<'_> {
 
     fn kubectl(&self, args: &[&str]) -> Vec<String> {
         let mut v = vec!["--namespace".to_owned(), self.opts.namespace.clone()];
+        // A slow API server must not hold up a stop past the grace period;
+        // the log stream is the one call that runs long on purpose.
+        if args.first() != Some(&"logs") {
+            v.push("--request-timeout=20s".to_owned());
+        }
         v.extend(args.iter().map(|s| (*s).to_owned()));
         v
     }
@@ -405,6 +472,7 @@ impl Engine<'_> {
     fn run_pod(&self) -> u8 {
         let o = self.opts;
         let selector = format!("rustflow.dev/task-key={}", o.task_key);
+        // A pod of an earlier attempt is gone before this one starts.
         let _ = self.output_of(
             &self.kubectl(&[
                 "delete",
@@ -412,7 +480,9 @@ impl Engine<'_> {
                 "-l",
                 &selector,
                 "--ignore-not-found",
-                "--wait=false",
+                "--grace-period=5",
+                "--wait=true",
+                "--timeout=60s",
             ]),
             None,
         );
@@ -441,27 +511,56 @@ impl Engine<'_> {
     /// `None` if a stop signal came.
     fn follow_pod(&self) -> Option<i32> {
         let o = self.opts;
-        let started = Instant::now();
         let mut logs: Option<Child> = None;
+        let code = self.watch_pod(&mut logs);
+        if let Some(mut l) = logs {
+            if code.is_some() {
+                // Let the log stream reach its end.
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while Instant::now() < deadline && matches!(l.try_wait(), Ok(None)) {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            let _ = l.kill();
+            let _ = l.wait();
+        }
+        let _ = o;
+        code
+    }
+
+    fn watch_pod(&self, logs: &mut Option<Child>) -> Option<i32> {
+        let o = self.opts;
+        let mut last_ok = Instant::now();
+        let mut seen = false;
         let mut last_error = String::new();
         loop {
             if self.stopped() {
-                if let Some(mut l) = logs {
-                    let _ = l.kill();
-                    let _ = l.wait();
-                }
                 return None;
             }
             let state =
                 match self.output_of(&self.kubectl(&["get", "pod", &o.name, "-o", "json"]), None) {
-                    Ok(text) => PodState::read(&text),
+                    Ok(text) => {
+                        last_ok = Instant::now();
+                        seen = true;
+                        PodState::read(&text)
+                    }
                     Err(e) => {
+                        if seen && e.contains("NotFound") {
+                            eprintln!(
+                                "rustflow container runner: pod {} was deleted before it finished",
+                                o.name
+                            );
+                            return Some(i32::from(RUNNER_FAILED));
+                        }
                         if e != last_error {
                             eprintln!("rustflow container runner: {e}");
                             last_error = e;
                         }
-                        // A pod that cannot be read for a minute is gone.
-                        if started.elapsed() > Duration::from_secs(60) && logs.is_none() {
+                        if last_ok.elapsed() > Duration::from_secs(60) {
+                            eprintln!(
+                                "rustflow container runner: could not read pod {} for a minute",
+                                o.name
+                            );
                             return Some(i32::from(RUNNER_FAILED));
                         }
                         std::thread::sleep(POLL);
@@ -478,18 +577,9 @@ impl Engine<'_> {
                     &BTreeMap::new(),
                 );
                 cmd.stdin(Stdio::null());
-                logs = cmd.spawn().ok();
+                *logs = cmd.spawn().ok();
             }
             if let Some(code) = state.exit_code {
-                if let Some(mut l) = logs.take() {
-                    // Let the log stream reach its end.
-                    let deadline = Instant::now() + Duration::from_secs(10);
-                    while Instant::now() < deadline && matches!(l.try_wait(), Ok(None)) {
-                        std::thread::sleep(Duration::from_millis(50));
-                    }
-                    let _ = l.kill();
-                    let _ = l.wait();
-                }
                 if let (Some(host), Some(msg)) = (&self.output, &state.message)
                     && !msg.trim().is_empty()
                 {
@@ -665,19 +755,43 @@ fn exit_byte(code: i32) -> u8 {
 /// A directory next to `host` that a container user of any ID can write.
 fn prepare_output_dir(host: &Path) -> Result<PathBuf, String> {
     let dir = PathBuf::from(format!("{}.d", host.display()));
+    if dir.to_string_lossy().contains(':') {
+        return Err(format!(
+            "the output directory {} has a `:`, which a volume mount cannot hold",
+            dir.display()
+        ));
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777))
         .map_err(|e| format!("cannot open up {}: {e}", dir.display()))?;
     Ok(dir)
 }
 
-/// Copy the container's output file to where the runner reads it.
+/// Copy the container's output file to where the runner reads it: a
+/// regular file only (not a link), at most one byte over the output limit
+/// so the runner still reports an oversized output.
 fn hand_back(from: &Path, host: &Path) {
-    if let Ok(meta) = std::fs::symlink_metadata(from)
-        && meta.is_file()
-        && let Ok(bytes) = std::fs::read(from)
-    {
-        let _ = std::fs::write(host, bytes);
+    use std::io::Read as _;
+    let Ok(meta) = std::fs::symlink_metadata(from) else {
+        return; // the task reported no output
+    };
+    let result = (|| -> Result<(), String> {
+        if !meta.is_file() {
+            return Err("it is not a regular file".to_owned());
+        }
+        let f = std::fs::File::open(from).map_err(|e| e.to_string())?;
+        if !f.metadata().map_err(|e| e.to_string())?.is_file() {
+            return Err("it is not a regular file".to_owned());
+        }
+        let limit = u64::try_from(rustflow_core::MAX_OUTPUT_BYTES).unwrap_or(u64::MAX) + 1;
+        let mut bytes = Vec::new();
+        f.take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        std::fs::write(host, bytes).map_err(|e| e.to_string())
+    })();
+    if let Err(e) = result {
+        eprintln!("rustflow container runner: the container's output file was not taken: {e}");
     }
 }
 

@@ -326,7 +326,7 @@ pub struct ContainerSpec {
 }
 
 /// Parse a CPU quantity (`"2"`, `"0.5"`, `"250m"`) into thousandths of a
-/// core; `None` if malformed or outside 1m to 1000 cores (RF-120).
+/// core; `None` if malformed or outside 10m to 1000 cores (RF-120).
 pub fn parse_cpu(s: &str) -> Option<u64> {
     let millis = if let Some(m) = s.strip_suffix('m') {
         if m.is_empty() || !m.bytes().all(|b| b.is_ascii_digit()) {
@@ -350,11 +350,11 @@ pub fn parse_cpu(s: &str) -> Option<u64> {
         let f = format!("{frac:0<3}").parse::<u64>().ok()?;
         w.checked_mul(1000)?.checked_add(f)?
     };
-    (1..=1_000_000).contains(&millis).then_some(millis)
+    (10..=1_000_000).contains(&millis).then_some(millis)
 }
 
 /// Parse a memory quantity (`"512Mi"`, `"4Gi"`, `"1G"`, `"1048576"`) into
-/// bytes; `None` if malformed or outside 1 MiB to 16 TiB (RF-120).
+/// bytes; `None` if malformed or outside 6 MiB to 16 TiB (RF-120).
 pub fn parse_memory(s: &str) -> Option<u64> {
     const UNITS: &[(&str, u64)] = &[
         ("Ki", 1 << 10),
@@ -374,7 +374,7 @@ pub fn parse_memory(s: &str) -> Option<u64> {
         return None;
     }
     let bytes = digits.parse::<u64>().ok()?.checked_mul(factor)?;
-    ((1 << 20)..=(1 << 44)).contains(&bytes).then_some(bytes)
+    ((6 << 20)..=(1 << 44)).contains(&bytes).then_some(bytes)
 }
 
 /// Whether `s` is a valid label or node-selector key (RF-120): an optional
@@ -390,6 +390,9 @@ pub fn is_label_key(s: &str) -> bool {
             && p.len() <= 253
             && p.split('.').all(|part| {
                 !part.is_empty()
+                    && part.len() <= 63
+                    && !part.starts_with('-')
+                    && !part.ends_with('-')
                     && part
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
@@ -1477,13 +1480,13 @@ impl Decoder {
                         rf.get("cpu").copied(),
                         &join(&rp, "cpu"),
                         parse_cpu,
-                        "a CPU amount such as \"2\", \"0.5\" or \"500m\" (1m to 1000)",
+                        "a CPU amount such as \"2\", \"0.5\" or \"500m\" (10m to 1000)",
                     );
                     memory = self.quantity(
                         rf.get("memory").copied(),
                         &join(&rp, "memory"),
                         parse_memory,
-                        "a memory amount such as \"512Mi\" or \"4Gi\" (1Mi to 16Ti)",
+                        "a memory amount such as \"512Mi\" or \"4Gi\" (6Mi to 16Ti)",
                     );
                 }
                 other => self.wrong_type(&rp, "a mapping with `cpu` and `memory`", other),
@@ -1570,6 +1573,15 @@ impl Decoder {
             let p = join(path, key);
             if !is_label_key(key) {
                 self.push(K::InvalidValue, &p, format!("`{key}` is not a valid key"));
+                ok = false;
+                continue;
+            }
+            if key.starts_with("rustflow.") {
+                self.push(
+                    K::InvalidValue,
+                    &p,
+                    format!("`{key}`: keys starting with `rustflow.` are RustFlow's own"),
+                );
                 ok = false;
                 continue;
             }

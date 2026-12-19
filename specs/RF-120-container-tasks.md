@@ -18,14 +18,15 @@ Those run as containers on a local engine or as pods on Kubernetes.
 |---|---|---|---|---|
 | `runtime` | task | `process` or `container` | `process` | how the task runs |
 | `image` | task | image reference | required for `container` | image to run |
-| `resources.cpu` | task | `"2"`, `"0.5"`, `"500m"` (1m to 1000 cores) | none | CPU limit (also the Kubernetes request) |
-| `resources.memory` | task | `"512Mi"`, `"4Gi"`, `"1G"` (1Mi to 16Ti) | none | memory limit (also the Kubernetes request) |
+| `resources.cpu` | task | `"2"`, `"0.5"`, `"500m"` (10m to 1000 cores) | none | CPU limit (also the Kubernetes request) |
+| `resources.memory` | task | `"512Mi"`, `"4Gi"`, `"1G"` (6Mi to 16Ti) | none | memory limit (also the Kubernetes request) |
 | `node_selector` | task | mapping of label keys to values | none | Kubernetes node selector |
 | `labels` | task | mapping of label keys to values | none | labels on the container or pod |
 | `annotations` | task | mapping of keys to strings | none | Kubernetes pod annotations |
 
 `image`, `resources`, `node_selector`, `labels` and `annotations` are only
-accepted with `runtime: container`. `command` is the container's full
+accepted with `runtime: container`. Keys starting with `rustflow.` are
+RustFlow's own and refused. `command` is the container's full
 command: it replaces the image's entrypoint. `env`, placeholders (RF-111),
 `timeout_seconds`, retries, `pool` and everything else work as for any task.
 
@@ -66,7 +67,15 @@ worker's credentials for it (for example the service account of the worker's
 pod, or `KUBECONFIG`). Only these variables of the worker's environment reach
 the tool: `PATH`, `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DOCKER_HOST`,
 `DOCKER_CONFIG`, `DOCKER_CONTEXT`, `DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`,
-`CONTAINER_HOST`, `CONTAINERS_CONF`, `KUBECONFIG`.
+`CONTAINER_HOST`, `CONTAINERS_CONF`, `KUBECONFIG`,
+`KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` (in-cluster
+credentials), and `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` in either case.
+The task's own variables never reach the tool. kubectl calls other than the
+log stream use `--request-timeout=20s`.
+
+Local engines must run on the worker's host: the output directory is
+mounted from the worker's file system, so with a remote `DOCKER_HOST` (or a
+worker in a container using the host's socket) outputs are lost.
 
 ## Lifecycle
 
@@ -75,7 +84,8 @@ The runner starts a container runner process (the hidden
 
 1. removes any container or pod left by an earlier attempt of the same task
    instance (found by the label `rustflow.task-key` / `rustflow.dev/task-key`,
-   a hash of run and task ID), so two attempts never run at once;
+   a hash of run and task ID), and on Kubernetes waits up to 60 s for it to
+   be gone, so two attempts do not run at once;
 2. creates the container (`docker run` / `podman run`, named
    `rf-<attempt>-<key>`) or the pod (`kubectl create -f -`, restart policy
    `Never`, container `task`);
@@ -88,15 +98,17 @@ The runner starts a container runner process (the hidden
 A pod that cannot start (`ErrImagePull`, `ImagePullBackOff`,
 `InvalidImageName`, `CreateContainerConfigError`, `CreateContainerError`, or
 a failed pod with no container status, such as an eviction) fails the
-attempt with exit code 125 and the reason in its log. Runner failures (the
-tool cannot be run, the pod cannot be created) also exit with 125.
+attempt with exit code 125 and the reason in its log, and so does a pod
+deleted while it runs or one that cannot be read for a minute. Runner
+failures (the pod cannot be created) also exit with 125; a missing engine
+tool exits with 127.
 
 ### Cancel, timeout and stop
 
 The runner stops a container task as any process: SIGTERM, then SIGKILL
 after the grace period (RF-004). The container runner catches SIGTERM and
-removes the container (`rm -f`) or deletes the pod (5 s grace) before it
-exits with 143. If the container runner itself is killed, the container or
+removes the container (`rm -f`, with `--time 0` for podman) or deletes the
+pod (5 s grace) before it exits with 143. If the container runner itself is killed, the container or
 pod is removed by the next attempt of the task (step 1); until then it may
 keep running.
 
@@ -109,8 +121,10 @@ and a retry first removes the old container.
 Only the task's own `env` and the `RUSTFLOW_*` variables (RF-111, RF-117) go
 into the container; the worker's `PATH`, `HOME` and the like do not.
 
-- Local engines get each variable as `--env NAME` with its value in the
-  tool's environment, so values never appear in a process listing.
+- Local engines get them through `--env-file`, a file only the worker's
+  user can read, removed when the container ends; values never appear in a
+  process listing or in the tool's own environment. A value with a line
+  break cannot be passed this way and fails the attempt.
 - On Kubernetes, values are written into the pod spec, sent to `kubectl` on
   standard input. Anyone who can read pods in the namespace can read them;
   use a namespace only RustFlow and its operators can read, or keep secrets
@@ -120,9 +134,11 @@ into the container; the worker's `PATH`, `HOME` and the like do not.
 
 - Local engines: a directory next to the attempt's output file is mounted
   at `/rustflow-output` (writable by any user ID, inside the runner's
-  private directory), `RUSTFLOW_OUTPUT_FILE` is
+  private directory, with the SELinux `z` option), `RUSTFLOW_OUTPUT_FILE` is
   `/rustflow-output/output.json` inside the container, and the file is
-  copied back when the container ends.
+  copied back when the container ends (a regular file only, at most one
+  byte over the 64 KiB output limit so an oversized output is still
+  reported as such).
 - Kubernetes: `RUSTFLOW_OUTPUT_FILE` is `/dev/termination-log`, and the
   container's termination message becomes the output. Kubernetes keeps at
   most 4096 bytes of it, so outputs on Kubernetes are limited to 4 KiB; a

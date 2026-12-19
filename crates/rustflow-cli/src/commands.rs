@@ -190,11 +190,27 @@ const CONTAINER_CLI_ENV: &[&str] = &[
     "CONTAINER_HOST",
     "CONTAINERS_CONF",
     "KUBECONFIG",
+    "KUBERNETES_SERVICE_HOST",
+    "KUBERNETES_SERVICE_PORT",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
 ];
 
 fn container_config(args: Option<&ContainerArgs>) -> Option<ContainerConfig> {
     let args = args?;
-    let exe = std::env::current_exe().ok()?;
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!(
+                "warning: cannot locate the rustflow binary ({e}); container tasks will fail"
+            );
+            return None;
+        }
+    };
     Some(ContainerConfig {
         program: vec![exe.display().to_string(), crate::CONTAINER_RUN.to_owned()],
         backend: args.backend.as_str().to_owned(),
