@@ -101,7 +101,17 @@ Migration 4 adds `skipped` and `mapped` (RF-117) to the task state check and
 the migration rebuilds `run` and `task_instance`, keeping every row and its
 rowid, with foreign keys switched off for the migration (SQLite's documented
 procedure) and `PRAGMA foreign_key_check` run before commit. It also adds an
-index on `task_instance(state)`.
+index on `task_instance(state)`. Only references into the rebuilt tables
+(from `task_instance` and `attempt`) are checked; a broken one aborts the
+migration with the table and rowid named, and nothing is changed.
+
+The copy holds the database's write lock for as long as it takes (seconds
+per million task instances). While migrations run, a store waits up to ten
+minutes for the lock instead of the usual five seconds. **Stop every
+RustFlow process using the database (servers, workers, `rustflow run`)
+before starting a version that upgrades it to schema 4**, and take a
+backup first: older binaries refuse a version-4 database only when they
+open it, not while they are running.
 
 ## Errors
 

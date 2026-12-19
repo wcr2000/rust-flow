@@ -8,7 +8,7 @@ use rustflow_core::{RunState, TaskState, UnixMillis, aggregate_run};
 use rustflow_dag::{PipelineSpec, TriggerRule, load_pipeline, plan};
 use rustflow_storage::{
     Admission, AttemptRecord, CreatedRun, Finish, FinishOutcome, NewRun, NewTask, RunRecord, Store,
-    StoreError, TaskTransition, Trigger, WaitReason,
+    StoreError, TaskTransition, Trigger, WaitReason, base_task_id,
 };
 
 use crate::error::{Result, SchedulerError};
@@ -366,6 +366,7 @@ fn tick_run(
                         | TaskState::Ready
                         | TaskState::RetryWait
                         | TaskState::NeedsReview
+                        | TaskState::Mapped
                 )
             })
             .map(|(id, s)| (id.clone(), *s))
@@ -472,7 +473,7 @@ fn tick_run(
     let all: Vec<TaskState> = states
         .iter()
         .map(|(id, s)| {
-            if *s == TaskState::Failed && allowed_to_fail.iter().any(|a| a == id) {
+            if *s == TaskState::Failed && allowed_to_fail.iter().any(|a| a == base_task_id(id)) {
                 TaskState::Succeeded
             } else {
                 *s

@@ -25,6 +25,11 @@ pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 
 use migrations::MIGRATIONS;
 
+/// How long a write waits for another writer before failing as busy.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// The same while schema migrations run, which may copy whole tables.
+const MIGRATION_BUSY_TIMEOUT: Duration = Duration::from_secs(600);
+
 /// Result type for storage operations.
 pub type Result<T> = std::result::Result<T, StoreError>;
 
@@ -321,7 +326,7 @@ impl Store {
     /// newer RustFlow; the file is not changed in that case.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path)?;
-        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         // Refuse a newer file before anything (including the journal mode)
         // is written to it.
         check_not_too_new(read_schema_version(&conn)?)?;
@@ -360,6 +365,21 @@ impl Store {
     fn migrate(&mut self) -> Result<()> {
         // Check before creating anything, so a newer file is left untouched.
         let current = check_not_too_new(read_schema_version(&self.conn)?)?;
+        if current >= LATEST_SCHEMA_VERSION {
+            return Ok(());
+        }
+        // A migration that rebuilds tables holds the write lock for as long
+        // as the copy takes; wait for it (or let it wait for others) longer
+        // than the normal busy timeout, then restore that.
+        self.conn.busy_timeout(MIGRATION_BUSY_TIMEOUT)?;
+        let result = self.migrate_pending(current);
+        let restored = self.conn.busy_timeout(BUSY_TIMEOUT);
+        result?;
+        restored?;
+        Ok(())
+    }
+
+    fn migrate_pending(&mut self, current: u32) -> Result<()> {
         for m in MIGRATIONS.iter().filter(|m| m.version > current) {
             if m.rebuilds_tables {
                 // Takes effect only outside a transaction; restored below
