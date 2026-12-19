@@ -71,7 +71,15 @@ mkdir -p "$RESULTS"
 RESULTS="$(cd "$RESULTS" && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/rfbench.XXXXXX")"
 chmod 0777 "$WORK"
-trap 'rm -rf "$WORK"' EXIT
+cleanup() {
+  # Task containers write into the sink as their own user, so the host user may
+  # not be able to delete those files; fall back to a root container.
+  rm -rf "$WORK" 2>/dev/null || docker run --rm --user 0 --entrypoint /bin/rm \
+    -v "$WORK:/w" rustflow-bench/rustflow:dev -rf /w/. >/dev/null 2>&1 || true
+  rm -rf "$WORK" 2>/dev/null || true
+}
+trap cleanup EXIT
+FAILED=0
 
 TOKEN_FILE="$WORK/api-token"
 python3 -c 'import secrets; print(secrets.token_hex(32))' > "$TOKEN_FILE"
@@ -174,9 +182,6 @@ kind_up() {
       URL=http://127.0.0.1:18081 ;;
     airflow-k8s|airflow-multi)
       kubectl create namespace airflow --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-      kubectl -n airflow create configmap rfbench-sam-passwords \
-        --from-file=passwords.json="$BENCH/config/airflow/sam-passwords.json" \
-        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
       local extra=(); [[ "$e" == airflow-multi ]] && extra=(-f "$BENCH/config/airflow/kind/values-multi.yaml")
       helm upgrade --install airflow apache-airflow/airflow --version "$AIRFLOW_CHART_VERSION" \
         -n airflow -f "$BENCH/config/airflow/kind/values-kubernetes.yaml" "${extra[@]}" \
@@ -225,7 +230,7 @@ for ((r = 0; r < REPEATS; r++)); do
     e="${ENGINE_LIST[$(((k + r) % n))]}"   # rotate the order every repeat
     d="$RESULTS/$WORKLOAD/$e/repeat-$(printf %02d "$r")"
     mkdir -p "$d"
-    SINK="$WORK/sink"; rm -rf "$SINK"; mkdir -p "$SINK"; chmod 0777 "$SINK"
+    SINK="$WORK/sink-$r-$k"; mkdir -p "$SINK"; chmod 0777 "$SINK"   # fresh per repeat
     PIPES="$WORK/pipelines-gen"; rm -rf "$PIPES"
     PAR="$PARALLEL"
     engine_kind=airflow; [[ "$e" == rustflow* ]] && engine_kind=rustflow
@@ -271,6 +276,7 @@ for ((r = 0; r < REPEATS; r++)); do
 
     kill -INT "$SAMPLER" 2>/dev/null || true; wait "$SAMPLER" 2>/dev/null || true
     if [[ "$drv_rc" != 0 ]]; then
+      FAILED=1
       log "driver exited $drv_rc; container logs in $d/diag.log"
       if [[ "$PROFILE" == single-host ]]; then
         for c in $(docker ps -a --format '{{.Names}}' | grep '^rfbench-'); do
@@ -285,7 +291,7 @@ for ((r = 0; r < REPEATS; r++)); do
       version=3.1.7; [[ "$engine_kind" == rustflow ]] && version="$COMMIT"
       python3 "$HERE/summarize.py" --results "$d" --sink "$d" --engine-version "$version" \
         --commit "$COMMIT" --profile "$PROFILE/$e" --samples "$d/samples.csv" --status "$STATUS" \
-        | tee "$d/summary.log" || log "summarize failed for $d"
+        | tee "$d/summary.log" || { FAILED=1; log "summarize failed for $d"; }
     fi
     echo "{\"driver_exit\": $drv_rc, \"ready_at_ms\": $t_ready}" > "$d/exit.json"
     if [[ "$PROFILE" == kind ]]; then kind_down "$e"; else sh_down "$e"; fi
@@ -293,3 +299,4 @@ for ((r = 0; r < REPEATS; r++)); do
 done
 [[ "$PROFILE" == kind ]] && kind delete cluster --name rfbench >/dev/null 2>&1 || true
 log "results in $RESULTS"
+exit "$FAILED"

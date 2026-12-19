@@ -19,13 +19,10 @@ x-airflow: &airflow
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__API_AUTH__JWT_SECRET: rustflow-bench-only-jwt-secret-not-for-production
     AIRFLOW__API__SECRET_KEY: rustflow-bench-only-secret-key
-    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
-    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/bench/sam-passwords.json
     BENCH_ENGINE_LABEL: ${BENCH_ENGINE_LABEL:-airflow-local}
     BENCH_SINK: /bench/sink
   volumes:
     - ${BENCH_SINK_HOST:?set BENCH_SINK_HOST}:/bench/sink
-    - ./sam-passwords.json:/opt/bench/sam-passwords.json:ro
   depends_on: &airflow-deps
     postgres:
       condition: service_healthy

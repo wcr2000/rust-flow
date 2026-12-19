@@ -20,8 +20,7 @@ config:
     load_examples: "False"
     dags_are_paused_at_creation: "True"
     parallelism: "32"
-    simple_auth_manager_users: "admin:admin"
-    simple_auth_manager_passwords_file: /opt/bench/sam/passwords.json
+    # login admin/admin comes from the image (writable passwords file)
 env:
   - name: BENCH_ENGINE_LABEL
     value: airflow-k8s
@@ -49,14 +48,6 @@ scheduler:
   extraVolumeMounts:
     - name: bench-sink
       mountPath: /bench/sink
-apiServer:
-  extraVolumes:
-    - name: sam
-      configMap: {name: rfbench-sam-passwords}
-  extraVolumeMounts:
-    - name: sam
-      mountPath: /opt/bench/sam
-      readOnly: true
 triggerer:
   enabled: false
 statsd:

@@ -64,10 +64,15 @@ fn parse(argv: &[String]) -> Result<Args, String> {
         seed: "rf-bench-1".into(),
         ..Args::default()
     };
-    let (mut engine, mut pipeline, mut task, mut duration, mut sink) = (None, None, None, None, None);
+    let (mut engine, mut pipeline, mut task, mut duration, mut sink) =
+        (None, None, None, None, None);
     let mut it = argv.iter();
     while let Some(k) = it.next() {
-        let mut val = || it.next().cloned().ok_or_else(|| format!("{k} needs a value"));
+        let mut val = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{k} needs a value"))
+        };
         match k.as_str() {
             "--engine" => engine = Some(val()?),
             "--pipeline" => pipeline = Some(val()?),
@@ -173,7 +178,13 @@ fn json_str(s: &str) -> String {
 fn run(a: &Args, start_ns: u128) -> Result<String, (u8, String)> {
     let io = |e: std::io::Error| (3u8, format!("i/o error: {e}"));
     if a.flaky && call_number(&a.sink, &a.pipeline, &a.task).map_err(io)? % 2 == 0 {
-        return Err((1, format!("deliberate first-attempt failure for {}.{}", a.pipeline, a.task)));
+        return Err((
+            1,
+            format!(
+                "deliberate first-attempt failure for {}.{}",
+                a.pipeline, a.task
+            ),
+        ));
     }
     if a.fail_every > 0
         && call_number(&a.sink, &a.pipeline, &a.task).map_err(io)? % a.fail_every
@@ -181,7 +192,10 @@ fn run(a: &Args, start_ns: u128) -> Result<String, (u8, String)> {
     {
         return Err((
             1,
-            format!("deliberate failure (every {}th run) for {}.{}", a.fail_every, a.pipeline, a.task),
+            format!(
+                "deliberate failure (every {}th run) for {}.{}",
+                a.fail_every, a.pipeline, a.task
+            ),
         ));
     }
     let d = Duration::from_secs_f64(a.duration);
@@ -192,7 +206,11 @@ fn run(a: &Args, start_ns: u128) -> Result<String, (u8, String)> {
     }
     let hash = result_hash(&a.pipeline, &a.task, a.item.as_deref(), &a.seed);
     let end_ns = now_ns();
-    let item = a.item.as_deref().map(json_str).unwrap_or_else(|| "null".into());
+    let item = a
+        .item
+        .as_deref()
+        .map(json_str)
+        .unwrap_or_else(|| "null".into());
     let line = format!(
         "{{\"engine\": {}, \"item\": {item}, \"pid\": {}, \"pipeline\": {}, \"result_hash\": {}, \"task_id\": {}, \"user_end_ns\": {end_ns}, \"user_start_ns\": {start_ns}}}",
         json_str(&a.engine),
@@ -202,7 +220,10 @@ fn run(a: &Args, start_ns: u128) -> Result<String, (u8, String)> {
         json_str(&a.task),
     );
     append_effect(&a.sink.join("effects.jsonl"), &line).map_err(io)?;
-    Ok(format!("{{\"result_hash\": {}, \"count\": 1}}", json_str(&hash)))
+    Ok(format!(
+        "{{\"result_hash\": {}, \"count\": 1}}",
+        json_str(&hash)
+    ))
 }
 
 fn main() -> ExitCode {
@@ -232,10 +253,19 @@ mod tests {
     use super::*;
 
     fn args(extra: &[&str], sink: &Path) -> Args {
-        let mut v: Vec<String> = ["--engine", "e", "--pipeline", "p", "--task", "t", "--duration", "0"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let mut v: Vec<String> = [
+            "--engine",
+            "e",
+            "--pipeline",
+            "p",
+            "--task",
+            "t",
+            "--duration",
+            "0",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         v.push("--sink".into());
         v.push(sink.display().to_string());
         v.extend(extra.iter().map(|s| s.to_string()));
@@ -254,7 +284,10 @@ mod tests {
         // Same vector as benchmarks/tests/test_bench.py.
         assert_eq!(fnv1a64(b""), 0xcbf2_9ce4_8422_2325);
         assert_eq!(fnv1a64(b"a"), 0xaf63_dc4c_8601_ec8c);
-        assert_eq!(result_hash("p", "t", None, "s"), format!("{:016x}", fnv1a64(b"s|p|t|")));
+        assert_eq!(
+            result_hash("p", "t", None, "s"),
+            format!("{:016x}", fnv1a64(b"s|p|t|"))
+        );
     }
 
     #[test]
@@ -291,10 +324,19 @@ mod tests {
         assert!(parse(&["--engine".into()]).is_err());
         assert!(parse(&[]).is_err());
         let d = tmp("usage");
-        let mut v: Vec<String> = ["--engine", "e", "--pipeline", "p", "--task", "t", "--duration", "-1"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let mut v: Vec<String> = [
+            "--engine",
+            "e",
+            "--pipeline",
+            "p",
+            "--task",
+            "t",
+            "--duration",
+            "-1",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         v.extend(["--sink".to_string(), d.display().to_string()]);
         assert!(parse(&v).is_err());
     }
