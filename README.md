@@ -60,6 +60,7 @@ the design.
 - [Deployment files](deploy/README.md)
 - [Trying RustFlow next to Airflow](docs/trial/side-by-side.md)
 - Behaviour specifications per feature: [`specs/`](specs/)
+- [Changelog](CHANGELOG.md)
 
 ## Pipeline format
 

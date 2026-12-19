@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to RustFlow are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0,
+a minor version may change the pipeline format, the API or the store.
+
+## [Unreleased]
+
+## [0.1.0] - not released yet
+
+First pilot release. Draft notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+
+### Pipelines
+
+- YAML pipeline format, schema version 1: tasks as argv commands,
+  dependencies, timeouts, retries with backoff, `idempotent`, environment
+  values and `from_env` secrets, with precise validation diagnostics
+  (RF-001, RF-002, RF-005; #9, #18).
+- Cron schedules with IANA time zones, a DST policy, catchup, pause and
+  resume; manual runs with idempotency keys (RF-006; #19).
+- Task outputs passed between tasks as JSON, typed run parameters and
+  `${...}` placeholders (RF-111, RF-119; #39).
+- Trigger rules, a `skipped` state and tasks allowed to fail (RF-112; #38).
+- Run and task concurrency limits and pipeline-level `defaults`
+  (RF-115; #37).
+- Dynamic task mapping over an upstream task's output (RF-117; #40).
+- Runs started when another pipeline updates a dataset (RF-121; #42).
+- Tasks in containers (Docker, Podman) or Kubernetes pods (RF-120; #44).
+
+### Running
+
+- SQLite store with fenced claims and durable runs (RF-003; #10).
+- Local process executor: no shell, clean environment, timeouts, cancel,
+  process-group kill, output cap (RF-004; #11).
+- Standing workers with pools and draining, and the `rustflow-task` crate for
+  tasks written in Rust (RF-113; #43).
+- PostgreSQL store for `serve` and workers on many hosts, selected with
+  `RUSTFLOW_DATABASE_URL` (RF-101; #46).
+- Scheduler failover between `serve` processes through a lease in the store
+  (RF-130; #47).
+- `rustflow db status` and `rustflow db upgrade` (RF-132; #49).
+
+### Interfaces
+
+- CLI: `validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`,
+  `export`, `prune-logs`, `prune-history`, `db` (RF-007; #20).
+- Versioned HTTP API with bearer-token auth, loopback-only by default
+  (RF-007; #20).
+- Stored task logs with best-effort redaction and retention, run export,
+  graph endpoints and a dashboard at `/ui/` (RF-008; #21).
+- Run history retention (RF-118; #41).
+- Prometheus `/metrics`, liveness and readiness checks, JSON logs with
+  `RUSTFLOW_LOG_FORMAT=json` (RF-131; #48).
+
+### Deployment and documentation
+
+- TLS ends at a reverse proxy or ingress (ADR-008; #48).
+- Container image, Kubernetes manifests, systemd units and a side-by-side
+  trial kit for running next to Airflow (RF-140; #50).
+- Getting started guide, pipeline YAML reference, operations guide and
+  example pipelines (RF-150; #51).
+- Benchmark tooling against Airflow; no results published yet (#35).
+- Release binaries built in CI as workflow artifacts (this release).
+
+[Unreleased]: https://github.com/ferrunox/rustflow/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/ferrunox/rustflow/releases/tag/v0.1.0
