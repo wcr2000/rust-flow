@@ -522,6 +522,20 @@ impl Store {
     }
 
     fn migrate_postgres(&mut self) -> Result<()> {
+        // Like SQLite's longer busy timeout while migrating: a migration may
+        // copy tables, and others wait for its lock meanwhile.
+        self.conn
+            .execute_batch("SET lock_timeout = '600s'; SET statement_timeout = '600s'")?;
+        let result = self.migrate_postgres_pending();
+        let restored = self
+            .conn
+            .execute_batch("RESET lock_timeout; RESET statement_timeout");
+        result?;
+        restored?;
+        Ok(())
+    }
+
+    fn migrate_postgres_pending(&mut self) -> Result<()> {
         for m in pg_schema::PG_MIGRATIONS {
             let tx = self
                 .conn
@@ -1082,7 +1096,12 @@ impl Store {
         fence: i64,
         lease_until: UnixMillis,
     ) -> Result<bool> {
-        let n = self.conn.execute(
+        // Under the write lock, like every write that races with lease
+        // expiry: on PostgreSQL a plain UPDATE would not wait for it.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let n = tx.execute(
             "UPDATE attempt SET lease_expires_at = ?3
              WHERE attempt_id = ?1 AND fence = ?2 AND state = 'running'
                AND fence = (SELECT t.fence FROM task_instance t
@@ -1090,6 +1109,7 @@ impl Store {
                               AND t.state = 'running')",
             params![attempt_id, fence, lease_until.0],
         )?;
+        tx.commit()?;
         Ok(n == 1)
     }
 

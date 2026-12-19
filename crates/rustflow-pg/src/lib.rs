@@ -215,6 +215,20 @@ impl From<io::Error> for Error {
     }
 }
 
+/// A socket read or write that takes longer fails and breaks the
+/// connection, so a silently dropped network cannot block a process for
+/// ever. Longer than [`STATEMENT_TIMEOUT`], so a slow statement fails on
+/// the server first.
+pub const IO_TIMEOUT: Duration = Duration::from_secs(330);
+/// Server setting: the longest one statement may run.
+pub const STATEMENT_TIMEOUT: &str = "300s";
+/// Server setting: the longest a statement waits for a lock (for RustFlow,
+/// the write lock). Like SQLite's busy timeout, but longer.
+pub const LOCK_TIMEOUT: &str = "60s";
+/// Server setting: a transaction left idle this long is ended by the
+/// server, releasing its locks (for example if this process stalls).
+pub const IDLE_IN_TRANSACTION_TIMEOUT: &str = "60s";
+
 /// Where and how to connect.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Config {
@@ -282,12 +296,19 @@ impl Config {
             .strip_prefix("postgres://")
             .or_else(|| url.strip_prefix("postgresql://"))
             .ok_or_else(|| Error::Config("expected postgres://".to_owned()))?;
-        let (main, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let (authority, dbname) = main.split_once('/').unwrap_or((main, ""));
-        let (userinfo, hostport) = match authority.rsplit_once('@') {
-            Some((u, h)) => (Some(u), h),
-            None => (None, authority),
+        // The user part ends at the last `@` before the first `?` that
+        // follows an `@`: a password with an unescaped `/` or `?` stays in
+        // it, and an `@` in a query value does not end it.
+        let first_at = rest.find('@');
+        let limit = first_at
+            .and_then(|a| rest[a..].find('?').map(|q| a + q))
+            .unwrap_or(rest.len());
+        let (userinfo, after) = match rest[..limit].rfind('@') {
+            Some(at) => (Some(&rest[..at]), &rest[at + 1..]),
+            None => (None, rest),
         };
+        let (main, query) = after.split_once('?').unwrap_or((after, ""));
+        let (hostport, dbname) = main.split_once('/').unwrap_or((main, ""));
         let (user, password) = match userinfo {
             Some(u) => match u.split_once(':') {
                 Some((n, p)) => (percent_decode(n)?, Some(percent_decode(p)?)),
@@ -309,7 +330,7 @@ impl Config {
         let port = match port {
             Some(p) if !p.is_empty() => p
                 .parse()
-                .map_err(|_| Error::Config(format!("bad port `{p}`")))?,
+                .map_err(|_| Error::Config("the port is not a number".to_owned()))?,
             _ => 5432,
         };
         let mut cfg = Self {
@@ -328,11 +349,12 @@ impl Config {
             match k {
                 "sslmode" => match v.as_str() {
                     "disable" | "allow" | "prefer" => {}
-                    other => {
+                    "require" | "verify-ca" | "verify-full" => {
                         return Err(Error::Config(format!(
-                            "sslmode={other} needs TLS, which this client does not do yet"
+                            "sslmode={v} needs TLS, which this client does not do yet"
                         )));
                     }
+                    _ => return Err(Error::Config("unknown sslmode".to_owned())),
                 },
                 "host" => host = v,
                 "application_name" => cfg.application_name = v,
@@ -340,14 +362,29 @@ impl Config {
                 "connect_timeout" => {
                     let secs: u64 = v
                         .parse()
-                        .map_err(|_| Error::Config(format!("bad connect_timeout `{v}`")))?;
+                        .map_err(|_| Error::Config("connect_timeout is not a number".to_owned()))?;
                     cfg.connect_timeout = Duration::from_secs(secs.max(1));
                 }
-                other => return Err(Error::Config(format!("unknown option `{other}`"))),
+                other if other.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => {
+                    return Err(Error::Config(format!("unknown option `{other}`")));
+                }
+                _ => return Err(Error::Config("unknown option".to_owned())),
             }
         }
         if host.is_empty() {
             host = "localhost".to_owned();
+        }
+        // A NUL would end a startup value early or add another setting.
+        let fields = [
+            Some(&cfg.user),
+            cfg.password.as_ref(),
+            Some(&cfg.dbname),
+            Some(&cfg.application_name),
+            cfg.options.as_ref(),
+            Some(&host),
+        ];
+        if fields.into_iter().flatten().any(|f| f.contains('\0')) {
+            return Err(Error::Config("the address contains a NUL byte".to_owned()));
         }
         if cfg.user.is_empty() {
             return Err(Error::Config("a user is required".to_owned()));
@@ -359,6 +396,10 @@ impl Config {
         Ok(cfg)
     }
 }
+
+/// The largest message accepted from the server (RustFlow's rows are far
+/// smaller); a larger length is treated as a broken connection.
+const MAX_MESSAGE: usize = 64 << 20;
 
 trait Stream: Read + Write + Send {}
 impl<T: Read + Write + Send> Stream for T {}
@@ -475,7 +516,10 @@ impl Client {
     pub fn connect(cfg: &Config) -> Result<Self, Error> {
         let stream: Box<dyn Stream> = if cfg.host.starts_with('/') {
             let path = format!("{}/.s.PGSQL.{}", cfg.host, cfg.port);
-            Box::new(UnixStream::connect(&path).map_err(|e| Error::Io(format!("{path}: {e}")))?)
+            let s = UnixStream::connect(&path).map_err(|e| Error::Io(format!("{path}: {e}")))?;
+            s.set_read_timeout(Some(IO_TIMEOUT))?;
+            s.set_write_timeout(Some(IO_TIMEOUT))?;
+            Box::new(s)
         } else {
             let addrs: Vec<_> = (cfg.host.as_str(), cfg.port)
                 .to_socket_addrs()
@@ -501,6 +545,8 @@ impl Client {
                 ))
             })?;
             s.set_nodelay(true)?;
+            s.set_read_timeout(Some(IO_TIMEOUT))?;
+            s.set_write_timeout(Some(IO_TIMEOUT))?;
             Box::new(s)
         };
         // Reader and writer share one socket through a duplicated handle.
@@ -534,7 +580,7 @@ impl Client {
         let len = i32::from_be_bytes([head[1], head[2], head[3], head[4]]);
         let len = usize::try_from(len)
             .ok()
-            .filter(|n| *n >= 4 && *n <= 1 << 30)
+            .filter(|n| *n >= 4 && *n <= MAX_MESSAGE)
             .ok_or_else(|| Error::Protocol(format!("bad message length {len}")))?;
         let mut body = vec![0u8; len - 4];
         self.reader.read_exact(&mut body)?;
@@ -550,6 +596,17 @@ impl Client {
             ("application_name", cfg.application_name.as_str()),
             ("client_encoding", "UTF8"),
             ("DateStyle", "ISO"),
+            ("bytea_output", "hex"),
+            ("default_transaction_isolation", "read committed"),
+            ("statement_timeout", STATEMENT_TIMEOUT),
+            ("lock_timeout", LOCK_TIMEOUT),
+            (
+                "idle_in_transaction_session_timeout",
+                IDLE_IN_TRANSACTION_TIMEOUT,
+            ),
+            ("tcp_keepalives_idle", "30"),
+            ("tcp_keepalives_interval", "10"),
+            ("tcp_keepalives_count", "3"),
         ] {
             put_cstr(&mut body, k);
             put_cstr(&mut body, v);
@@ -564,14 +621,32 @@ impl Client {
         self.writer.write_all(&body)?;
         self.flush()?;
         let mut scram: Option<Scram> = None;
+        let mut scram_verified = false;
         loop {
             let (kind, body) = self.recv()?;
             match kind {
                 b'R' => {
                     let mut b = Body { b: &body };
                     match b.i32()? {
-                        0 => {}
+                        0 => {
+                            // After SCRAM starts, only the server's verified
+                            // signature proves it knows the password.
+                            if scram.is_some() && !scram_verified {
+                                return Err(Error::Auth(
+                                    "the server skipped SCRAM verification".to_owned(),
+                                ));
+                            }
+                        }
                         3 => {
+                            // Without TLS a plain-text password could be read
+                            // on the way; only send it over a local socket.
+                            if !cfg.host.starts_with('/') {
+                                return Err(Error::Auth(
+                                    "the server asks for the password in plain text; configure \
+                                     scram-sha-256 authentication for this user"
+                                        .to_owned(),
+                                ));
+                            }
                             let pw = cfg.password.as_deref().ok_or_else(|| {
                                 Error::Auth("the server wants a password".to_owned())
                             })?;
@@ -639,6 +714,7 @@ impl Client {
                             let server_final = std::str::from_utf8(b.b)
                                 .map_err(|_| Error::Protocol("SASL is not UTF-8".to_owned()))?;
                             s.verify(server_final)?;
+                            scram_verified = true;
                         }
                         other => {
                             return Err(Error::Auth(format!(
@@ -708,6 +784,9 @@ impl Client {
                 b'Z' => {
                     self.status = body.first().copied().unwrap_or(b'I');
                     return err.map_or(Ok(()), Err);
+                }
+                b'G' | b'H' | b'W' => {
+                    return Err(Error::Protocol("COPY is not supported".to_owned()));
                 }
                 _ => {}
             }
@@ -911,14 +990,14 @@ impl Scram {
         let (Some(r), Some(s), Some(i)) = (r, s, i) else {
             return Err(Error::Auth("malformed SCRAM challenge".to_owned()));
         };
-        if !r.starts_with(&self.nonce) {
+        if !r.starts_with(&self.nonce) || r.len() <= self.nonce.len() {
             return Err(Error::Auth("SCRAM nonce mismatch".to_owned()));
         }
         let salt = crypto::base64_decode(s).ok_or_else(|| Error::Auth("bad SCRAM salt".into()))?;
         let iterations: u32 = i
             .parse()
             .ok()
-            .filter(|n| (1..=10_000_000).contains(n))
+            .filter(|n| (1..=1_000_000).contains(n))
             .ok_or_else(|| Error::Auth("bad SCRAM iteration count".to_owned()))?;
         let salted = crypto::pbkdf2_sha256(self.password.as_bytes(), &salt, iterations);
         let client_key = crypto::hmac_sha256(&salted, b"Client Key");
@@ -981,7 +1060,26 @@ mod tests {
 
         let c = Config::parse("postgres://rf@db/x?options=-c%20search_path%3Drf").unwrap();
         assert_eq!(c.options.as_deref(), Some("-c search_path=rf"));
+        // A password with an unescaped `/` or `?` stays the password and is
+        // never repeated in an error.
+        let c = Config::parse("postgres://u:s3cr3t/x@db/rf").unwrap();
+        assert_eq!(
+            (c.password.as_deref(), c.host.as_str(), c.dbname.as_str()),
+            (Some("s3cr3t/x"), "db", "rf")
+        );
+        let c = Config::parse("postgres://u:123?abc@db/rf").unwrap();
+        assert_eq!(c.password.as_deref(), Some("123?abc"));
         for bad in [
+            "postgres://u:s3cr3t@db:s3cr3t/rf",
+            "postgres://u:pw@db/rf?s3cr3t",
+            "postgres://u:pw@db/rf?sslmode=s3cr3t",
+            "postgres://u:pw@db/rf?connect_timeout=s3cr3t",
+        ] {
+            let e = Config::parse(bad).unwrap_err().to_string();
+            assert!(!e.contains("s3cr3t"), "{bad}: {e}");
+        }
+        for bad in [
+            "postgres://u:pw%00x@db/rf",
             "mysql://x",
             "postgres://db/x",
             "postgres://u@db:x/y",

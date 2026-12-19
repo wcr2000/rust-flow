@@ -1289,6 +1289,12 @@ impl Runner {
         for (name, value) in &task.env {
             let resolved = match value {
                 EnvValue::Literal(v) => render(v, values)?,
+                EnvValue::FromEnv(source) if source == "RUSTFLOW_DATABASE_URL" => {
+                    return Err(format!(
+                        "task variable {name} asks for RUSTFLOW_DATABASE_URL, the store's \
+                         address, which is never passed to tasks; the task was not started"
+                    ));
+                }
                 EnvValue::FromEnv(source) => (self.config.env_lookup)(source).ok_or_else(|| {
                     format!(
                         "environment variable {source} (for task variable {name}) is not set \

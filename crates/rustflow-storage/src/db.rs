@@ -12,10 +12,12 @@
 use std::cell::RefCell;
 use std::fmt;
 
-/// Lock that serializes writing transactions on PostgreSQL, like SQLite's
-/// single writer, so the store's compare-and-set logic behaves the same on
-/// both engines. An arbitrary constant ("RFLW").
-const PG_WRITE_LOCK: i64 = 0x5246_4c57;
+/// Takes the lock that serializes writing transactions on PostgreSQL, like
+/// SQLite's single writer, so the store's compare-and-set logic behaves the
+/// same on both engines. The key is a constant ("RFLW") and the schema, so
+/// RustFlow stores in different schemas of one database do not wait for
+/// each other.
+const PG_WRITE_LOCK: &str = "SELECT pg_advisory_xact_lock(1380338775, hashtext(current_schema()))";
 
 /// A database error.
 #[derive(Debug)]
@@ -252,6 +254,9 @@ fn to_pg(p: &Param) -> rustflow_pg::Value {
         Param::Null(Kind::Blob) => V::Null(oid::BYTEA),
         Param::Int(n) => V::Int(*n),
         Param::Real(x) => V::Float(*x),
+        // PostgreSQL text cannot hold NUL; SQLite can. Store U+FFFD
+        // instead, as for other bytes that are not text.
+        Param::Text(s) if s.contains('\0') => V::Text(s.replace('\0', "\u{fffd}")),
         Param::Text(s) => V::Text(s.clone()),
         Param::Blob(b) => V::Bytes(b.clone()),
     }
@@ -260,43 +265,105 @@ fn to_pg(p: &Param) -> rustflow_pg::Value {
 /// Rewrite SQLite-flavored SQL for PostgreSQL: `?N` becomes `$N`, a bare
 /// `?` the next number (as SQLite numbers it), `instr(` becomes `strpos(`,
 /// `char(10)` becomes `chr(10)`, and `INDEXED BY name` (a SQLite planner
-/// hint) is dropped.
+/// hint) is dropped. String literals, quoted identifiers and comments are
+/// copied unchanged. A placeholder number too large to read is left as
+/// written, so PostgreSQL rejects the statement.
 pub(crate) fn pg_sql(sql: &str) -> String {
+    let b = sql.as_bytes();
     let mut out = String::with_capacity(sql.len() + 8);
-    let mut chars = sql.chars().peekable();
-    let mut in_str = false;
     let mut highest = 0u32;
-    while let Some(c) = chars.next() {
-        if c == '\'' {
-            in_str = !in_str;
-            out.push(c);
-        } else if c == '?' && !in_str {
-            let mut digits = String::new();
-            while let Some(d) = chars.peek().copied().filter(char::is_ascii_digit) {
-                digits.push(d);
-                chars.next();
+    let mut i = 0;
+    // Copy `sql[from..to]` unchanged.
+    let copy = |out: &mut String, from: usize, to: usize| out.push_str(&sql[from..to]);
+    while i < b.len() {
+        match b[i] {
+            q @ (b'\'' | b'"') => {
+                let mut j = i + 1;
+                while j < b.len() {
+                    if b[j] == q {
+                        if b.get(j + 1) == Some(&q) {
+                            j += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    j += 1;
+                }
+                let to = (j + 1).min(b.len());
+                copy(&mut out, i, to);
+                i = to;
             }
-            let n = if digits.is_empty() {
-                highest + 1
-            } else {
-                digits.parse().unwrap_or(0)
-            };
-            highest = highest.max(n);
-            out.push('$');
-            out.push_str(&n.to_string());
-        } else {
-            out.push(c);
+            b'-' if b.get(i + 1) == Some(&b'-') => {
+                let to = sql[i..].find('\n').map_or(b.len(), |n| i + n);
+                copy(&mut out, i, to);
+                i = to;
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                let to = sql[i + 2..].find("*/").map_or(b.len(), |n| i + 2 + n + 2);
+                copy(&mut out, i, to);
+                i = to;
+            }
+            b'?' => {
+                let digits_end = sql[i + 1..]
+                    .find(|c: char| !c.is_ascii_digit())
+                    .map_or(b.len(), |n| i + 1 + n);
+                let digits = &sql[i + 1..digits_end];
+                let n = if digits.is_empty() {
+                    Some(highest + 1)
+                } else {
+                    digits.parse::<u32>().ok()
+                };
+                match n {
+                    Some(n) => {
+                        highest = highest.max(n);
+                        out.push('$');
+                        out.push_str(&n.to_string());
+                    }
+                    None => copy(&mut out, i, digits_end),
+                }
+                i = digits_end;
+            }
+            c if c.is_ascii_alphabetic() || c == b'_' => {
+                let word_end = sql[i..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .map_or(b.len(), |n| i + n);
+                let word = &sql[i..word_end];
+                let rest = &sql[word_end..];
+                if word.eq_ignore_ascii_case("instr") && rest.starts_with('(') {
+                    out.push_str("strpos");
+                    i = word_end;
+                } else if word.eq_ignore_ascii_case("char") && rest.starts_with("(10)") {
+                    out.push_str("chr(10)");
+                    i = word_end + "(10)".len();
+                } else if word.eq_ignore_ascii_case("indexed") {
+                    // INDEXED BY name: drop the hint and its name.
+                    let after = rest.trim_start();
+                    let by = after.get(..2).is_some_and(|w| w.eq_ignore_ascii_case("by"))
+                        && after[2..].starts_with(char::is_whitespace);
+                    if by {
+                        let name = after[2..].trim_start();
+                        let name_len = name
+                            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                            .unwrap_or(name.len());
+                        i = sql.len() - name.len() + name_len;
+                        while out.ends_with(char::is_whitespace) {
+                            out.pop();
+                        }
+                    } else {
+                        copy(&mut out, i, word_end);
+                        i = word_end;
+                    }
+                } else {
+                    copy(&mut out, i, word_end);
+                    i = word_end;
+                }
+            }
+            _ => {
+                let len = sql[i..].chars().next().map_or(1, char::len_utf8);
+                copy(&mut out, i, i + len);
+                i += len;
+            }
         }
-    }
-    let mut out = out
-        .replace("instr(", "strpos(")
-        .replace("char(10)", "chr(10)");
-    while let Some(at) = out.find(" INDEXED BY ") {
-        let rest = &out[at + " INDEXED BY ".len()..];
-        let name_len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(rest.len());
-        out.replace_range(at..at + " INDEXED BY ".len() + name_len, "");
     }
     out
 }
@@ -551,7 +618,18 @@ impl Conn {
                     )))
                 };
             }
-            let result = pg.client().and_then(|c| Ok(c.batch(sql)?));
+            let result = pg.client().and_then(|c| {
+                // PostgreSQL answers COMMIT of a transaction that already
+                // failed by rolling it back, without an error.
+                let failed = sql == "COMMIT" && c.transaction_status() == b'E';
+                c.batch(sql)?;
+                if failed {
+                    return Err(DbError::Conversion(
+                        "the transaction failed earlier and was rolled back".into(),
+                    ));
+                }
+                Ok(())
+            });
             pg.in_transaction = opens && result.is_ok();
             return result;
         }
@@ -655,12 +733,9 @@ impl Conn {
                 self.execute_batch("BEGIN DEFERRED")?;
             }
             (ConnInner::Pg(_), b) => {
-                self.control("BEGIN", true)?;
+                self.control("BEGIN ISOLATION LEVEL READ COMMITTED", true)?;
                 if b == TransactionBehavior::Immediate {
-                    let locked =
-                        self.query_row("SELECT pg_advisory_xact_lock(?1)", [PG_WRITE_LOCK], |_| {
-                            Ok(())
-                        });
+                    let locked = self.query_row(PG_WRITE_LOCK, (), |_| Ok(()));
                     if let Err(e) = locked {
                         let _ = self.control("ROLLBACK", false);
                         return Err(e);
@@ -778,5 +853,20 @@ mod tests {
             pg_sql("SELECT r.id FROM run r INDEXED BY run_by_end WHERE x"),
             "SELECT r.id FROM run r WHERE x"
         );
+        assert_eq!(
+            pg_sql("SELECT r.id FROM run r\n  indexed  by\n run_by_end\n WHERE x"),
+            "SELECT r.id FROM run r\n WHERE x"
+        );
+        // Literals, quoted identifiers and comments are left alone.
+        assert_eq!(
+            pg_sql("SELECT 'it''s ?1 instr(', \"a?b\" -- ? char(10)\n, ?2 /* ?3 ' */ , ?"),
+            "SELECT 'it''s ?1 instr(', \"a?b\" -- ? char(10)\n, $2 /* ?3 ' */ , $3"
+        );
+        assert_eq!(
+            pg_sql("SELECT INSTR(a, b), x_instr(a)"),
+            "SELECT strpos(a, b), x_instr(a)"
+        );
+        assert_eq!(pg_sql("SELECT ?99999999999"), "SELECT ?99999999999");
+        assert_eq!(pg_sql("SELECT 'ünï' || ?1"), "SELECT 'ünï' || $1");
     }
 }

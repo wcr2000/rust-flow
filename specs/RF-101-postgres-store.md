@@ -27,8 +27,11 @@ rustflow status
   directory holds no `rustflow.db`. Without it, nothing changes: the store
   is `rustflow.db` in the state directory.
 - The address is read from the environment, never from a flag, so the
-  password does not show in the process list. Error messages never repeat
-  the address.
+  password does not show in the process list. Error messages may name the
+  host and port but never show the password, and a task can never read the
+  variable (`from_env: RUSTFLOW_DATABASE_URL` fails the task without
+  starting it). Percent-encode special characters in the password
+  (`@` as `%40`, `/` as `%2F`).
 - The first process to connect creates the schema; later versions migrate
   it the same way (below). The database user needs `CREATE` on its schema
   the first time and on each upgrade, and `SELECT, INSERT, UPDATE, DELETE`
@@ -38,7 +41,10 @@ rustflow status
   (seconds, default 10) and `options` (server settings, for example
   `options=-c%20search_path%3Drustflow` to keep RustFlow's tables in their
   own schema).
-- Authentication: SCRAM-SHA-256 (PostgreSQL's default), MD5 or password.
+- Authentication: SCRAM-SHA-256 (PostgreSQL's default; the server's
+  signature is verified) or MD5. A server that asks for the password in
+  plain text is refused over TCP, since without TLS it could be read on the
+  way; it is accepted only over a Unix socket.
 - **No TLS yet.** `sslmode=require` and stronger are refused with a clear
   error rather than silently connecting without encryption. Until TLS is
   added, keep the database on a private network, or put a TLS-terminating
@@ -56,10 +62,14 @@ generated key use `INSERT ... RETURNING`, which both engines support.
 Values map the same way on both (booleans are 0 and 1).
 
 **Writes are serialized as in SQLite.** Every store write that must not
-race runs in an "immediate" transaction. On SQLite that is
-`BEGIN IMMEDIATE` (one writer at a time). On PostgreSQL it is `BEGIN`
-followed by a transaction-level advisory lock that one transaction at a
-time can hold. So the compare-and-set logic of claims, fences and leases
+race (claims, results, lease renewals and expiry, schedule moves) runs in
+an "immediate" transaction. On SQLite that is `BEGIN IMMEDIATE` (one
+writer at a time). On PostgreSQL it is `BEGIN ISOLATION LEVEL READ
+COMMITTED` followed by a transaction-level advisory lock that one
+transaction at a time can hold; the lock's key includes the schema, so
+stores in different schemas of one database do not wait for each other.
+Read committed matters: each statement sees what the previous lock holder
+committed, whatever the server's default isolation level. So the compare-and-set logic of claims, fences and leases
 (RF-003) behaves exactly as on SQLite, and generated ids (events, dataset
 events) are assigned in commit order, which the dataset-trigger cursor
 (RF-121) relies on. Reads run without the lock. One global write lock is
@@ -99,7 +109,24 @@ each worker one. When a connection breaks (database restart, network
 loss), the statement fails with a database error, and the next statement
 outside a transaction reconnects. A transaction whose connection broke
 fails and is rolled back by the server; it is never continued on a new
-connection.
+connection. If a `COMMIT` itself fails because the connection broke, the
+transaction may or may not have committed; the store's fences make a
+retried claim or result safe either way.
+
+Limits, so that a dropped network or a stalled process cannot hold the
+write lock or block a process indefinitely:
+
+| Setting | Value | Effect |
+|---|---|---|
+| socket read/write timeout | 330 s | the statement fails and the connection is opened again |
+| `statement_timeout` | 300 s (600 s while migrating) | the server ends a statement that runs longer |
+| `lock_timeout` | 60 s (600 s while migrating) | waiting for the write lock fails, like SQLite's busy timeout |
+| `idle_in_transaction_session_timeout` | 60 s | the server ends a transaction left idle, releasing the lock |
+| `tcp_keepalives_*` | 30 s idle, 10 s interval, 3 probes | the server notices a vanished client |
+
+The connection also sets `bytea_output=hex` and `client_encoding=UTF8`.
+PostgreSQL text cannot hold a NUL character; one in a stored text value
+(for example an error message) is stored as U+FFFD.
 
 ## Client
 
