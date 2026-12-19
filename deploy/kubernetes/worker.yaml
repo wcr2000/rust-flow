@@ -1,0 +1,61 @@
+# Standing workers (RF-113): they claim ready tasks and run them as
+# processes, so short tasks start in milliseconds instead of waiting for a
+# pod. On a stop they finish running tasks for up to --drain-seconds;
+# terminationGracePeriodSeconds must be longer.
+#
+# The image must hold the programs your pipelines call (deploy/README.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rustflow-worker
+  labels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: worker }
+spec:
+  replicas: 2 # CHANGE: size to your peak concurrency / --parallel
+  selector:
+    matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: worker }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: worker }
+    spec:
+      terminationGracePeriodSeconds: 330
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: rustflow # CHANGE: your worker image with the task programs
+          args:
+            - worker
+            - --parallel=16
+            - --pool=default
+            - --drain-seconds=300
+            - --state-dir=/var/lib/rustflow
+          env:
+            - name: RUSTFLOW_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: rustflow, key: database-url } }
+            - name: RUSTFLOW_LOG_FORMAT
+              value: json
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 500m, memory: 256Mi } # CHANGE: tasks share these
+            limits: { memory: 2Gi }
+          volumeMounts:
+            - { name: state, mountPath: /var/lib/rustflow }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: state
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rustflow-worker
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: worker }

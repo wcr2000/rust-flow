@@ -1,0 +1,20 @@
+# TLS ends here (ADR-008): RustFlow itself speaks plain HTTP inside the
+# cluster. Use your ingress class and a certificate from cert-manager or
+# your CA; the API token is still required behind it.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rustflow
+spec:
+  ingressClassName: nginx # CHANGE: your ingress class
+  tls:
+    - hosts: [rustflow.example.internal] # CHANGE
+      secretName: rustflow-tls # CHANGE: a TLS secret you provide
+  rules:
+    - host: rustflow.example.internal # CHANGE
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: rustflow, port: { name: http } }

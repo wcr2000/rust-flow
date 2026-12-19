@@ -1,0 +1,23 @@
+# Optional on a single host: a separate worker next to
+# `rustflow serve --no-execute` (same state directory, or the same
+# RUSTFLOW_DATABASE_URL on another host).
+[Unit]
+Description=RustFlow worker
+After=network-online.target rustflow-serve.service
+
+[Service]
+User=rustflow
+EnvironmentFile=/etc/rustflow/rustflow.env
+ExecStart=/usr/local/bin/rustflow worker --parallel 8 --drain-seconds 300 --state-dir /var/lib/rustflow
+KillSignal=SIGTERM
+TimeoutStopSec=330
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/rustflow
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

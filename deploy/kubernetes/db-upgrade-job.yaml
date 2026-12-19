@@ -1,0 +1,36 @@
+# Upgrades the store's schema before the new version rolls out (RF-132).
+# Run it first on each upgrade: kubectl -n rustflow apply -k . then wait
+# for this Job. serve and worker would also upgrade on start; the Job makes
+# a failed migration stop the rollout instead.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rustflow-db-upgrade
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: upgrade
+          image: rustflow
+          args: [db, upgrade, --state-dir, /var/lib/rustflow]
+          env:
+            - name: RUSTFLOW_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: rustflow, key: database-url } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: state, mountPath: /var/lib/rustflow }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 128Mi }
+      volumes:
+        - name: state
+          emptyDir: {}

@@ -1,0 +1,90 @@
+# Two `serve` processes: one schedules, the other stands by and takes
+# over (RF-130). Both serve the API, the dashboard and /metrics. They run
+# no tasks (--no-execute); the workers do.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rustflow-serve
+  labels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: serve }
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: serve }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: serve }
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: serve }
+      containers:
+        - name: serve
+          image: rustflow
+          args:
+            - serve
+            - --pipelines=/etc/rustflow/pipelines
+            - --bind=0.0.0.0:8080
+            - --allow-remote
+            - --no-execute
+            - --log-retention-days=14
+            - --history-retention-days=30
+            - --state-dir=/var/lib/rustflow
+          env:
+            - name: RUSTFLOW_DATABASE_URL
+              valueFrom: { secretKeyRef: { name: rustflow, key: database-url } }
+            - name: RUSTFLOW_API_TOKEN
+              valueFrom: { secretKeyRef: { name: rustflow, key: api-token } }
+            - name: RUSTFLOW_LOG_FORMAT
+              value: json
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /api/v1/health/ready, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/v1/health/live, port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          volumeMounts:
+            - { name: pipelines, mountPath: /etc/rustflow/pipelines, readOnly: true }
+            - { name: state, mountPath: /var/lib/rustflow }
+      volumes:
+        - name: pipelines
+          configMap: { name: rustflow-pipelines }
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustflow
+  labels: { app.kubernetes.io/name: rustflow }
+spec:
+  selector: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: serve }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: rustflow-serve
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: rustflow, app.kubernetes.io/component: serve }
