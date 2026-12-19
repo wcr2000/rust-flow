@@ -478,7 +478,8 @@ fn tick_run(
                 .filter(|(id, _)| *id != &task_id && base_task_id(id) == task_id)
                 .map(|(_, s)| *s)
                 .collect();
-            if !copies.iter().all(|s| s.is_terminal()) {
+            // No copies seen means this tick's view predates the expansion.
+            if copies.is_empty() || !copies.iter().all(|s| s.is_terminal()) {
                 continue;
             }
             let (target, reason) = if copies
@@ -515,12 +516,22 @@ fn tick_run(
             if target == TaskState::Ready
                 && let Some((map, max_attempts)) = maps.get(&task_id)
             {
-                // A mapped task expands instead of becoming ready.
-                let list = map_list(store, run_id, map)?;
-                let expansion = match &list {
-                    Ok(0) => Expansion::Empty,
-                    Ok(n) => Expansion::Copies(*n),
-                    Err(why) => Expansion::Fail(why),
+                // A mapped task expands instead of becoming ready. If the
+                // task it maps over did not succeed (its rule let it run
+                // anyway), there is no list: skip it, or mark it
+                // upstream_failed if that task failed.
+                let over_state = states.get(map.over.as_str()).copied();
+                let list = match over_state {
+                    Some(TaskState::Succeeded) => map_list(store, run_id, map)?,
+                    _ => Ok(0),
+                };
+                let expansion = match (&list, over_state) {
+                    (_, Some(TaskState::Failed | TaskState::UpstreamFailed)) => {
+                        Expansion::UpstreamFailed
+                    }
+                    (Ok(0), _) => Expansion::Empty,
+                    (Ok(n), _) => Expansion::Copies(*n),
+                    (Err(why), _) => Expansion::Fail(why),
                 };
                 match store.expand_task(run_id, &task_id, expansion, *max_attempts, now) {
                     Ok(()) => {
@@ -535,6 +546,7 @@ fn tick_run(
                                 TaskState::Mapped
                             }
                             Expansion::Empty => TaskState::Skipped,
+                            Expansion::UpstreamFailed => TaskState::UpstreamFailed,
                             Expansion::Fail(_) => TaskState::Failed,
                         };
                         report.tasks.push(TaskChange {
@@ -547,8 +559,10 @@ fn tick_run(
                         changed = true;
                     }
                     Err(StoreError::Conflict(_)) => {
-                        if let Some(t) = store.task(run_id, &task_id)? {
-                            states.insert(task_id, t.state);
+                        // Someone else expanded it: take every row as
+                        // stored, its copies included.
+                        for t in store.tasks(run_id)? {
+                            states.insert(t.task_id, t.state);
                         }
                     }
                     Err(e) => return Err(e.into()),

@@ -78,3 +78,16 @@ tasks:
     assert!(has(K::InvalidValue, "tasks.a.map.over"), "{d}");
     assert!(has(K::InvalidValue, "tasks.c.command[1]"), "{d}");
 }
+
+#[test]
+fn mapping_over_a_mapped_task_is_refused() {
+    let d = load_pipeline(
+        "version: 1\nname: p\ntasks:\n  l:\n    command: [x]\n  a:\n    depends_on: [l]\n    map: { over: l }\n    command: [x]\n  b:\n    depends_on: [a]\n    map: { over: a }\n    command: [x]\n",
+    )
+    .unwrap_err();
+    assert!(
+        d.iter()
+            .any(|x| x.kind == K::InvalidValue && x.path == "tasks.b.map.over"),
+        "{d}"
+    );
+}

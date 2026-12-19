@@ -45,9 +45,11 @@ attempt ended:
 | lost | retry_wait, needs_review, failed |
 
 Run aggregation (`aggregate_run`) from task states, in this order:
-1. any `ready`, `running`, `retry_wait` or `mapped` → `running`;
+1. any `ready`, `running` or `retry_wait` → `running`;
 2. any `needs_review` → `needs_review`;
-3. any `pending` → `running` (the scheduler still has to promote it);
+3. any `pending` or `mapped` → `running` (the scheduler still has to
+   promote it, or its mapped copies decide; a copy in `needs_review` makes
+   the run `needs_review`);
 4. any `failed` or `upstream_failed` → `failed`;
 5. any `canceled` → `canceled`;
 6. otherwise (all succeeded or skipped, or no tasks) → `succeeded`.

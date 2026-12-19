@@ -253,9 +253,13 @@ fn dispatch(
 
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     for s in &segments {
-        if !s.is_empty() && (!safe_value(s) || *s == "." || *s == "..") {
+        // `[` and `]` appear in the IDs of mapped copies (RF-117).
+        let ok = s
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-[]".contains(&b));
+        if !s.is_empty() && (!ok || *s == "." || *s == "..") {
             return Err(ApiError::bad(
-                "path segments may contain only [A-Za-z0-9._:-]",
+                "path segments may contain only [A-Za-z0-9._:-] and the brackets of mapped copy IDs",
             ));
         }
     }

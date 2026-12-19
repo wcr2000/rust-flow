@@ -325,8 +325,11 @@ pub enum Expansion<'a> {
     /// Create this many copies `id[0]`..`id[n-1]`, all `ready`; the task
     /// becomes `mapped`.
     Copies(u32),
-    /// The list is empty: the task becomes `skipped`.
+    /// The list is empty, or the task it maps over was skipped: the task
+    /// becomes `skipped`.
     Empty,
+    /// The task it maps over failed: the task becomes `upstream_failed`.
+    UpstreamFailed,
     /// The list could not be read: the task becomes `failed`, with this reason.
     Fail(&'a str),
 }
@@ -1297,7 +1300,15 @@ impl Store {
                 event(
                     TaskState::Pending,
                     TaskState::Skipped,
-                    "mapped over an empty list",
+                    "no elements to map over (an empty list, or the listing task was skipped)",
+                )?;
+            }
+            Expansion::UpstreamFailed => {
+                set(TaskState::UpstreamFailed)?;
+                event(
+                    TaskState::Pending,
+                    TaskState::UpstreamFailed,
+                    "the task it maps over failed",
                 )?;
             }
             Expansion::Fail(reason) => {

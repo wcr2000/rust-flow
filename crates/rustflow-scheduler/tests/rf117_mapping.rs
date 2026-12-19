@@ -291,3 +291,84 @@ fn expansion_happens_once_and_all_or_nothing() {
         2
     );
 }
+
+#[test]
+fn a_copy_needing_review_makes_the_run_need_review() {
+    let mut store = Store::open_in_memory().unwrap();
+    let run = listed(&mut store, "[1,2]");
+    let c = store
+        .claim(&run, "each[0]", "w", lease(now()), now())
+        .unwrap();
+    record_result_with_output(
+        &mut store,
+        c.attempt_id,
+        c.fence,
+        &AttemptEnd::Unknown("lost".into()),
+        None,
+        now(),
+    )
+    .unwrap();
+    let c = store
+        .claim(&run, "each[1]", "w", lease(now()), now())
+        .unwrap();
+    record_result_with_output(
+        &mut store,
+        c.attempt_id,
+        c.fence,
+        &AttemptEnd::Exited(0),
+        None,
+        now(),
+    )
+    .unwrap();
+    tick(&mut store, now()).unwrap();
+    assert_eq!(state(&store, &run, "each[0]"), TaskState::NeedsReview);
+    assert_eq!(state(&store, &run, "each"), TaskState::Mapped);
+    assert_eq!(
+        store.run(&run).unwrap().unwrap().state,
+        RunState::NeedsReview
+    );
+}
+
+#[test]
+fn a_skipped_or_failed_listing_task_is_not_a_failure_of_the_mapped_task() {
+    // `list` is skipped by its own rule; `each` (none_failed) is skipped too.
+    let skipped = r#"
+version: 1
+name: sk
+tasks:
+  gate:
+    command: ["true"]
+  list:
+    depends_on: [gate]
+    trigger_rule: one_failed
+    command: ["true"]
+  each:
+    depends_on: [list]
+    trigger_rule: none_failed
+    map: { over: list }
+    command: ["true"]
+"#;
+    let mut store = Store::open_in_memory().unwrap();
+    let run = start(&mut store, skipped);
+    assert_eq!(drive(&mut store, &run), RunState::Succeeded);
+    assert_eq!(state(&store, &run, "list"), TaskState::Skipped);
+    assert_eq!(state(&store, &run, "each"), TaskState::Skipped);
+
+    // `list` fails; `each` (all_done) becomes upstream_failed, not failed.
+    let failed = r#"
+version: 1
+name: fl
+tasks:
+  list:
+    command: ["false"]
+  each:
+    depends_on: [list]
+    trigger_rule: all_done
+    map: { over: list }
+    command: ["true"]
+"#;
+    let mut store = Store::open_in_memory().unwrap();
+    let run = start(&mut store, failed);
+    assert_eq!(drive(&mut store, &run), RunState::Failed);
+    assert_eq!(state(&store, &run, "each"), TaskState::UpstreamFailed);
+}

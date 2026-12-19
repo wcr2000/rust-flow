@@ -129,3 +129,21 @@ fn the_output_endpoint_returns_the_stored_value() {
         404
     );
 }
+
+#[test]
+fn mapped_copy_ids_are_accepted_in_task_paths() {
+    let s = state();
+    let r = call(&s, &req("POST", "/api/v1/workflows/p/runs", ""));
+    let id = field(&r.body, "run_id").unwrap();
+    // No such copy: a 404, not a 400 for the brackets.
+    let r = call(
+        &s,
+        &req("GET", &format!("/api/v1/runs/{id}/tasks/t[0]/output"), ""),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+    let r = call(
+        &s,
+        &req("GET", &format!("/api/v1/runs/{id}/tasks/t<0>/output"), ""),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+}

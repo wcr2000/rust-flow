@@ -233,6 +233,10 @@ impl Lookup for Values {
     }
 }
 
+fn task_id_base(task_id: &str) -> String {
+    base_task_id(task_id).to_owned()
+}
+
 /// Whether any command element or literal env value of `task` has a
 /// placeholder.
 fn uses_placeholders(task: &TaskSpec) -> bool {
@@ -332,6 +336,11 @@ pub struct Runner {
     pending_results: VecDeque<PendingResult>,
     /// Private directory for task output files, created on first use.
     outputs_dir: Option<PathBuf>,
+    /// Tasks whose claim hit their concurrency limit in this step; their
+    /// other ready copies are not tried again until the next step.
+    limited: BTreeSet<String>,
+    /// Parsed lists that mapped tasks map over, by run and task (RF-117).
+    map_lists: HashMap<(String, String), Json>,
 }
 
 impl std::fmt::Debug for Runner {
@@ -363,6 +372,8 @@ impl Runner {
             redactions: HashMap::new(),
             pending_results: VecDeque::new(),
             outputs_dir: None,
+            limited: BTreeSet::new(),
+            map_lists: HashMap::new(),
         }
     }
 
@@ -812,9 +823,12 @@ impl Runner {
         report: &mut StepReport,
     ) -> Result<()> {
         let open = store.open_runs()?;
-        // Forget parsed snapshots of runs that are no longer open.
+        // Forget parsed snapshots and lists of runs that are no longer open.
         let open_ids: BTreeSet<&str> = open.iter().map(|r| r.run_id.as_str()).collect();
         self.specs.retain(|id, _| open_ids.contains(id.as_str()));
+        self.map_lists
+            .retain(|(run, _), _| open_ids.contains(run.as_str()));
+        self.limited.clear();
         if self.active.len() >= self.config.parallel {
             return Ok(());
         }
@@ -828,13 +842,20 @@ impl Runner {
             {
                 continue;
             }
-            let ready: Vec<String> = store
+            let mut ready: Vec<String> = store
                 .tasks(&run.run_id)?
                 .into_iter()
                 .filter(|t| t.state == TaskState::Ready)
                 .map(|t| t.task_id)
                 .collect();
+            // Mapped copies in index order, not text order.
+            ready.sort_by(|a, b| {
+                (base_task_id(a), copy_index(a)).cmp(&(base_task_id(b), copy_index(b)))
+            });
             for task_id in ready {
+                if self.limited.contains(base_task_id(&task_id)) {
+                    continue;
+                }
                 if self.active.len() >= self.config.parallel {
                     return Ok(());
                 }
@@ -881,11 +902,11 @@ impl Runner {
             Ok(c) => c,
             // Another runner took it, it changed meanwhile, or its task is
             // at its concurrency limit (RF-115); a later step tries again.
-            Err(
-                StoreError::Conflict(_)
-                | StoreError::AttemptsExhausted { .. }
-                | StoreError::LimitReached(_),
-            ) => return Ok(()),
+            Err(StoreError::LimitReached(_)) => {
+                self.limited.insert(base_task_id(task_id).to_owned());
+                return Ok(());
+            }
+            Err(StoreError::Conflict(_) | StoreError::AttemptsExhausted { .. }) => return Ok(()),
             Err(e) => return Err(e.into()),
         };
         report.started.push(StartedAttempt {
@@ -1041,17 +1062,23 @@ impl Runner {
         }
         let item = match (copy_index(task_id), &task.map) {
             (Some(i), Some(map)) => {
-                let element = store
-                    .output(run_id, map.over.as_str())?
-                    .and_then(|o| Json::parse(&o.value).ok())
-                    .and_then(|v| v.at_path(&map.path).cloned())
-                    .and_then(|list| match list {
-                        Json::Array(items) => usize::try_from(i)
-                            .ok()
-                            .and_then(|i| items.into_iter().nth(i)),
-                        _ => None,
-                    })
-                    .unwrap_or(Json::Null);
+                let key = (run_id.to_owned(), task_id_base(task_id));
+                if !self.map_lists.contains_key(&key) {
+                    let list = store
+                        .output(run_id, map.over.as_str())?
+                        .and_then(|o| Json::parse(&o.value).ok())
+                        .and_then(|v| v.at_path(&map.path).cloned())
+                        .unwrap_or(Json::Null);
+                    self.map_lists.insert(key.clone(), list);
+                }
+                let element = match self.map_lists.get(&key) {
+                    Some(Json::Array(items)) => usize::try_from(i)
+                        .ok()
+                        .and_then(|i| items.get(i))
+                        .cloned()
+                        .unwrap_or(Json::Null),
+                    _ => Json::Null,
+                };
                 Some((i, element))
             }
             _ => None,

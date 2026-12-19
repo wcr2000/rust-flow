@@ -197,11 +197,12 @@ impl AttemptState {
 pub fn aggregate_run(tasks: &[TaskState]) -> RunState {
     use TaskState as T;
     let any = |f: &dyn Fn(TaskState) -> bool| tasks.iter().any(|&t| f(t));
-    if any(&|t| matches!(t, T::Ready | T::Running | T::RetryWait | T::Mapped)) {
+    if any(&|t| matches!(t, T::Ready | T::Running | T::RetryWait)) {
         RunState::Running
     } else if any(&|t| t == T::NeedsReview) {
         RunState::NeedsReview
-    } else if any(&|t| t == T::Pending) {
+    } else if any(&|t| matches!(t, T::Pending | T::Mapped)) {
+        // A mapped task's copies carry the real state; it only waits.
         RunState::Running
     } else if any(&|t| matches!(t, T::Failed | T::UpstreamFailed)) {
         RunState::Failed

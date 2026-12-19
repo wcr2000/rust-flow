@@ -26,7 +26,8 @@ tasks:
     command: [combine, "${output.process}"]   # list of copy outputs, in order
 ```
 
-`map.over` must be in the task's `depends_on`. `map.path` is a dotted path
+`map.over` must be in the task's `depends_on` and must not itself be a
+mapped task (mapping over a mapped task is not supported yet). `map.path` is a dotted path
 of `[A-Za-z0-9_-]` segments (array indices as numbers).
 
 ## Expansion
@@ -39,6 +40,8 @@ list instead, in the same tick:
 | an array of n elements, 1 ≤ n ≤ `max_copies` | `mapped`, with copies `id[0]` … `id[n-1]` created `ready` |
 | an empty array | `skipped` |
 | missing output, missing path, not an array, or more than `max_copies` elements | `failed`, with the reason in the event log |
+| the task it maps over was `skipped` (its own rule) | `skipped` |
+| the task it maps over `failed` or is `upstream_failed` (the mapped task's rule, such as `all_done`, let it run) | `upstream_failed` |
 
 Copies are created, and the task changes state, in one write transaction,
 so a crash or a second scheduler never leaves part of the copies or
@@ -76,13 +79,25 @@ the copies' outputs in index order, with `null` for a copy that has none.
 
 A run cancel cancels copies that have not started and the `mapped` task;
 running copies are stopped by the runner as usual. Copies appear as their
-own task instances in the store, the API and the dashboard (one row each).
+own task instances in the store, the API and the dashboard (one row each);
+their IDs contain brackets, which API paths accept (for example
+`POST /api/v1/runs/{id}/tasks/process[3]/retry` for a copy that needs
+review). A copy in `needs_review` makes the run `needs_review`: for run
+aggregation a `mapped` task counts like a `pending` one, and its copies
+carry the real state. `GET /api/v1/runs/{id}/tasks/process/output` returns
+`null` for the mapped task itself; read its copies' outputs, or use
+`${output.process}` in a downstream task.
+
+The runner starts ready copies in index order. When a claim hits the
+task's `max_concurrency`, the runner does not try the task's other copies
+again until its next step, and it parses the listed output once per run.
 
 ## Tests
 
 - `crates/rustflow-scheduler/tests/rf117_mapping.rs`: fan-out and fan-in
   through the runner with items, indices and ordered outputs; empty list;
-  over the limit; not a list and missing path; a failed copy fails the task
+  over the limit; not a list and missing path; a skipped or failed listing
+  task; a copy needing review; a failed copy fails the task
   while `all_done` fan-in still runs with `null` for it; per-copy retries;
   the concurrency cap across copies; cancel while mapped; expansion is
   all-or-nothing and happens once.
