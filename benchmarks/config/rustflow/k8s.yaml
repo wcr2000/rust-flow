@@ -1,10 +1,18 @@
 # RustFlow in the kind cluster: one pod (scheduler, API and executor in one
-# process), SQLite state on an emptyDir (fresh per cold repeat), generated
-# pipelines and the effect sink from the node's /bench mount.
+# process), SQLite state on a PersistentVolumeClaim so a warm restart keeps it
+# (the claim lives in the namespace, so cold repeats still start clean),
+# generated pipelines and the effect sink from the node's /bench mount.
 # Status: written for the suite, not yet run.
 apiVersion: v1
 kind: Namespace
 metadata: {name: rfbench}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: rustflow-state, namespace: rfbench}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -37,6 +45,6 @@ spec:
         - name: bench
           hostPath: {path: /bench, type: Directory}
         - name: state
-          emptyDir: {}
+          persistentVolumeClaim: {claimName: rustflow-state}
         - name: token
           secret: {secretName: rfbench-token, items: [{key: api-token, path: api-token}]}

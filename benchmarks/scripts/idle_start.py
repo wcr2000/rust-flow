@@ -36,6 +36,50 @@ BENCH = REPO / "benchmarks"
 CFG = BENCH / "config"
 HERE = Path(__file__).resolve().parent
 
+# One empty task per engine, run to completion before the warm restarts so the
+# "state retained" comparison has a finished run to look for (bug 9 of the
+# 2026-12-19 run).  RustFlow reads the pipeline from the workdir; Airflow's DAG
+# is baked into the benchmark image (fixtures/airflow/dags/bench_seed.py).
+SEED_WORKFLOW = "b02-seed"
+SEED_DAG = "bench_seed"
+RF_TERMINAL = {"succeeded", "failed", "canceled", "needs_review"}
+AF_TERMINAL = {"success", "failed"}
+
+
+def write_seed_pipeline(workdir: Path) -> Path:
+    """Write the one-task RustFlow pipeline used by the warm state check."""
+    pipes = workdir / "pipelines"
+    pipes.mkdir(parents=True, exist_ok=True)
+    p = pipes / f"{SEED_WORKFLOW}.yaml"
+    argv = ["/usr/local/bin/rf-bench-payload", "--engine", "rustflow",
+            "--pipeline", SEED_WORKFLOW, "--task", "seed", "--duration", "0",
+            "--sink", "/bench/sink", "--seed", "rf-bench-seed"]
+    body = "\n".join([
+        "version: 1",
+        f'name: "{SEED_WORKFLOW}"',
+        "tasks:",
+        "  seed:",
+        "    command: [" + ", ".join(json.dumps(a) for a in argv) + "]",
+    ]) + "\n"
+    p.write_text(body)
+    os.chmod(p, 0o644)
+    return p
+
+
+def correctness_summary(cold_ok: int, cold: int, warm_ok: int, warm: int,
+                        seeded: bool | None) -> dict:
+    """B02 pass flags.  A warm restart only counts when a finished run was seeded,
+    otherwise 'state retained' compares two empty states and proves nothing."""
+    warm_ready = (warm_ok == warm) if warm > 0 else None
+    warm_pass = (warm_ready and bool(seeded)) if warm > 0 else True
+    return {
+        "cold_all_ready": cold_ok == cold,
+        "warm_configured": warm > 0,
+        "warm_all_ready_same_state": warm_ready,
+        "warm_state_seeded": (bool(seeded) if warm > 0 else None),
+        "pass": (cold_ok == cold) and warm_pass,
+    }
+
 
 def now_ms() -> int:
     return time.time_ns() // 1_000_000
@@ -85,9 +129,9 @@ class Http:
         self.timeout = timeout
         self.headers: dict[str, str] = {}
 
-    def call(self, method: str, path: str, body=None):
+    def call(self, method: str, path: str, body=None, headers=None):
         data = json.dumps(body).encode() if body is not None else None
-        h = {"Accept": "application/json", **self.headers}
+        h = {"Accept": "application/json", **self.headers, **(headers or {})}
         if data is not None:
             h["Content-Type"] = "application/json"
         req = urllib.request.Request(self.base + path, data=data, method=method, headers=h)
@@ -466,19 +510,95 @@ class Engine:
             time.sleep(0.5 if self.profile == "kind" else 0.05)
         return False, mono_ms() - t0, detail
 
-    def state(self):
+    def state(self, seed_run_id: str | None = None):
+        out: dict = {}
         if self.is_airflow():
             self._af_headers()
             st, body = self.http.call("GET", "/api/v2/dags?limit=100")
-            if st == 200:
-                dags = body.get("dags", [])
-                return {"dags": sorted(d.get("dag_id") for d in dags),
-                        "total_entries": body.get("total_entries", len(dags))}
-            return {"error": f"dags={st}"}
-        st, body = self.http.call("GET", "/api/v1/workflows")
-        if st == 200:
-            return {"workflows": sorted(w.get("name") for w in body.get("workflows", []))}
-        return {"error": f"workflows={st}"}
+            if st != 200:
+                return {"error": f"dags={st}"}
+            dags = body.get("dags", [])
+            out: dict = {"dags": sorted(d.get("dag_id") for d in dags),
+                         "total_entries": body.get("total_entries", len(dags))}
+        else:
+            st, body = self.http.call("GET", "/api/v1/workflows")
+            if st != 200:
+                return {"error": f"workflows={st}"}
+            out = {"workflows": sorted(w.get("name") for w in body.get("workflows", []))}
+        if seed_run_id:
+            out["seed_run"] = {"id": seed_run_id, "state": self.seed_state(seed_run_id)}
+        return out
+
+    # ---- warm state check --------------------------------------------------
+    def seed_visible(self, timeout_s: float = 60.0) -> bool:
+        """Wait until the seed workflow (or Airflow DAG) is loaded."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            if self.is_airflow():
+                self._af_headers()
+                if self.http.call("GET", f"/api/v2/dags/{SEED_DAG}")[0] == 200:
+                    return True
+            else:
+                st, body = self.http.call("GET", "/api/v1/workflows")
+                if st == 200 and SEED_WORKFLOW in {w.get("name")
+                                                   for w in body.get("workflows", [])}:
+                    return True
+            time.sleep(0.2)
+        return False
+
+    def seed_state(self, run_id: str) -> str | None:
+        if self.is_airflow():
+            self._af_headers()
+            st, body = self.http.call("GET", f"/api/v2/dags/{SEED_DAG}/dagRuns/{run_id}")
+            return body.get("state") if st == 200 else None
+        st, body = self.http.call("GET", f"/api/v1/runs/{run_id}")
+        return body.get("state") if st == 200 else None
+
+    def seed_run(self, timeout_s: float = 240.0) -> dict:
+        """Run one empty workflow to completion before the warm restarts.
+
+        Without a finished run the "state retained" comparison looks at two
+        empty states and proves nothing (bug 9 of the 2026-12-19 run).
+        """
+        rec: dict = {"ok": False, "engine_run_id": None, "state": None, "error": ""}
+        t0 = mono_ms()
+        try:
+            if not self.seed_visible():
+                raise RuntimeError("seed not loaded by the engine")
+            if self.is_airflow():
+                self._af_headers()
+                st, body = self.http.call("PATCH", f"/api/v2/dags/{SEED_DAG}?update_mask=is_paused",
+                                          {"is_paused": False})
+                if st != 200:
+                    raise RuntimeError(f"unpause seed: {st} {body}")
+                rid = f"b02-seed-{now_ms()}"
+                st, body = self.http.call("POST", f"/api/v2/dags/{SEED_DAG}/dagRuns",
+                                          {"dag_run_id": rid, "logical_date": None})
+                if st not in (200, 201):
+                    raise RuntimeError(f"trigger seed: {st} {body}")
+                rec["engine_run_id"] = body.get("dag_run_id", rid)
+                terminal = AF_TERMINAL
+            else:
+                st, body = self.http.call(
+                    "POST", f"/api/v1/workflows/{SEED_WORKFLOW}/runs", None,
+                    headers={"Idempotency-Key": f"b02-seed-{now_ms()}"})
+                if st not in (200, 201):
+                    raise RuntimeError(f"trigger seed: {st} {body}")
+                rec["engine_run_id"] = body["run_id"]
+                terminal = RF_TERMINAL
+            deadline = time.monotonic() + timeout_s
+            while time.monotonic() < deadline:
+                rec["state"] = self.seed_state(rec["engine_run_id"])
+                if rec["state"] in terminal:
+                    break
+                time.sleep(1.0)
+            rec["ok"] = rec["state"] in ("succeeded", "success")
+            if not rec["ok"] and not rec["error"]:
+                rec["error"] = f"seed run ended {rec['state']!r} after {timeout_s:.0f}s"
+        except Exception as e:
+            rec["error"] = str(e)[:300]
+        rec["elapsed_ms"] = round(mono_ms() - t0, 2)
+        return rec
 
     # ---- sampling ----------------------------------------------------------
     def sample_once(self) -> dict:
@@ -637,7 +757,7 @@ def run_b01(eng: Engine, out: Path, args) -> None:
 def run_b02(eng: Engine, out: Path, args) -> None:
     d = out / "B02" / eng.name
     d.mkdir(parents=True, exist_ok=True)
-    rec = {"engine": eng.name, "profile": eng.profile, "cold_requested": args.cold,
+    rec: dict = {"engine": eng.name, "profile": eng.profile, "cold_requested": args.cold,
            "warm_requested": args.warm}
     cold_rows = []
     warm_rows = []
@@ -662,6 +782,9 @@ def run_b02(eng: Engine, out: Path, args) -> None:
     if args.warm > 0:
         # one fresh cold start, then study warm restarts with state retained
         eng.down()
+        if "rustflow" in eng.name:
+            # Written before launch: the pipelines directory is read at startup.
+            write_seed_pipeline(eng.workdir)
         try:
             eng.launch()
             ok, _, detail = eng.wait_ready(args.ready_timeout)
@@ -669,9 +792,16 @@ def run_b02(eng: Engine, out: Path, args) -> None:
             ok, detail = False, str(e)[:500]
         if not ok:
             rec["warm_error"] = f"baseline cold start failed: {detail}"
+            rec["state_check"] = {"seed": {"ok": False, "error": "baseline cold start failed"}}
         else:
+            seed = eng.seed_run()
+            seed_id = seed.get("engine_run_id") if seed.get("ok") else None
+            rec["state_check"] = {"seed": seed}
+            log(f"B02 {eng.name}: seed run {seed.get('engine_run_id')} "
+                f"state={seed.get('state')} ok={seed.get('ok')} {seed.get('elapsed_ms')} ms"
+                + (f" ({seed.get('error')})" if seed.get("error") else ""))
             time.sleep(2)
-            before = eng.state()
+            before = eng.state(seed_id)
             warm_rows = []
             log(f"B02 {eng.name}: warm restarts x{args.warm}")
             for i in range(args.warm):
@@ -689,7 +819,7 @@ def run_b02(eng: Engine, out: Path, args) -> None:
                 except Exception as e:
                     ok_w, detail_w, err = False, "restart error", str(e)[:500]
                 elapsed = mono_ms() - t0
-                after = eng.state() if ok_w else {"error": "not ready"}
+                after = eng.state(seed_id) if ok_w else {"error": "not ready"}
                 same = before == after
                 split = stop_split(dies, wall0, elapsed)
                 stop_ms, start_ms = split if split else (None, None)
@@ -730,18 +860,17 @@ def run_b02(eng: Engine, out: Path, args) -> None:
         rec["warm_stop_ms"] = stats([r["stop_ms"] for r in warm_rows if r["ok"]])
         rec["warm_start_to_ready_ms"] = stats([r["start_to_ready_ms"] for r in warm_rows if r["ok"]])
         rec["warm_ok"] = sum(1 for r in warm_rows if r["ok"])
-    rec["correctness"] = {
-        "cold_all_ready": rec["cold_ok"] == args.cold,
-        "warm_configured": args.warm > 0,
-        "warm_all_ready_same_state": (rec.get("warm_ok", 0) == args.warm) if args.warm > 0 else None,
-        "pass": rec["cold_ok"] == args.cold and (args.warm == 0 or rec.get("warm_ok", 0) == args.warm),
-    }
+    rec["correctness"] = correctness_summary(
+        rec["cold_ok"], args.cold, rec.get("warm_ok", 0), args.warm,
+        rec.get("state_check", {}).get("seed", {}).get("ok") if args.warm > 0 else None)
     (d / "summary.json").write_text(json.dumps(rec, indent=2))
     log(f"B02 {eng.name}: cold ok={rec['cold_ok']}/{args.cold} p50="
         f"{rec['cold_elapsed_ms']['p50']} ms; warm ok={rec.get('warm_ok', 0)}/{args.warm} "
         f"p50={rec.get('warm_elapsed_ms', {}).get('p50')} ms "
         f"(stop {rec.get('warm_stop_ms', {}).get('p50')} ms, "
-        f"start-to-ready {rec.get('warm_start_to_ready_ms', {}).get('p50')} ms)")
+        f"start-to-ready {rec.get('warm_start_to_ready_ms', {}).get('p50')} ms); "
+        f"seed={rec.get('state_check', {}).get('seed', {}).get('state')} "
+        f"pass={rec['correctness']['pass']}")
     eng.teardown()
 
 
