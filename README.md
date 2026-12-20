@@ -7,11 +7,13 @@ with retries, logs, an API and a dashboard, on SQLite for one host or
 PostgreSQL for many, using far less infrastructure than a typical Apache
 Airflow deployment.
 
-> **Status: pre-release.** No version has been released yet. The rows in
-> the table below are implemented and covered by automated tests (container
-> and Kubernetes tasks against stand-in `docker` and `kubectl` programs; the
-> deployment files by static checks), but none of it has run in production. RustFlow does not claim drop-in Airflow compatibility, and it
-> does not run Python DAG files: pipelines are YAML, and tasks are commands.
+> **Status: 0.1.0, the first pilot release** ([notes](docs/releases/v0.1.0.md)).
+> The rows in the table below are implemented and covered by automated tests
+> (container and Kubernetes tasks against stand-in `docker` and `kubectl`
+> programs; the deployment files by static checks), but none of it has run
+> in production yet. RustFlow does not claim drop-in Airflow compatibility,
+> and it does not run Python DAG files: pipelines are YAML, and tasks are
+> commands.
 
 RustFlow is an independent workflow orchestration project. It is not
 affiliated with or endorsed by the Apache Software Foundation. Relevant

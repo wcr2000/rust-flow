@@ -2,8 +2,12 @@
 
 ## Supported versions
 
-RustFlow is pre-alpha. No version is supported for production use yet.
-Security fixes land on `main`.
+| Version | Security fixes |
+|---|---|
+| 0.1.x (pilot) | on `main`, and in a new 0.1.x release when needed |
+| older development builds | no |
+
+0.1.0 is a pilot release: it has not run in production yet.
 
 ## Reporting a vulnerability
 
