@@ -108,7 +108,11 @@ fn an_existing_scheduled_key_counts_as_that_run() {
             at(1000),
         )
         .unwrap();
-    assert_eq!(results[0], first, "the same scheduled run, not a new one");
+    assert_eq!(
+        results[0],
+        CreatedRun::Existing(first.run_id().to_owned()),
+        "the same scheduled run, not a new one"
+    );
     assert!(matches!(results[1], CreatedRun::Created(_)));
     assert_eq!(store.runs(Some("etl"), 10).unwrap().len(), 2);
 }
