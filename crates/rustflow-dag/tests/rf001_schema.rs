@@ -289,7 +289,7 @@ fn env_refs_validated() {
     assert_has(&d, K::InvalidValue, "tasks.a.env.REF_BAD_NAME.from_env");
     assert_has(&d, K::UnknownField, "tasks.a.env.REF_EXTRA.default");
     assert_has(&d, K::InvalidType, "tasks.a.env.REF_NUM");
-    assert_has(&d, K::MissingField, "tasks.a.env.REF_EMPTY.from_env");
+    assert_has(&d, K::MissingField, "tasks.a.env.REF_EMPTY");
     assert!(
         !d.iter().any(|x| x.path.starts_with("tasks.a.env.GOOD")),
         "{d}"

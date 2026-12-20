@@ -1,0 +1,133 @@
+# RF-116 — Secrets and variables resolved at task start
+
+Status: part implemented — the schema accepts `{secret: ...}` and
+`{variable: ...}` env references and their diagnostics; a task that uses one
+currently fails before its process starts ("not resolved yet"). Providers,
+resolution, redaction and the variable store/API/CLI are pending (parts 2
+and 3).
+Upstream reference: none. Behavior comes from RustFlow's own requirements
+(issue #28, PRD row RF-105); no Airflow code, docs, issues or tests were
+consulted.
+Design record: `docs/adr/ADR-012-secrets-and-variables.md`.
+Builds on: RF-001 (schema), RF-004 (executor), RF-005 (retries, leases),
+RF-007 (runner, API, CLI), RF-008 (redaction), RF-101 (store address).
+
+## Task fields
+
+`env` values keep their existing forms and gain two references:
+
+| Form | Example | Meaning | Spec |
+|---|---|---|---|
+| literal string | `API_URL: "https://api.example.com"` | text as written, after placeholder substitution; non-secret | RF-001, RF-111 |
+| `{from_env: NAME}` | `{ from_env: HOST_VAR }` | read from the runner's environment at task start | RF-001, RF-007 |
+| `{secret: "REF"}` | `{ secret: "file:db/creds#password" }` | resolved by the worker through a secret provider at task start | RF-116 |
+| `{variable: NAME}` | `{ variable: api_endpoint }` | value of the stored variable `NAME`, read at task start | RF-116 |
+
+A reference mapping holds **exactly one** of `from_env`, `secret`,
+`variable`; combining them or giving none is a diagnostic. `secret` and
+`variable` values are resolved as written: placeholders (`${params.x}`,
+`${run.id}`, …) are not substituted inside a reference.
+
+## Secret references
+
+A secret reference has the form `provider:name` or `provider:name#field`.
+
+- **provider**: 1–32 characters of `a-z`, `0-9`, `_`, `-`, starting with a
+  lowercase letter.
+- **name**: 1–256 characters of `A-Z`, `a-z`, `0-9`, `_`, `-`, `.`, `/`
+  (paths such as `prod/db/password` are allowed).
+- **field** (optional): after `#`, 1–64 characters of `A-Z`, `a-z`, `0-9`,
+  `_`, `-`, `.`.
+
+The schema checks only this grammar; names are not looked up at validate or
+schedule time. Three providers ship with RustFlow:
+
+| Provider | Configured by (server config only) | `name` means |
+|---|---|---|
+| `env` | nothing (built in) | a variable of the worker's own process environment |
+| `file` | `RUSTFLOW_SECRETS_DIR` (directory) | a file under that directory, relative path |
+| `command` | `RUSTFLOW_SECRET_COMMAND` (executable path) | the single argument passed to that helper |
+
+- Provider configuration is part of the server configuration of the process
+  that runs the task (`serve`, `worker`, `run`); it never appears in a
+  pipeline. `RUSTFLOW_SECRETS_DIR` must be an existing directory and
+  `RUSTFLOW_SECRET_COMMAND` an existing executable, or the process refuses to
+  start.
+- **Value rule (all providers)**: without `#field` the resolved text is the
+  value; with `#field` the resolved text must be a JSON object and the named
+  member's string value is used. A missing member, a non-string member or
+  invalid JSON fails the attempt.
+- `file`: the file's bytes as UTF-8, verbatim (no trimming). A name that
+  escapes `RUSTFLOW_SECRETS_DIR` (`..`, absolute path) fails the attempt.
+- `command`: the helper runs with the secret name as its only argument and
+  no shell; its stdout is the value with trailing line breaks removed. A
+  nonzero exit, a signal, a timeout (30 s) or more than 64 KiB of output
+  fails the attempt. The helper's stderr is not stored.
+- `env`: reads `NAME` from the worker environment. `env:RUSTFLOW_DATABASE_URL`
+  always fails the attempt, as `from_env` does (RF-101).
+- **Unknown provider**: fails the attempt with a message naming the provider.
+
+## Resolution at task start
+
+- Only the worker resolves references, in the attempt that runs the task,
+  after the claim and before the process starts. The scheduler, the API,
+  `validate`, run creation and the pipeline snapshot never resolve a value,
+  so no secret value enters the store, the snapshot, events, API responses
+  or logs.
+- **Failure**: no provider, missing name/file/variable, provider error or a
+  bad field fails the attempt without starting a process; the message names
+  the task variable and the reference (provider:name), never a value. The
+  retry policy (RF-005) applies.
+- **Redaction**: every resolved secret value of at least 4 bytes is added to
+  that attempt's redaction set (RF-008) before the process starts, and so
+  are resolved `env` secret values and the whole resolved text of `#field`
+  secrets. Values shorter than 4 bytes are not redacted (RF-008 rule).
+- **Container tasks**: the resolved value is passed in the task environment
+  as for process tasks; on Kubernetes it can still appear in the pod spec
+  (RF-120 note unchanged).
+- Values are not cached between attempts; each attempt resolves again.
+
+## Variables
+
+Non-secret configuration values kept in the store and changed without
+editing pipelines.
+
+- **Store** (part 3): migration adds `variable (name PRIMARY KEY, value NOT
+  NULL, updated_at)` with names 1–64 characters of `A-Z`, `a-z`, `0-9`, `_`
+  or `-` (`MAX_VARIABLE_NAME_LEN`), and `variable_audit (id, name,
+  changed_at, actor, old_value, new_value)` — one row per set or delete.
+  Values are at most 4 KiB of UTF-8 and must not contain NUL.
+- **API / CLI** (part 3): `GET /api/v1/variables`, `GET|PUT|DELETE
+  /api/v1/variables/<name>` (authenticated mutations, RF-007), and `rustflow
+  variable list|set NAME VALUE|delete NAME`.
+- **Resolution**: `{variable: NAME}` reads the stored value at task start;
+  a missing variable fails the attempt without starting the process and the
+  retry policy applies. Values are not redacted (they are non-secret).
+- A change takes effect for attempts that start after it is committed;
+  running attempts keep the value they resolved.
+
+## Failure cases
+
+| Case | Result |
+|---|---|
+| reference mapping with none or more than one of the three keys | schema diagnostic (`MissingField` / `InvalidValue` at the mapping path) |
+| malformed `secret` reference or variable name | schema diagnostic at the reference key |
+| `secret` / `variable` value not a string | schema diagnostic (`InvalidType`) |
+| unknown field in a reference mapping | schema diagnostic (`UnknownField`) |
+| reference used at runtime before parts 2/3 ship | attempt fails before start, retry policy applies |
+| (part 2) unknown provider, missing env var, file, field or helper error | attempt fails before start, message names the reference |
+| (part 3) variable not set | attempt fails before start, message names the variable |
+
+## Acceptance
+
+Part 1 (this change):
+- [x] schema accepts `{secret: "provider:name"}`, `{secret:
+  "provider:name#field"}` and `{variable: NAME}` alongside `{from_env: NAME}`
+- [x] diagnostics for grammar violations, wrong types, unknown keys and
+  none/multiple keys in one mapping
+- [x] existing `from_env` behavior and limits unchanged; the empty-map
+  diagnostic now points at the reference mapping
+- [x] a task using a secret or variable reference fails before starting
+  (no silent skip, no value echoed)
+- [ ] providers, resolution, `#field`, redaction (part 2, pending)
+- [ ] variable table, audit, API and CLI (part 3, pending)

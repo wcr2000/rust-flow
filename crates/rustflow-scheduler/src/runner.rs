@@ -350,7 +350,7 @@ fn uses_placeholders(task: &TaskSpec) -> bool {
     task.command.iter().any(|a| has(a))
         || task.env.values().any(|v| match v {
             EnvValue::Literal(t) => has(t),
-            EnvValue::FromEnv(_) => false,
+            EnvValue::FromEnv(_) | EnvValue::Secret(_) | EnvValue::Variable(_) => false,
         })
 }
 
@@ -1308,6 +1308,18 @@ impl Runner {
                          in the runner's environment; the task was not started"
                     )
                 })?,
+                EnvValue::Secret(_) => {
+                    return Err(format!(
+                        "task variable {name} uses a secret reference, which this release does \
+                         not resolve yet (RF-116 part 2); the task was not started"
+                    ));
+                }
+                EnvValue::Variable(_) => {
+                    return Err(format!(
+                        "task variable {name} uses a variable reference, which this release does \
+                         not resolve yet (RF-116 part 3); the task was not started"
+                    ));
+                }
             };
             spec.env.insert(name.clone(), resolved);
         }

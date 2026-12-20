@@ -28,10 +28,12 @@ pub use schema::{
     ContainerSpec, DEFAULT_MAX_COPIES, DEFAULT_POKE_INTERVAL_SECONDS, DEFAULT_POOL, DatasetMode,
     DatasetTrigger, EnvValue, MAX_ACTIVE_RUNS_LIMIT, MAX_ATTEMPTS_LIMIT, MAX_CONCURRENCY_LIMIT,
     MAX_COPIES_LIMIT, MAX_DATASET_NAME_LEN, MAX_ID_LEN, MAX_PARAMS, MAX_POKE_INTERVAL_SECONDS,
-    MAX_PRODUCES, MAX_RETRY_DELAY_SECONDS, MAX_SENSOR_TIMEOUT_SECONDS, MAX_TRIGGER_DATASETS,
-    MapSpec, ParamSpec, ParamType, ParamValue, PipelineSpec, RESERVED_ENV_PREFIX, SCHEMA_VERSION,
-    SensorSpec, TaskDefaults, TaskId, TaskSpec, TriggerRule, decode, is_dataset_name, is_label_key,
-    is_label_value, is_pool_name, param_value, parse_cpu, parse_memory,
+    MAX_PRODUCES, MAX_RETRY_DELAY_SECONDS, MAX_SECRET_FIELD_LEN, MAX_SECRET_NAME_LEN,
+    MAX_SECRET_PROVIDER_LEN, MAX_SENSOR_TIMEOUT_SECONDS, MAX_TRIGGER_DATASETS,
+    MAX_VARIABLE_NAME_LEN, MapSpec, ParamSpec, ParamType, ParamValue, PipelineSpec,
+    RESERVED_ENV_PREFIX, SCHEMA_VERSION, SecretRef, SensorSpec, TaskDefaults, TaskId, TaskSpec,
+    TriggerRule, decode, is_dataset_name, is_label_key, is_label_value, is_pool_name, param_value,
+    parse_cpu, parse_memory,
 };
 pub use value::Value;
 pub use yaml::{MAX_YAML_BYTES, MAX_YAML_DEPTH, load_pipeline, parse_yaml};

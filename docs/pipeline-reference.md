@@ -212,16 +212,26 @@ with a letter or digit.
 |---|---|---|---|
 | literal string | `API_URL: "https://api.example.com"` | the text as written, after placeholder substitution; treated as non-secret | RF-001, RF-111 |
 | `{from_env: NAME}` | `API_TOKEN: { from_env: EXAMPLE_API_TOKEN }` | read from the runner's own environment when the task starts | RF-001, RF-007 |
+| `{secret: "provider:name#field"}` | `DB_PASSWORD: { secret: "file:db/creds#password" }` | resolved by the worker through a secret provider when the task starts; `#field` is optional | RF-116 |
+| `{variable: NAME}` | `ENDPOINT: { variable: api_endpoint }` | value of the stored variable `NAME`, read when the task starts | RF-116 |
 
-`from_env` is the only key of the reference mapping, and `NAME` follows the
-same name rule. Write secrets with `from_env`, never as literals (for
+A reference mapping holds exactly one of `from_env`, `secret` or
+`variable`. `from_env`'s `NAME` follows the same name rule. Write secrets
+with `from_env` or `secret`, never as literals (for
 container tasks on Kubernetes the value still ends up in the pod spec,
-RF-120). If the
-variable is not set, the attempt fails without starting a process and the
-retry policy applies (RF-007). Its value is redacted in logs and outputs
-when it is at least 4 bytes long (RF-008). `from_env: RUSTFLOW_DATABASE_URL`
-always fails the task (RF-101). Placeholders are substituted only in
-literal values, not in `from_env` values.
+RF-120). If the `from_env` variable is not set, the attempt fails without
+starting a process and the retry policy applies (RF-007). Its value is
+redacted in logs and outputs when it is at least 4 bytes long (RF-008).
+`from_env: RUSTFLOW_DATABASE_URL` always fails the task (RF-101).
+Placeholders are substituted only in literal values, not in references.
+
+`{secret: ...}` names a provider (`env`, `file` or `command`, configured on
+the worker, never in the pipeline), a secret name and an optional `#field`
+of a JSON object. `{variable: NAME}` reads a stored non-secret variable.
+Both are accepted by the schema and their references are validated, but
+resolution is not implemented yet (RF-116 parts 2 and 3): a task that uses
+one fails without starting until those parts ship, and no value is ever
+stored or logged.
 
 ### `map` keys
 

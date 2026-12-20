@@ -1,0 +1,39 @@
+id: RF-116
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-116-secrets-and-variables.md
+    - docs/adr/ADR-012-secrets-and-variables.md
+    - specs/RF-001-pipeline-schema.md
+    - specs/RF-005-retry-and-recovery.md
+    - specs/RF-008-logs-and-dashboard.md
+    - specs/RF-101-postgres-store.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own PRD row RF-105 and issue #28
+derived_code: none
+destination_paths:
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/src/lib.rs
+  - crates/rustflow-dag/tests/rf116_schema.rs
+  - crates/rustflow-scheduler/src/runner.rs
+  - specs/RF-116-secrets-and-variables.md
+  - docs/adr/ADR-012-secrets-and-variables.md
+  - docs/pipeline-reference.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []
