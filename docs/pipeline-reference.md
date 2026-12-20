@@ -197,6 +197,7 @@ mapping:
 | `node_selector` | mapping | no | none | label keys and label values; ≤ 64 entries | Kubernetes node selector (container only) | RF-120 |
 | `labels` | mapping | no | none | label keys and label values; ≤ 64 entries | labels on the container or pod (container only) | RF-120 |
 | `annotations` | mapping | no | none | label keys; string values ≤ 4096 characters, no NUL; ≤ 64 entries | Kubernetes pod annotations (container only) | RF-120 |
+| `sensor` | mapping | no | none | keys below | wait for a condition by running `command` as a probe on a fixed interval | RF-104 |
 
 `image`, `resources`, `node_selector`, `labels` and `annotations` are
 refused unless `runtime: container`. Label keys are an optional DNS prefix
@@ -238,6 +239,22 @@ literal values, not in `from_env` values.
 | `memory` | string or number | no | none | bytes, or a number with `Ki Mi Gi Ti k M G T`; 6Mi to 16Ti | memory limit, also the Kubernetes request | RF-120 |
 
 Separate requests and limits are not supported (RF-120).
+
+### `sensor` keys
+
+| Key | Type | Required | Default | Limits | Meaning | Spec |
+|---|---|---|---|---|---|---|
+| `poke_interval_seconds` | integer | no | `30` | 1–3600 | time between the end of one poke and the start of the next | RF-104 |
+| `timeout_seconds` | integer | yes | — | 1–604800 (7 days) | most time from the first poke's start until the task fails | RF-104 |
+
+A sensor runs its `command` as a probe: exit 0 is ready; a nonzero exit or the
+per-poke `timeout_seconds` is not ready and the task waits
+`poke_interval_seconds` before the next poke. `max_attempts`,
+`retry_delay_seconds` and `runtime: container` are refused with `sensor`
+(settings inherited from `defaults` are ignored for a sensor), and
+`poke_interval_seconds` may not exceed `timeout_seconds`. The schema
+diagnostics are implemented; the scheduler behavior is RF-104 part 2 and
+pending.
 
 ## `trigger` keys
 

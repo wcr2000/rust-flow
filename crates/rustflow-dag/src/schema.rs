@@ -25,6 +25,15 @@ pub const MAX_ACTIVE_RUNS_LIMIT: u32 = 1_000;
 /// Upper bound for a task's `max_concurrency` (RF-115).
 pub const MAX_CONCURRENCY_LIMIT: u32 = 10_000;
 
+/// Default sensor poke interval in seconds (RF-104).
+pub const DEFAULT_POKE_INTERVAL_SECONDS: u32 = 30;
+
+/// Upper bound for `sensor.poke_interval_seconds` (one hour, RF-104).
+pub const MAX_POKE_INTERVAL_SECONDS: u32 = 3_600;
+
+/// Upper bound for `sensor.timeout_seconds` (seven days, RF-104).
+pub const MAX_SENSOR_TIMEOUT_SECONDS: u64 = 604_800;
+
 /// A validated task identifier.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId(String);
@@ -302,6 +311,20 @@ pub struct TaskSpec {
     /// Run `command` in a container instead of as a process on the worker
     /// (RF-120, `runtime: container`).
     pub container: Option<ContainerSpec>,
+    /// Wait for a condition by running `command` as a probe on a fixed
+    /// interval (RF-104). `None` means the task runs once.
+    pub sensor: Option<SensorSpec>,
+}
+
+/// How a task waits for a condition by polling its `command` (RF-104).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SensorSpec {
+    /// Time between the end of one poke and the start of the next, in
+    /// seconds; 1 to 3600, default 30.
+    pub poke_interval_seconds: u32,
+    /// Most time from the first poke's start until the task fails, in
+    /// seconds; 1 to 604800.
+    pub timeout_seconds: u64,
 }
 
 /// How a `runtime: container` task runs (RF-120).
@@ -588,6 +611,7 @@ const TASK_FIELDS: &[&str] = &[
     "node_selector",
     "labels",
     "annotations",
+    "sensor",
 ];
 const RESOURCE_FIELDS: &[&str] = &["cpu", "memory"];
 /// Task fields that only `runtime: container` accepts (RF-120).
@@ -599,6 +623,7 @@ const CONTAINER_FIELDS: &[&str] = &[
     "annotations",
 ];
 const MAP_FIELDS: &[&str] = &["over", "path", "max_copies"];
+const SENSOR_FIELDS: &[&str] = &["poke_interval_seconds", "timeout_seconds"];
 const ENV_REF_FIELDS: &[&str] = &["from_env"];
 
 fn is_identifier(s: &str) -> bool {
@@ -1410,6 +1435,31 @@ impl Decoder {
             }
         };
         let container = self.container(&f, path);
+        let sensor = self.sensor(&f, path);
+        let has_sensor = sensor.as_ref().is_some_and(Option::is_some);
+        if has_sensor {
+            for key in ["max_attempts", "retry_delay_seconds"] {
+                if f.contains_key(key) {
+                    self.push(
+                        K::InvalidValue,
+                        join(path, key),
+                        format!(
+                            "`{key}` does not apply to a sensor task; a sensor polls every \
+                             `sensor.poke_interval_seconds` until `sensor.timeout_seconds`"
+                        ),
+                    );
+                }
+            }
+            if matches!(f.get("runtime"), Some(Value::Str(s)) if s == "container") {
+                self.push(
+                    K::InvalidValue,
+                    join(path, "sensor"),
+                    "a sensor runs its probe as a process on a worker; `runtime: container` \
+                     is not supported with `sensor`"
+                        .into(),
+                );
+            }
+        }
         let produces = match f.get("produces") {
             None => Some(Vec::new()),
             Some(v) => self.dataset_list(v, &join(path, "produces"), MAX_PRODUCES),
@@ -1430,8 +1480,18 @@ impl Decoder {
             command: command?,
             depends_on: depends_on?,
             timeout_seconds: own.timeout_seconds.or(d.timeout_seconds),
-            max_attempts: own.max_attempts.or(d.max_attempts),
-            retry_delay_seconds: own.retry_delay_seconds.or(d.retry_delay_seconds),
+            // A sensor polls; the retry settings, own or inherited, do not
+            // apply to it (RF-104).
+            max_attempts: if has_sensor {
+                None
+            } else {
+                own.max_attempts.or(d.max_attempts)
+            },
+            retry_delay_seconds: if has_sensor {
+                None
+            } else {
+                own.retry_delay_seconds.or(d.retry_delay_seconds)
+            },
             idempotent: own.idempotent.or(d.idempotent).unwrap_or(false),
             env: env?,
             max_concurrency,
@@ -1441,6 +1501,7 @@ impl Decoder {
             produces: produces?,
             pool: pool?,
             container: container?,
+            sensor: sensor?,
         })
     }
 
@@ -1707,6 +1768,60 @@ impl Decoder {
             path: list_path?,
             max_copies: max_copies?,
         })
+    }
+
+    /// The `sensor` block of a task (RF-104).
+    fn sensor(&mut self, f: &BTreeMap<&str, &Value>, path: &str) -> Option<Option<SensorSpec>> {
+        let Some(v) = f.get("sensor") else {
+            return Some(None);
+        };
+        let sp = join(path, "sensor");
+        let Value::Map(entries) = v else {
+            self.wrong_type(&sp, "a mapping with `timeout_seconds`", v);
+            return None;
+        };
+        let errors_before = self.diags.len();
+        let sf = self.fields(entries, &sp, SENSOR_FIELDS);
+        let poke_interval_seconds = match sf.get("poke_interval_seconds") {
+            None => Some(DEFAULT_POKE_INTERVAL_SECONDS),
+            Some(v) => self
+                .int_in_range(
+                    v,
+                    &join(&sp, "poke_interval_seconds"),
+                    1,
+                    i64::from(MAX_POKE_INTERVAL_SECONDS),
+                )
+                .map(|n| n as u32),
+        };
+        let timeout_seconds = self.required(&sf, &sp, "timeout_seconds").and_then(|v| {
+            self.int_in_range(
+                v,
+                &join(&sp, "timeout_seconds"),
+                1,
+                i64::try_from(MAX_SENSOR_TIMEOUT_SECONDS).unwrap_or(i64::MAX),
+            )
+            .map(|n| n as u64)
+        });
+        if let (Some(poke), Some(timeout)) = (poke_interval_seconds, timeout_seconds)
+            && u64::from(poke) > timeout
+        {
+            self.push(
+                K::InvalidValue,
+                join(&sp, "poke_interval_seconds"),
+                format!(
+                    "`{poke}` is longer than `timeout_seconds` {timeout}; the first poke \
+                     could not finish before the wait bound"
+                ),
+            );
+            return None;
+        }
+        if self.diags.len() != errors_before {
+            return None;
+        }
+        Some(Some(SensorSpec {
+            poke_interval_seconds: poke_interval_seconds?,
+            timeout_seconds: timeout_seconds?,
+        }))
     }
 
     fn command(&mut self, v: &Value, path: &str) -> Option<Vec<String>> {
