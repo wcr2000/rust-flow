@@ -1,0 +1,31 @@
+{
+  "engine": "airflow",
+  "workload": "w5_cron_fleet",
+  "pipelines": [
+    "w5_m01",
+    "w5_m02",
+    "w5_m03",
+    "w5_m04",
+    "w5_m05",
+    "w5_m06",
+    "w5_m07",
+    "w5_m08",
+    "w5_m09",
+    "w5_m10",
+    "w5_f01",
+    "w5_f02",
+    "w5_f03",
+    "w5_f04",
+    "w5_f05",
+    "w5_f06",
+    "w5_f07",
+    "w5_f08",
+    "w5_f09",
+    "w5_f10"
+  ],
+  "kind": "cron",
+  "repeat": 1,
+  "start_ms": 1797664770126,
+  "minutes": 2.0,
+  "end_ms": 1797664890127
+}

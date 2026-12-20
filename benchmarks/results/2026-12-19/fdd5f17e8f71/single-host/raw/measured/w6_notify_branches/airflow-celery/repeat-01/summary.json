@@ -1,0 +1,183 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w6_notify_branches",
+    "pipelines": [
+      "w6_notify"
+    ],
+    "kind": "serial",
+    "repeat": 1,
+    "start_ms": 1797666107768,
+    "end_ms": 1797666199516
+  },
+  "runs_triggered": 10,
+  "runs_seen": 10,
+  "run_states": {
+    "failed": 1,
+    "success": 9
+  },
+  "attempts": 50,
+  "effects": 39,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 10,
+      "p50": 529,
+      "p95": 12505,
+      "p99": 12505,
+      "min": 82,
+      "max": 12505
+    },
+    "first_user_ms": {
+      "n": 10,
+      "p50": 721.77783203125,
+      "p95": 14022.4599609375,
+      "p99": 14022.4599609375,
+      "min": 281.19384765625,
+      "max": 14022.4599609375
+    },
+    "dispatch_ms": {
+      "n": 40,
+      "p50": 23,
+      "p95": 25,
+      "p99": 11029,
+      "min": 22,
+      "max": 11029
+    },
+    "handoff_ms": {
+      "n": 28,
+      "p50": 900,
+      "p95": 948,
+      "p99": 983,
+      "min": 302,
+      "max": 983
+    },
+    "handoff_user_ms": {
+      "n": 28,
+      "p50": 1107.322265625,
+      "p95": 1150.719482421875,
+      "p99": 1187.390869140625,
+      "min": 509.243408203125,
+      "max": 1187.390869140625
+    },
+    "overhead_ms": {
+      "n": 9,
+      "p50": 4599.0,
+      "p95": 17453.0,
+      "p99": 17453.0,
+      "min": 3895.0,
+      "max": 17453.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 11,
+    "failures_expected_by_design": true
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 92,
+        "mem_mib": {
+          "n": 92,
+          "p50": 97.4453125,
+          "p95": 98.42578125,
+          "p99": 100.33984375,
+          "min": 83.69140625,
+          "max": 100.33984375
+        },
+        "cpu_seconds": 4.596928999999999
+      },
+      "redis": {
+        "samples": 92,
+        "mem_mib": {
+          "n": 92,
+          "p50": 3.76171875,
+          "p95": 4.0546875,
+          "p99": 4.265625,
+          "min": 3.51171875,
+          "max": 4.265625
+        },
+        "cpu_seconds": 1.044575
+      },
+      "api-server": {
+        "samples": 92,
+        "mem_mib": {
+          "n": 92,
+          "p50": 255.67578125,
+          "p95": 256.01953125,
+          "p99": 256.23046875,
+          "min": 229.09765625,
+          "max": 256.23046875
+        },
+        "cpu_seconds": 3.4704490000000003
+      },
+      "scheduler": {
+        "samples": 92,
+        "mem_mib": {
+          "n": 92,
+          "p50": 201.66015625,
+          "p95": 202.1640625,
+          "p99": 202.32421875,
+          "min": 165.15234375,
+          "max": 202.32421875
+        },
+        "cpu_seconds": 4.165882
+      },
+      "dag-processor": {
+        "samples": 92,
+        "mem_mib": {
+          "n": 92,
+          "p50": 190.76171875,
+          "p95": 192.3125,
+          "p99": 218.2578125,
+          "min": 188.9765625,
+          "max": 218.2578125
+        },
+        "cpu_seconds": 2.3636740000000014
+      },
+      "worker": {
+        "samples": 92,
+        "mem_mib": {
+          "n": 92,
+          "p50": 3814.68359375,
+          "p95": 3843.3515625,
+          "p99": 3843.828125,
+          "min": 161.1171875,
+          "max": 3843.828125
+        },
+        "cpu_seconds": 21.931265000000003
+      }
+    },
+    "total_mem_mib": {
+      "n": 92,
+      "p50": 4566.70703125,
+      "p95": 4595.2109375,
+      "p99": 4595.74609375,
+      "min": 831.7578125,
+      "max": 4595.74609375
+    },
+    "total_peak_mib": 4595.74609375,
+    "total_cpu_seconds": 37.572774
+  }
+}

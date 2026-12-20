@@ -1,0 +1,182 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w2_fanout_static",
+    "pipelines": [
+      "w2_static_d1s_c16"
+    ],
+    "kind": "serial",
+    "repeat": 4,
+    "start_ms": 1797661793460,
+    "end_ms": 1797661845313
+  },
+  "runs_triggered": 2,
+  "runs_seen": 2,
+  "run_states": {
+    "success": 2
+  },
+  "attempts": 204,
+  "effects": 204,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 2,
+      "p50": 147,
+      "p95": 12316,
+      "p99": 12316,
+      "min": 147,
+      "max": 12316
+    },
+    "first_user_ms": {
+      "n": 2,
+      "p50": 342.93115234375,
+      "p95": 13837.341552734375,
+      "p99": 13837.341552734375,
+      "min": 342.93115234375,
+      "max": 13837.341552734375
+    },
+    "dispatch_ms": {
+      "n": 204,
+      "p50": 5512,
+      "p95": 11650,
+      "p99": 13910,
+      "min": 24,
+      "max": 13911
+    },
+    "handoff_ms": {
+      "n": 202,
+      "p50": 6238,
+      "p95": 12663,
+      "p99": 14923,
+      "min": 825,
+      "max": 14924
+    },
+    "handoff_user_ms": {
+      "n": 202,
+      "p50": 6746.77587890625,
+      "p95": 13195.83740234375,
+      "p99": 15174.764404296875,
+      "min": 1177.690673828125,
+      "max": 15176.040283203125
+    },
+    "overhead_ms": {
+      "n": 2,
+      "p50": 17354.0,
+      "p95": 27512.0,
+      "p99": 27512.0,
+      "min": 17354.0,
+      "max": 27512.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 52,
+        "mem_mib": {
+          "n": 52,
+          "p50": 131.65625,
+          "p95": 134.34375,
+          "p99": 135.19140625,
+          "min": 84.0390625,
+          "max": 135.19140625
+        },
+        "cpu_seconds": 7.140026000000001
+      },
+      "redis": {
+        "samples": 52,
+        "mem_mib": {
+          "n": 52,
+          "p50": 4.05859375,
+          "p95": 4.38671875,
+          "p99": 4.4296875,
+          "min": 3.515625,
+          "max": 4.4296875
+        },
+        "cpu_seconds": 0.754514
+      },
+      "api-server": {
+        "samples": 52,
+        "mem_mib": {
+          "n": 52,
+          "p50": 268.19140625,
+          "p95": 272.81640625,
+          "p99": 273.1171875,
+          "min": 229.83203125,
+          "max": 273.1171875
+        },
+        "cpu_seconds": 11.400743
+      },
+      "scheduler": {
+        "samples": 52,
+        "mem_mib": {
+          "n": 52,
+          "p50": 207.6640625,
+          "p95": 308.5859375,
+          "p99": 343.1953125,
+          "min": 171.828125,
+          "max": 343.1953125
+        },
+        "cpu_seconds": 11.730825999999999
+      },
+      "dag-processor": {
+        "samples": 52,
+        "mem_mib": {
+          "n": 52,
+          "p50": 188.6796875,
+          "p95": 190.3203125,
+          "p99": 190.3203125,
+          "min": 188.65625,
+          "max": 190.3203125
+        },
+        "cpu_seconds": 0.9485130000000002
+      },
+      "worker": {
+        "samples": 52,
+        "mem_mib": {
+          "n": 52,
+          "p50": 4069.8828125,
+          "p95": 4506.3828125,
+          "p99": 4508.66015625,
+          "min": 163.34765625,
+          "max": 4508.66015625
+        },
+        "cpu_seconds": 88.355019
+      }
+    },
+    "total_mem_mib": {
+      "n": 52,
+      "p50": 4873.80859375,
+      "p95": 5314.89453125,
+      "p99": 5316.1875,
+      "min": 841.40625,
+      "max": 5316.1875
+    },
+    "total_peak_mib": 5316.1875,
+    "total_cpu_seconds": 120.329641
+  }
+}

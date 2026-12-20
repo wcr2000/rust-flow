@@ -1,0 +1,2 @@
+run_id,engine,version,commit,profile,workload,repeat,concurrency,started_at,elapsed_ms,core_idle_mib,total_idle_mib,total_peak_mib,cpu_seconds,tasks_completed,runs_completed,p50_queue_ms,p95_queue_ms,p99_queue_ms,recovery_ms,correctness_pass,failed_tasks,duplicate_effects,lost_runs,measurement_status,raw_log_path
+repeat-00,rustflow,fdd5f17e8f71,fdd5f17e8f71,kind/rustflow-k8s,w2_fanout_static,0,16,1797688850727,7423,null,null,null,null,102,1,null,null,null,null,True,0,0,0,measured,/opt/rfbench/results/measured_kind/w2_fanout_static/rustflow-k8s/repeat-00

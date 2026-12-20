@@ -1,0 +1,178 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w5_cron_fleet",
+    "pipelines": [
+      "w5_m01",
+      "w5_m02",
+      "w5_m03",
+      "w5_m04",
+      "w5_m05",
+      "w5_m06",
+      "w5_m07",
+      "w5_m08",
+      "w5_m09",
+      "w5_m10",
+      "w5_f01",
+      "w5_f02",
+      "w5_f03",
+      "w5_f04",
+      "w5_f05",
+      "w5_f06",
+      "w5_f07",
+      "w5_f08",
+      "w5_f09",
+      "w5_f10"
+    ],
+    "kind": "cron",
+    "repeat": 1,
+    "start_ms": 1797664770126,
+    "minutes": 2.0,
+    "end_ms": 1797664890127
+  },
+  "runs_triggered": 0,
+  "runs_seen": 50,
+  "run_states": {
+    "success": 50
+  },
+  "attempts": 150,
+  "effects": 150,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 50,
+      "p50": 955,
+      "p95": 270670,
+      "p99": 270674,
+      "min": 615,
+      "max": 270674
+    },
+    "first_user_ms": {
+      "n": 50,
+      "p50": 1380.619873046875,
+      "p95": 272781.0129394531,
+      "p99": 272788.3376464844,
+      "min": 1013.35400390625,
+      "max": 272788.3376464844
+    },
+    "dispatch_ms": {
+      "n": 150,
+      "p50": 92,
+      "p95": 286,
+      "p99": 505,
+      "min": 27,
+      "max": 526
+    },
+    "handoff_ms": {
+      "n": 100,
+      "p50": 335,
+      "p95": 1130,
+      "p99": 1157,
+      "min": 100,
+      "max": 1187
+    },
+    "handoff_user_ms": {
+      "n": 100,
+      "p50": 933.6650390625,
+      "p95": 1705.858642578125,
+      "p99": 1744.69677734375,
+      "min": 447.397705078125,
+      "max": 1782.81494140625
+    },
+    "overhead_ms": {
+      "n": 50,
+      "p50": 4335.0,
+      "p95": 275544.0,
+      "p99": 275556.0,
+      "min": 3159.0,
+      "max": 275556.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 152,
+        "mem_mib": {
+          "n": 152,
+          "p50": 105.4609375,
+          "p95": 106.8125,
+          "p99": 116.17578125,
+          "min": 89.8515625,
+          "max": 123.49609375
+        },
+        "cpu_seconds": 7.751509
+      },
+      "api-server": {
+        "samples": 152,
+        "mem_mib": {
+          "n": 152,
+          "p50": 269.9609375,
+          "p95": 270.35546875,
+          "p99": 270.93359375,
+          "min": 233.359375,
+          "max": 270.9609375
+        },
+        "cpu_seconds": 8.442528000000001
+      },
+      "scheduler": {
+        "samples": 152,
+        "mem_mib": {
+          "n": 152,
+          "p50": 947.35546875,
+          "p95": 1466.4453125,
+          "p99": 1471.16015625,
+          "min": 385.32421875,
+          "max": 1471.296875
+        },
+        "cpu_seconds": 58.00704
+      },
+      "dag-processor": {
+        "samples": 152,
+        "mem_mib": {
+          "n": 152,
+          "p50": 193.32421875,
+          "p95": 193.6953125,
+          "p99": 200.1484375,
+          "min": 190.765625,
+          "max": 224.14453125
+        },
+        "cpu_seconds": 4.009468
+      }
+    },
+    "total_mem_mib": {
+      "n": 152,
+      "p50": 1517.40234375,
+      "p95": 2034.31640625,
+      "p99": 2040.49609375,
+      "min": 899.31640625,
+      "max": 2040.90234375
+    },
+    "total_peak_mib": 2040.90234375,
+    "total_cpu_seconds": 78.210545
+  }
+}

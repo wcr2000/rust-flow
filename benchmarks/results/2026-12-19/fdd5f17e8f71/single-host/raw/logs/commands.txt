@@ -1,0 +1,137 @@
+# Commands run (2026-12-19, WSL distro RFBench on worker node)
+
+## Images (built once, unchanged Dockerfiles)
+docker build -t rustflow-bench/rustflow:dev benchmarks/config/rustflow
+docker build -t rustflow-bench/airflow:3.1.7 benchmarks/config/airflow
+
+## Measured suite (raw/logs/measured.sh.log)
+#!/usr/bin/env bash
+set -uo pipefail
+cd /opt/rfbench/rustflow/benchmarks/scripts
+RES=/opt/rfbench/results/measured
+mkdir -p "$RES"
+echo "=== measured suite start $(date -u +%FT%TZ) ==="
+run() {
+  echo ""
+  echo "### $(date -u +%FT%TZ) $*"
+  "$@"
+  echo "### RC=$? for: $*"
+}
+
+# w1_sequential: all single-host engines, 5 repeats, 2 runs per repeat, d100ms + d1s
+run ./run_suite.sh --no-build --profile single-host \
+  --engines rustflow,airflow-local,airflow-celery \
+  --workload w1_sequential --pipelines w1_seq_d100ms,w1_seq_d1s --runs 2 --repeats 5 --results "$RES"
+
+# w2_fanout_static: c16 only, 5 repeats, 2 runs per repeat
+run ./run_suite.sh --no-build --profile single-host \
+  --engines rustflow,airflow-local,airflow-celery \
+  --workload w2_fanout_static --pipelines w2_static_d1s_c16 --runs 2 --repeats 5 --results "$RES"
+
+# w2_fanout_mapped: Airflow only (RustFlow N/A), 5 repeats, 2 runs
+run ./run_suite.sh --no-build --profile single-host \
+  --engines airflow-local,airflow-celery \
+  --workload w2_fanout_mapped --pipelines w2_mapped_d1s_c16 --runs 2 --repeats 5 --results "$RES"
+
+# w3_retry_timeout: 5 repeats, 2 runs per repeat
+run ./run_suite.sh --no-build --profile single-host \
+  --engines rustflow,airflow-local,airflow-celery \
+  --workload w3_retry_timeout --runs 2 --repeats 5 --results "$RES"
+
+# w4_short_tasks_load: rate 30 only, 1-minute window, 3 repeats (reduced)
+run ./run_suite.sh --no-build --profile single-host \
+  --engines rustflow,airflow-local,airflow-celery \
+  --workload w4_short_tasks_load --rate 30 --minutes 1 --repeats 3 --results "$RES"
+
+# w5_cron_fleet: 2-minute window, 3 repeats (reduced)
+run ./run_suite.sh --no-build --profile single-host \
+  --engines rustflow,airflow-local,airflow-celery \
+  --workload w5_cron_fleet --minutes 2 --repeats 3 --results "$RES"
+
+# w6_notify_branches: Airflow only (RustFlow N/A), 3 repeats, 10 runs
+run ./run_suite.sh --no-build --profile single-host \
+  --engines airflow-local,airflow-celery \
+  --workload w6_notify_branches --runs 10 --repeats 3 --results "$RES"
+
+echo "=== measured suite done $(date -u +%FT%TZ) ==="
+
+## Preflight gate
+#!/usr/bin/env bash
+set -uo pipefail
+cp <host-share>/rfbench/apply_patch2.py /opt/rfbench/apply_patch2.py
+python3 /opt/rfbench/apply_patch2.py
+cd /opt/rfbench/rustflow/benchmarks/scripts
+RES=/opt/rfbench/results/preflight
+run() {
+  echo ""
+  echo "### $*"
+  "$@"
+  echo "### RC=$? for: $*"
+}
+run ./run_suite.sh --no-build --profile single-host --engines airflow-local \
+  --workload w2_fanout_mapped --pipelines w2_mapped_d1s_c16 --runs 1 --repeats 1 --results "$RES"
+run ./run_suite.sh --no-build --profile single-host --engines rustflow \
+  --workload w5_cron_fleet --minutes 2 --repeats 1 --results "$RES"
+run ./run_suite.sh --no-build --profile single-host --engines airflow-local \
+  --workload w5_cron_fleet --minutes 2 --repeats 1 --results "$RES"
+run ./run_suite.sh --no-build --profile single-host --engines airflow-celery \
+  --workload w5_cron_fleet --minutes 2 --repeats 1 --results "$RES"
+echo "=== preflight_fix done $(date -u +%FT%TZ) ==="
+
+## Preflight (first pass)
+#!/usr/bin/env bash
+set -uo pipefail
+cd /opt/rfbench/rustflow/benchmarks/scripts
+chmod +x *.sh *.py 2>/dev/null || true
+# clean any leftover benchmark containers
+docker ps -aq --filter name=rfbench- | xargs -r docker rm -f >/dev/null 2>&1 || true
+RES=/opt/rfbench/results/preflight
+mkdir -p "$RES"
+echo "=== preflight start $(date -u +%FT%TZ) ==="
+
+run() {
+  echo ""
+  echo "### $*"
+  "$@"
+  local rc=$?
+  echo "### RC=$rc for: $*"
+  if [ "$rc" -ne 0 ]; then
+    echo "### PREFLIGHT FAILED: $*"
+    exit 1
+  fi
+}
+
+# RustFlow: supported workloads
+run ./run_suite.sh --no-build --profile single-host --engines rustflow \
+  --workload w1_sequential --pipelines w1_seq_d100ms --runs 1 --repeats 1 --results "$RES"
+run ./run_suite.sh --no-build --profile single-host --engines rustflow \
+  --workload w2_fanout_static --pipelines w2_static_d1s_c16 --runs 1 --repeats 1 --results "$RES"
+run ./run_suite.sh --no-build --profile single-host --engines rustflow \
+  --workload w3_retry_timeout --runs 1 --repeats 1 --results "$RES"
+run ./run_suite.sh --no-build --profile single-host --engines rustflow \
+  --workload w4_short_tasks_load --rate 30 --minutes 1 --repeats 1 --results "$RES"
+run ./run_suite.sh --no-build --profile single-host --engines rustflow \
+  --workload w5_cron_fleet --minutes 2 --repeats 1 --results "$RES"
+
+# Airflow engines: all workloads incl. Airflow-only (w2 mapped, w6)
+for E in airflow-local airflow-celery; do
+  run ./run_suite.sh --no-build --profile single-host --engines "$E" \
+    --workload w1_sequential --pipelines w1_seq_d100ms --runs 1 --repeats 1 --results "$RES"
+  run ./run_suite.sh --no-build --profile single-host --engines "$E" \
+    --workload w2_fanout_static --pipelines w2_static_d1s_c16 --runs 1 --repeats 1 --results "$RES"
+  run ./run_suite.sh --no-build --profile single-host --engines "$E" \
+    --workload w2_fanout_mapped --pipelines w2_mapped_d1s_c16 --runs 1 --repeats 1 --results "$RES"
+  run ./run_suite.sh --no-build --profile single-host --engines "$E" \
+    --workload w3_retry_timeout --runs 1 --repeats 1 --results "$RES"
+  run ./run_suite.sh --no-build --profile single-host --engines "$E" \
+    --workload w4_short_tasks_load --rate 30 --minutes 1 --repeats 1 --results "$RES"
+  run ./run_suite.sh --no-build --profile single-host --engines "$E" \
+    --workload w5_cron_fleet --minutes 2 --repeats 1 --results "$RES"
+  run ./run_suite.sh --no-build --profile single-host --engines "$E" \
+    --workload w6_notify_branches --runs 3 --repeats 1 --results "$RES"
+done
+
+echo "=== preflight done $(date -u +%FT%TZ) ==="
+
+## Patches applied
+(see patches/harness-fixes.diff)

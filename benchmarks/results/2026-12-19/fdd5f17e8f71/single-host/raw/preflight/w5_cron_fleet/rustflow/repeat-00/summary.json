@@ -1,0 +1,142 @@
+{
+  "window": {
+    "engine": "rustflow",
+    "workload": "w5_cron_fleet",
+    "pipelines": [
+      "w5_m01",
+      "w5_m02",
+      "w5_m03",
+      "w5_m04",
+      "w5_m05",
+      "w5_m06",
+      "w5_m07",
+      "w5_m08",
+      "w5_m09",
+      "w5_m10",
+      "w5_f01",
+      "w5_f02",
+      "w5_f03",
+      "w5_f04",
+      "w5_f05",
+      "w5_f06",
+      "w5_f07",
+      "w5_f08",
+      "w5_f09",
+      "w5_f10"
+    ],
+    "kind": "cron",
+    "repeat": 0,
+    "start_ms": 1797658590000,
+    "minutes": 2.0,
+    "end_ms": 1797658710978
+  },
+  "runs_triggered": 0,
+  "runs_seen": 30,
+  "run_states": {
+    "succeeded": 30
+  },
+  "attempts": 90,
+  "effects": 90,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 30,
+      "p50": 68,
+      "p95": 182,
+      "p99": 182,
+      "min": 2,
+      "max": 182
+    },
+    "first_user_ms": {
+      "n": 30,
+      "p50": 107.292236328125,
+      "p95": 220.058837890625,
+      "p99": 220.81201171875,
+      "min": 55.764892578125,
+      "max": 220.81201171875
+    },
+    "dispatch_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "handoff_ms": {
+      "n": 60,
+      "p50": 0,
+      "p95": 0,
+      "p99": 0,
+      "min": 0,
+      "max": 0
+    },
+    "handoff_user_ms": {
+      "n": 60,
+      "p50": 54.095703125,
+      "p95": 77.02392578125,
+      "p99": 77.185546875,
+      "min": 52.40966796875,
+      "max": 77.185546875
+    },
+    "overhead_ms": {
+      "n": 30,
+      "p50": 240.0,
+      "p95": 346.0,
+      "p99": 346.0,
+      "min": 235.0,
+      "max": 346.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "rustflow": {
+        "samples": 168,
+        "mem_mib": {
+          "n": 168,
+          "p50": 13.921875,
+          "p95": 17.30078125,
+          "p99": 18.3984375,
+          "min": 8.67578125,
+          "max": 18.515625
+        },
+        "cpu_seconds": 1.0222330000000002
+      }
+    },
+    "total_mem_mib": {
+      "n": 168,
+      "p50": 13.921875,
+      "p95": 17.30078125,
+      "p99": 18.3984375,
+      "min": 8.67578125,
+      "max": 18.515625
+    },
+    "total_peak_mib": 18.515625,
+    "total_cpu_seconds": 1.0222330000000002
+  }
+}

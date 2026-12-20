@@ -1,0 +1,536 @@
+No kind clusters found.
+Creating cluster "rfbench" ...
+ • Ensuring node image (kindest/node:v1.34.0) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.34.0) 🖼
+ • Pwrote 20 pipelines to /tmp/rfbench.6LSI80/pipelines-gen
+rustflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+rustflow: 120 attempts -> /opt/rfbench/results/measured_kind/w5_cron_fleet/rustflow-k8s/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 40,
+    "p50": 123,
+    "p95": 195,
+    "p99": 195,
+    "min": 39,
+    "max": 195
+  },
+  "handoff_ms": {
+    "n": 80,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 59 attempts -> /opt/rfbench/results/measured_kind/w5_cron_fleet/airflow-k8s/repeat-00/attempts.csv
+{
+  "correctness": false,
+  "first_task_ms": {
+    "n": 3,
+    "p50": 67779,
+    "p95": 289025,
+    "p99": 289025,
+    "min": 38901,
+    "max": 289025
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 18264,
+    "p95": 60237,
+    "p99": 60237,
+    "min": 18264,
+    "max": 60237
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 150 attempts -> /opt/rfbench/results/measured_kind/w5_cron_fleet/airflow-multi/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 1021,
+    "p95": 270733,
+    "p99": 270733,
+    "min": 738,
+    "max": 270733
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 235,
+    "p95": 1064,
+    "p99": 1064,
+    "min": -400,
+    "max": 1064
+  }
+}
+<<< 2026-12-19T13:47:20Z rc=0 workload=w5_cron_fleet
+>>> 2026-12-19T13:47:20Z workload=w1_sequential engines=rustflow-k8s,airflow-k8s,airflow-multi extra=--pipelines w1_seq_d100ms --runs 1 --repeats 1
+wrote 3 pipelines to /tmp/rfbench.j6JbIy/pipelines-gen
+rustflow w1_sequential: 1 runs triggered, 0 not finished in time
+rustflow: 20 attempts -> /opt/rfbench/results/measured_kind/w1_sequential/rustflow-k8s/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 1,
+    "p50": 97,
+    "p95": 97,
+    "p99": 97,
+    "min": 97,
+    "max": 97
+  },
+  "handoff_ms": {
+    "n": 19,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797688280567-w1_seq_d100ms-00000
+airflow w1_sequential: 1 runs triggered, 0 not finished in time
+airflow: 20 attempts -> /opt/rfbench/results/measured_kind/w1_sequential/airflow-k8s/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "[13:56:38] repeat 0: airflow-multi w1_sequential (parallel 32)
+I1219 20:56:42.034038   61537 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+I1219 20:56:42.035417   61537 warnings.go:110] "Warnairflow w1_sequential: 1 runs triggered, 0 not finished in t[13:59:03] results in /opt/rfbench/results/measured_kind
+No kind clusters found.
+Creating cluster "rfbench" ...
+ • Ensuring node image (kindest/node:v1.34.0) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.34.0) 🖼
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s fowrote 2 pipelines to /tmp/rfbench.QE97DH/pipelines-gen
+rustflow w2_fanout_static: 1 runs triggered, 0 not finished in time
+rustflow: 102 attempts -> /opt/rfbench/results/measured_kind/w2_fanout_static/rustflow-k8s/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 1,
+    "p50": 46,
+    "p95": 46,
+    "p99": 46,
+    "min": 46,
+    "max": 46
+  },
+  "handoff_ms": {
+    "n": 101,
+    "p50": 1223,
+    "p95": 2812,
+    "p99": 3673,
+    "min": 0,
+    "max": 3673
+  }
+}
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r00-1797688963337-w2_static_d1s_c16-00000
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r00-1797688963337-w2_static_d1s_c16-00000
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r00-1797688963337-w2_static_d1s_c16-00000
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r00-1797688963337-w2_static_d1s_c16-00000
+w[14:07:46] repeat 0: airflow-multi w2_fanout_static (parallel 32)
+I1219 21:07:50.824639  106752 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+I1219 21:07:50.825941  106752 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+[14:09:50] results in /opt/rfbench/results/measured_kind
+No kind clusters found.
+Creating cluster "rfbench" ...
+ • Ensuring node image (kindest/node:v1.34.0) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.34.0) 🖼
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 16s 💚
+Set kubectl context to "kind-rfbench"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-rfbench
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
+Image: "rustflow-bench/rustflow:dev" with ID "sha256:a179225e75d1840ac439de6455513b2a15ce2ec134d8103d6d5420c50e4e5407" not yet present on node "rfbench-control-plane", loading...
+Image: "rustflow-bench/airflow:3.1.7" with ID "sha256:1470b3a3e8f2a9dbe461b5f28e07d857bfe5721e2473d8301af7016a61049f70" not yet present on node "rfbench-control-plane", loadingwaiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r00-1797689586611-w2_mapped_d1s_c16-00000
+waiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r00-1797689586611-w2_mapped_d1s_c16-00000
+waiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r00-1797689586611-w2_mapped_d1s_[14:18:10] repeat 0: airflow-multi w2_fanout_mapped (parallel 32)
+I1219 21:18:14.132820  150694 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+I1219 21:18:14.133545  150694 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+[14:20:14] results in /opt/rfbench/results/measured_kind
+No kind clusters found.
+Creating cluster "rfbench" ...
+ • Ensuring node image (kindest/node:v1.34.0) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.34.0) 🖼
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 14s 💚
+Set kubectl context to "kind-rfbench"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-rfbench
+
+Thanks for using kind! 😊
+Image: "rustflow-bench/rustflow:dev" with ID "sha256:a179225e75d1840ac439de6455513b2a15ce2ec134d8103d6d5420c50e4e5407" not yet present on node "rfbench-control-plane", loading...
+Image: "rustflow-bench/airflow:3.1.7" with ID "sha256:1470b3a3e8f2a9dbe461b5f28e07d857bfe5721e2473d8301af7016a61049f70" not yet present on node "rfbench-control-plane", loading...
+[14:22:00] repeat 0: rustflow-k8s w3_retry_timeout (parallel 32)
+[14:22:31] repeat 0: airflow-k8s w3_retry_timeout (parallel 32)
+I1219 21:22:35.063728  162694 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+[14:25:33] repeat 0: airflow-multi w3_retry_timeout (parallel 32)
+I1219 21:25:37.471835  168146 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+I1219 21:25:37.472583  168146 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+[14:27:54] results in /opt/rfbench/results/measured_kind
+No kind clusters found.
+Creating cluster "rfbench" ...
+ • Ensuring node image (kindest/node:v1.34.0) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.34.0) 🖼
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 15s 💚
+Set kubectl context to "kind-rfbench"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-rfbench
+
+Have a nice day! 👋
+Image: "rustflow-bench/rustflow:dev" with ID "sha256:a179225e75d1840ac439de6455513b2a15ce2ec134d8103d6d5420c50e4e5407" not yet present on node "rfbench-control-plane", loading...
+Image: "rustflow-bench/airflow:3.1.7" with ID "sha256:1470b3a3e8f2a9dbe461b5f28e07d857bfe5721e2473d8301af7016a61049f70" not yet present on node "rfbench-control-plane", loading...
+[14:29:40] rustflow-k8s w6_notify_branches: N/A (N/A: w6_notify_branches waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00000
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00000
+waiting for 1 runs, e.g. w6[14:42:36] repeat 0: airflow-multi w6_notify_branches (parallel 32)
+I1219 21:42:41.109104  200060 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+I1219 21:42:41.109165  200060 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+[14:46:02] results in /opt/rfbench/results/measured_kind
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00003
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00003
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00004
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00004
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00005
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00005
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00006
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00006
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00007
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00007
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00008
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00008
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00009
+waiting for 1 runs, e.g. w6_notify/bench-w6_notify_branches-r00-1797690678627-w6_notify-00009
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured_kind/w6_notify_branches/airflow-k8s/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 13929,
+    "p95": 20574,
+    "p99": 20574,
+    "min": 13569,
+    "max": 20574
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 13861,
+    "p95": 15611,
+    "p99": 17518,
+    "min": 12700,
+    "max": 17518
+  }
+}
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured_kind/w6_notify_branches/airflow-multi/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 509,
+    "p95": 1233,
+    "p99": 1233,
+    "min": 128,
+    "max": 1233
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 542,
+    "p95": 861,
+    "p99": 955,
+    "min": 172,
+    "max": 955
+  }
+}
+<<< 2026-12-19T14:46:02Z rc=0 workload=w6_notify_branches
+=== measured tail done 2026-12-19T14:46:02Z ===
+>>> idle single-host 2026-12-19T14:46:02Z
+[14:46:02] workdir /tmp/rfbench-idle-c9na7759
+[14:46:02] rustflow: down
+[14:46:03] rustflow: launch
+[14:46:04] B01 rustflow: ready in 286 ms; warmup 30.0s
+[14:56:34] B01 rustflow: done samples=600 core=5.46 total=8.23 pass=True
+[14:56:34] rustflow: down
+[14:56:35] B02 rustflow: cold starts x10
+[14:56:35] rustflow: down
+[14:56:35] rustflow: launch
+[14:56:36] B02 rustflow: cold 1/10 ok=True 867 ms (ok)
+[14:56:36] rustflow: down
+[14:56:37] rustflow: down
+[14:56:38] rustflow: launch
+[14:56:38] B02 rustflow: cold 2/10 ok=True 881 ms (ok)
+[14:56:38] rustflow: down
+[14:56:39] rustflow: down
+[14:56:40] rustflow: launch
+[14:56:41] B02 rustflow: cold 3/10 ok=True 855 ms (ok)
+[14:56:41] rustflow: down
+[14:56:42] rustflow: down
+[14:56:42] rustflow: launch
+[14:56:43] B02 rustflow: cold 4/10 ok=True 864 ms (ok)
+[14:56:43] rustflow: down
+[14:56:44] rustflow: down
+[14:56:44] rustflow: launch
+[14:56:45] B02 rustflow: cold 5/10 ok=True 865 ms (ok)
+[14:56:45] rustflow: down
+[14:56:46] rustflow: down
+[14:56:46] rustflow: launch
+[14:56:47] B02 rustflow: cold 6/10 ok=True 852 ms (ok)
+[14:56:47] rustflow: down
+[14:56:48] rustflow: down
+[14:56:48] rustflow: launch
+[14:56:49] B02 rustflow: cold 7/10 ok=True 854 ms (ok)
+[14:56:49] rustflow: down
+[14:56:50] rustflow: down
+[14:56:50] rustflow: launch
+[14:56:51] B02 rustflow: cold 8/10 ok=True 864 ms (ok)
+[14:56:51] rustflow: down
+[14:56:52] rustflow: down
+[14:56:53] rustflow: launch
+[14:56:53] B02 rustflow: cold 9/10 ok=True 886 ms (ok)
+[14:56:53] rustflow: down
+[14:56:55] rustflow: down
+[14:56:55] rustflow: launch
+[14:56:56] B02 rustflow: cold 10/10 ok=True 871 ms (ok)
+[14:56:56] rustflow: down
+[14:56:57] rustflow: launch
+[14:56:59] B02 rustflow: warm restarts x10
+[14:56:59] rustflow: warm restart
+[14:57:01] B02 rustflow: warm 1/10 ok=True same=True 1156 ms
+[14:57:01] rustflow: warm restart
+[14:57:02] B02 rustflow: warm 2/10 ok=True same=True 1123 ms
+[14:57:02] rustflow: warm restart
+[14:57:03] B02 rustflow: warm 3/10 ok=True same=True 1136 ms
+[14:57:03] rustflow: warm restart
+[14:57:04] B02 rustflow: warm 4/10 ok=True same=True 1099 ms
+[14:57:04] rustflow: warm restart
+[14:57:05] B02 rustflow: warm 5/10 ok=True same=True 1078 ms
+[14:57:05] rustflow: warm restart
+[14:57:07] B02 rustflow: warm 6/10 ok=True same=True 1141 ms
+[14:57:07] rustflow: warm restart
+[14:57:08] B02 rustflow: warm 7/10 ok=True same=True 1096 ms
+[14:57:08] rustflow: warm restart
+[14:57:09] B02 rustflow: warm 8/10 ok=True same=True 1107 ms
+[14:57:09] rustflow: warm restart
+[14:57:10] B02 rustflow: warm 9/10 ok=True same=True 1106 ms
+[14:57:10] rustflow: warm restart
+[14:57:11] B02 rustflow: warm 10/10 ok=True same=True 1050 ms
+[14:57:11] B02 rustflow: cold ok=10/10 p50=863.85 ms; warm ok=10/10 p50=1106.45 ms
+[14:57:11] rustflow: down
+[14:57:12] airflow-local: down
+[14:57:13] airflow-local: launch
+[14:57:40] B01 airflow-local: ready in 11307 ms; warmup 30.0s
+[15:08:10] B01 airflow-local: done samples=600 core=5121.9 total=975.51 pass=True
+[15:08:10] airflow-local: down
+[15:08:11] B02 airflow-local: cold starts x10
+[15:08:11] airflow-local: down
+[15:08:12] airflow-local: launch
+[15:08:19] B02 airflow-local: cold 1/10 ok=True 6796 ms (ok)
+[15:08:19] airflow-local: down
+[15:08:20] airflow-local: down
+[15:08:20] airflow-local: launch
+[15:08:28] B02 airflow-local: cold 2/10 ok=True 7086 ms (ok)
+[15:08:28] airflow-local: down
+[15:08:28] airflow-local: down
+[15:08:29] airflow-local: launch
+[15:08:36] B02 airflow-local: cold 3/10 ok=True 6758 ms (ok)
+[15:08:36] airflow-local: down
+[15:08:37] airflow-local: down
+[15:08:38] airflow-local: launch
+[15:08:45] B02 airflow-local: cold 4/10 ok=True 6752 ms (ok)
+[15:08:45] airflow-local: down
+[15:08:46] airflow-local: down
+[15:08:47] airflow-local: launch
+[15:08:54] B02 airflow-local: cold 5/10 ok=True 7106 ms (ok)
+[15:08:54] airflow-local: down
+[15:08:55] airflow-local: down
+[15:08:56] airflow-local: launch
+[15:09:02] B02 airflow-local: cold 6/10 ok=True 6721 ms (ok)
+[15:09:02] airflow-local: down
+[15:09:03] airflow-local: down
+[15:09:04] airflow-local: launch
+[15:09:11] B02 airflow-local: cold 7/10 ok=True 6695 ms (ok)
+[15:09:11] airflow-local: down
+[15:09:12] airflow-local: down
+[15:09:13] airflow-local: launch
+[15:09:20] B02 airflow-local: cold 8/10 ok=True 6780 ms (ok)
+[15:09:20] airflow-local: down
+[15:09:21] airflow-local: down
+[15:09:21] airflow-local: launch
+[15:09:28] B02 airflow-local: cold 9/10 ok=True 6761 ms (ok)
+[15:09:28] airflow-local: down
+[15:09:29] airflow-local: down
+[15:09:30] airflow-local: launch
+[15:09:37] B02 airflow-local: cold 10/10 ok=True 6746 ms (ok)
+[15:09:37] airflow-local: down
+[15:09:38] airflow-local: launch
+[15:09:46] B02 airflow-local: warm restarts x10
+[15:09:46] airflow-local: warm restart
+[15:09:56] B02 airflow-local: warm 1/10 ok=True same=True 9403 ms
+[15:09:56] airflow-local: warm restart
+[15:10:05] B02 airflow-local: warm 2/10 ok=True same=True 9494 ms
+[15:10:05] airflow-local: warm restart
+[15:10:15] B02 airflow-local: warm 3/10 ok=True same=True 9868 ms
+[15:10:15] airflow-local: warm restart
+[15:10:25] B02 airflow-local: warm 4/10 ok=True same=True 9598 ms
+[15:10:25] airflow-local: warm restart
+[15:10:34] B02 airflow-local: warm 5/10 ok=True same=True 9452 ms
+[15:10:34] airflow-local: warm restart
+[15:10:44] B02 airflow-local: warm 6/10 ok=True same=True 9197 ms
+[15:10:44] airflow-local: warm restart
+[15:10:53] B02 airflow-local: warm 7/10 ok=True same=True 9359 ms
+[15:10:53] airflow-local: warm restart
+[15:11:02] B02 airflow-local: warm 8/10 ok=True same=True 9390 ms
+[15:11:02] airflow-local: warm restart
+[15:11:12] B02 airflow-local: warm 9/10 ok=True same=True 9427 ms
+[15:11:12] airflow-local: warm restart
+[15:11:21] B02 airflow-local: warm 10/10 ok=True same=True 9380 ms
+[15:11:21] B02 airflow-local: cold ok=10/10 p50=6757.97 ms; warm ok=10/10 p50=9402.9 ms
+[15:11:21] airflow-local: down
+[15:11:22] airflow-celery: down
+[15:11:23] airflow-celery: launch
+[15:11:47] B01 airflow-celery: ready in 11503 ms; warmup 30.0s
+[15:22:17] B01 airflow-celery: done samples=600 core=8628.31 total=4580.96 pass=True
+[15:22:17] airflow-celery: down
+[15:22:18] B02 airflow-celery: cold starts x10
+[15:22:18] airflow-celery: down
+[15:22:19] airflow-celery: launch
+[15:22:27] B02 airflow-celery: cold 1/10 ok=True 8368 ms (ok)
+[15:22:27] airflow-celery: down
+[15:22:28] airflow-celery: down
+[15:22:29] airflow-celery: launch
+[15:22:37] B02 airflow-celery: cold 2/10 ok=True 7669 ms (ok)
+[15:22:37] airflow-celery: down
+[15:22:38] airflow-celery: down
+[15:22:39] airflow-celery: launch
+[15:22:47] B02 airflow-celery: cold 3/10 ok=True 7766 ms (ok)
+[15:22:47] airflow-celery: down
+[15:22:48] airflow-celery: down
+[15:22:49] airflow-celery: launch
+[15:22:56] B02 airflow-celery: cold 4/10 ok=True 7318 ms (ok)
+[15:22:56] airflow-celery: down
+[15:22:57] airflow-celery: down
+[15:22:58] airflow-celery: launch
+[15:23:05] B02 airflow-celery: cold 5/10 ok=True 7240 ms (ok)
+[15:23:05] airflow-celery: down
+[15:23:06] airflow-celery: down
+[15:23:07] airflow-celery: launch
+[15:23:15] B02 airflow-celery: cold 6/10 ok=True 8273 ms (ok)
+[15:23:15] airflow-celery: down
+[15:23:16] airflow-celery: down
+[15:23:17] airflow-celery: launch
+[15:23:25] B02 airflow-celery: cold 7/10 ok=True 7660 ms (ok)
+[15:23:25] airflow-celery: down
+[15:23:26] airflow-celery: down
+[15:23:27] airflow-celery: launch
+[15:23:34] B02 airflow-celery: cold 8/10 ok=True 7141 ms (ok)
+[15:23:34] airflow-celery: down
+[15:23:35] airflow-celery: down
+[15:23:36] airflow-celery: launch
+[15:23:44] B02 airflow-celery: cold 9/10 ok=True 7154 ms (ok)
+[15:23:44] airflow-celery: down
+[15:23:44] airflow-celery: down
+[15:23:45] airflow-celery: launch
+[15:23:53] B02 airflow-celery: cold 10/10 ok=True 7255 ms (ok)
+[15:23:53] airflow-celery: down
+[15:23:54] airflow-celery: launch
+[15:24:05] B02 airflow-celery: warm restarts x10
+[15:24:05] airflow-celery: warm restart
+[15:24:19] B02 airflow-celery: warm 1/10 ok=True same=True 13518 ms
+[15:24:19] airflow-celery: warm restart
+[15:24:31] B02 airflow-celery: warm 2/10 ok=True same=True 12090 ms
+[15:24:31] airflow-celery: warm restart
+[15:24:41] B02 airflow-celery: warm 3/10 ok=True same=True 9986 ms
+[15:24:41] airflow-celery: warm restart
+[15:24:52] B02 airflow-celery: warm 4/10 ok=True same=True 11377 ms
+[15:24:52] airflow-celery: warm restart
+[15:25:04] B02 airflow-celery: warm 5/10 ok=True same=True 11558 ms
+[15:25:04] airflow-celery: warm restart
+[15:25:15] B02 airflow-celery: warm 6/10 ok=True same=True 11569 ms
+[15:25:15] airflow-celery: warm restart
+[15:25:27] B02 airflow-celery: warm 7/10 ok=True same=True 11289 ms
+[15:25:27] airflow-celery: warm restart
+[15:25:37] B02 airflow-celery: warm 8/10 ok=True same=True 10682 ms
+[15:25:37] airflow-celery: warm restart
+[15:25:48] B02 airflow-celery: warm 9/10 ok=True same=True 10498 ms
+[15:25:48] airflow-celery: warm restart
+[15:25:59] B02 airflow-celery: warm 10/10 ok=True same=True 10822 ms
+[15:25:59] B02 airflow-celery: cold ok=10/10 p50=7318.08 ms; warm ok=10/10 p50=11288.6 ms
+[15:25:59] airflow-celery: down
+>>> idle kind 2026-12-19T15:26:00Z
+[15:26:00] workdir /tmp/rfbench-idle-vdyghe1p
+[15:26:00] kind: creating cluster
+[15:26:37] kind: loading images
+[15:27:55] rustflow-k8s: down
+[15:27:55] rustflow-k8s: launch
+[15:32:56] B01 rustflow-k8s: launch failed: cmd failed (1): kubectl -n rfbench rollout status deploy/rustflow --timeout=300s
+error: timed out waiting for the condition
+
+[15:32:56] B02 rustflow-k8s: cold starts x3
+[15:32:56] rustflow-k8s: down
+[15:33:06] rustflow-k8s: launch
+[15:38:07] B02 rustflow-k8s: cold 1/3 ok=False 300818 ms (launch error)
+[15:38:07] rustflow-k8s: down
+[15:38:17] rustflow-k8s: down
+[15:38:17] rustflow-k8s: launch
+[15:43:18] B02 rustflow-k8s: cold 2/3 ok=False 300819 ms (launch error)
+[15:43:18] rustflow-k8s: down
+[15:43:28] rustflow-k8s: down
+[15:43:29] rustflow-k8s: launch
+^C

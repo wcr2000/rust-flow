@@ -1,0 +1,12 @@
+{"engine": "airflow-celery", "item": null, "pid": 80, "pipeline": "w6_notify", "result_hash": "5996986f72c08198", "task_id": "t01", "user_end_ns": 1797658216350665322, "user_start_ns": 1797658215350552581}
+{"engine": "airflow-celery", "item": null, "pid": 82, "pipeline": "w6_notify", "result_hash": "59a19a6f72ca8c83", "task_id": "t02", "user_end_ns": 1797658218385386227, "user_start_ns": 1797658217385280943}
+{"engine": "airflow-celery", "item": null, "pid": 84, "pipeline": "w6_notify", "result_hash": "599d9c6f72c6a712", "task_id": "t03", "user_end_ns": 1797658220280313665, "user_start_ns": 1797658219278161922}
+{"engine": "airflow-celery", "item": null, "pid": 86, "pipeline": "w6_notify", "result_hash": "70ba21cd4a942b54", "task_id": "notify_success", "user_end_ns": 1797658221497263702, "user_start_ns": 1797658221397014753}
+{"engine": "airflow-celery", "item": null, "pid": 88, "pipeline": "w6_notify", "result_hash": "5996986f72c08198", "task_id": "t01", "user_end_ns": 1797658225304424413, "user_start_ns": 1797658224304320138}
+{"engine": "airflow-celery", "item": null, "pid": 90, "pipeline": "w6_notify", "result_hash": "59a19a6f72ca8c83", "task_id": "t02", "user_end_ns": 1797658227415376927, "user_start_ns": 1797658226415282605}
+{"engine": "airflow-celery", "item": null, "pid": 92, "pipeline": "w6_notify", "result_hash": "599d9c6f72c6a712", "task_id": "t03", "user_end_ns": 1797658229523044868, "user_start_ns": 1797658228521313961}
+{"engine": "airflow-celery", "item": null, "pid": 94, "pipeline": "w6_notify", "result_hash": "70ba21cd4a942b54", "task_id": "notify_success", "user_end_ns": 1797658230731166496, "user_start_ns": 1797658230631070695}
+{"engine": "airflow-celery", "item": null, "pid": 96, "pipeline": "w6_notify", "result_hash": "5996986f72c08198", "task_id": "t01", "user_end_ns": 1797658233742349027, "user_start_ns": 1797658232742257597}
+{"engine": "airflow-celery", "item": null, "pid": 98, "pipeline": "w6_notify", "result_hash": "59a19a6f72ca8c83", "task_id": "t02", "user_end_ns": 1797658235333625864, "user_start_ns": 1797658234333509923}
+{"engine": "airflow-celery", "item": null, "pid": 100, "pipeline": "w6_notify", "result_hash": "599d9c6f72c6a712", "task_id": "t03", "user_end_ns": 1797658237446530091, "user_start_ns": 1797658236444687646}
+{"engine": "airflow-celery", "item": null, "pid": 102, "pipeline": "w6_notify", "result_hash": "70ba21cd4a942b54", "task_id": "notify_success", "user_end_ns": 1797658238658656636, "user_start_ns": 1797658238558554200}

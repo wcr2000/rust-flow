@@ -167,6 +167,8 @@ kind_setup() {
   fi
   kind load docker-image --name rfbench rustflow-bench/rustflow:dev rustflow-bench/airflow:3.1.7
   helm repo add apache-airflow https://airflow.apache.org >/dev/null 2>&1 || true
+  kubectl apply -f "$BENCH/config/airflow/kind/metrics-server.yaml" >/dev/null
+  kubectl -n kube-system rollout status deploy/metrics-server --timeout=180s >/dev/null
 }
 
 kind_up() {
@@ -230,7 +232,17 @@ for ((r = 0; r < REPEATS; r++)); do
     e="${ENGINE_LIST[$(((k + r) % n))]}"   # rotate the order every repeat
     d="$RESULTS/$WORKLOAD/$e/repeat-$(printf %02d "$r")"
     mkdir -p "$d"
-    SINK="$WORK/sink-$r-$k"; mkdir -p "$SINK"; chmod 0777 "$SINK"   # fresh per repeat
+    if [[ "$PROFILE" == kind ]]; then
+      # kind pods mount /bench/sink at a fixed path inside the node, so every
+      # repeat gets a fresh 0777 sink there rather than a per-repeat host dir.
+      SINK="${WORK:?}/sink"
+      # The payload writes counters/ as the container user; fall back to a root container.
+      rm -rf "$SINK" 2>/dev/null || docker run --rm --user 0 --entrypoint /bin/rm \
+        -v "$WORK:/w" rustflow-bench/rustflow:dev -rf /w/sink >/dev/null
+      mkdir -p "$SINK"; chmod 0777 "$SINK"
+    else
+      SINK="$WORK/sink-$r-$k"; mkdir -p "$SINK"; chmod 0777 "$SINK"   # fresh per repeat
+    fi
     PIPES="$WORK/pipelines-gen"; rm -rf "$PIPES"
     PAR="$PARALLEL"
     engine_kind=airflow; [[ "$e" == rustflow* ]] && engine_kind=rustflow

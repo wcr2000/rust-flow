@@ -45,7 +45,9 @@ COLUMNS = ["engine", "pipeline", "run_id", "trigger", "run_due_ms", "run_created
            "state", "ready_ms", "queued_ms", "start_ms", "end_ms"]
 
 # Collect a little before and after the window so runs that straddle it are kept.
-MARGIN_MS = 120_000
+# 330s so Airflow cron catch-up runs of every-5-minute DAGs are
+# included in attempts.csv instead of being counted as duplicate effects.
+MARGIN_MS = 330_000
 
 
 def rustflow_rows(db: str, pipelines: list[str], since_ms: int, until_ms: int) -> list[dict]:

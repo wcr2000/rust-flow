@@ -54,3 +54,8 @@ statsd:
   enabled: false
 postgresql:
   enabled: true
+# Chart 1.22 makes the migration Job a post-install hook; with `helm --wait`
+# that deadlocks readiness (pods wait for migrations, migrations wait for
+# readiness). Run the Job as a normal resource before readiness instead.
+migrateDatabaseJob:
+  useHelmHooks: false

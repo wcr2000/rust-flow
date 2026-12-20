@@ -21,6 +21,7 @@ sys.path.insert(0, str(BENCH / "scripts"))
 
 import bench_spec  # noqa: E402
 import collect  # noqa: E402
+import idle_start  # noqa: E402
 import summarize  # noqa: E402
 
 
@@ -237,10 +238,83 @@ class SummarizeTests(unittest.TestCase):
             self.assertFalse(s["correctness"]["pass"])
             self.assertEqual(s["correctness"]["duplicate_effects"], 1)
 
+    def test_producer_task_is_not_an_effectless_success(self):
+        # w2 mapped: the root `items` task only emits the item list and runs no
+        # payload, so a successful attempt without an effect is expected there.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, "repeat-00")
+            d.mkdir()
+            write_window(d, "w2_fanout_mapped", ["w2_mapped_d1s_c16"])
+            (d / "runs.jsonl").write_text(json.dumps(
+                {"pipeline": "w2_mapped_d1s_c16", "key": "k", "engine_run_id": "r1",
+                 "triggered_ms": 1_000_000, "final_state": "succeeded"}) + "\n")
+            row = {c: "" for c in collect.COLUMNS} | {
+                "engine": "airflow", "pipeline": "w2_mapped_d1s_c16", "run_id": "r1",
+                "trigger": "manual", "run_due_ms": 1_000_000, "run_created_ms": 1_000_000,
+                "run_start_ms": 1_000_010, "run_end_ms": 1_000_500, "run_state": "succeeded",
+                "task_id": "items", "attempt": 1, "state": "success", "start_ms": 1_000_020,
+                "end_ms": 1_000_100}
+            with open(d / "attempts.csv", "w", newline="") as f:
+                wr = csv.DictWriter(f, fieldnames=collect.COLUMNS)
+                wr.writeheader()
+                wr.writerow(row)
+            (d / "effects.jsonl").write_text("")
+            summarize.main(["--results", str(d), "--sink", str(d)])
+            s = json.loads((d / "summary.json").read_text())
+            self.assertEqual(s["correctness"]["successful_attempts_without_effect"], 0)
+            self.assertEqual(s["correctness"]["duplicate_effects"], 0)
+            self.assertTrue(s["correctness"]["pass"])
+
+    def test_scheduled_runs_sharing_a_run_id_stay_separate(self):
+        # Airflow names scheduled runs scheduled__<logical date>, so two DAGs that
+        # fire on the same tick share a run_id. A failed run in one must not hide
+        # behind a successful run in the other.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, "repeat-00")
+            d.mkdir()
+            write_window(d, "w1_sequential", ["w1_seq_d100ms", "w1_seq_d1s"], kind="cron")
+            (d / "runs.jsonl").write_text("")
+            base = {c: "" for c in collect.COLUMNS} | {
+                "engine": "airflow", "run_id": "scheduled__2026-12-19T00:01:00+00:00",
+                "trigger": "scheduled", "run_due_ms": 1_000_000, "run_created_ms": 1_000_000,
+                "run_start_ms": 1_000_010, "run_end_ms": 1_000_500, "task_id": "t01",
+                "attempt": 1, "start_ms": 1_000_020, "end_ms": 1_000_200}
+            rows = [base | {"pipeline": "w1_seq_d100ms", "run_state": "success",
+                            "state": "success"},
+                    base | {"pipeline": "w1_seq_d1s", "run_state": "failed", "state": "failed"}]
+            with open(d / "attempts.csv", "w", newline="") as f:
+                wr = csv.DictWriter(f, fieldnames=collect.COLUMNS)
+                wr.writeheader()
+                wr.writerows(rows)
+            e = {"engine": "airflow", "pipeline": "w1_seq_d100ms", "task_id": "t01",
+                 "item": None, "pid": 1,
+                 "result_hash": bench_spec.result_hash("w1_seq_d100ms", "t01", None,
+                                                       "rf-bench-1"),
+                 "user_start_ns": 1_000_030 * 1_000_000, "user_end_ns": 1_000_130 * 1_000_000}
+            (d / "effects.jsonl").write_text(json.dumps(e) + "\n")
+            summarize.main(["--results", str(d), "--sink", str(d)])
+            s = json.loads((d / "summary.json").read_text())
+            self.assertEqual(s["runs_seen"], 2)
+            self.assertEqual(s["run_states"], {"success": 1, "failed": 1})
+            self.assertFalse(s["correctness"]["pass"])
+
     def test_percentile_nearest_rank(self):
         self.assertEqual(summarize.pct([1, 2, 3, 4], 50), 2)
         self.assertEqual(summarize.pct([1, 2, 3, 4], 95), 4)
         self.assertIsNone(summarize.pct([], 50))
+
+
+class IdleStartTests(unittest.TestCase):
+    def test_quantities_in_mib(self):
+        self.assertEqual(idle_start.parse_qty_mi("1Gi"), 1024.0)
+        self.assertEqual(idle_start.parse_qty_mi("512Ki"), 0.5)
+        self.assertEqual(idle_start.parse_qty_mi("8Mi"), 8.0)
+        self.assertEqual(idle_start.parse_qty_mi(str(2 * 1048576)), 2.0)
+
+    def test_stats_skips_unknown_values(self):
+        s = idle_start.stats([None, 3, 1, 2])
+        self.assertEqual((s["n"], s["p50"], s["min"], s["max"]), (3, 2.0, 1.0, 3.0))
+        self.assertEqual(idle_start.stats([None])["p50"], None)
 
 
 if __name__ == "__main__":

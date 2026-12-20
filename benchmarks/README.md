@@ -22,12 +22,14 @@ scripts/collect.py             exports attempt timings from each engine's own st
 scripts/sample_resources.py    CPU/memory sampler (cgroup v2, docker, or kubectl top)
 scripts/summarize.py           metrics, correctness gate, one row in the protocol's data schema
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
+scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
 scripts/check_airflow_dags.py  checks the Airflow DAGs match workloads.json (needs Airflow installed)
 config/rustflow/               RustFlow image, single-host compose, kind manifest
-config/airflow/                Airflow image, single-host compose (Local / Celery), kind + Helm values
+config/airflow/                Airflow image, single-host compose (Local / Celery), kind + Helm values,
+                               vendored metrics-server for kind resource sampling
 tests/                         unit tests for the tooling
-results/                       raw runs: results/<date>/<commit>/<workload>/<engine>/repeat-NN/
+results/                       raw runs: results/<date>/<commit>/<profile>/... (see results/README.md)
 ```
 
 ## Running
@@ -47,10 +49,19 @@ benchmarks/scripts/run_suite.sh --profile single-host \
 benchmarks/scripts/run_suite.sh --engines rustflow,airflow-local \
     --workload w1_sequential --pipelines w1_seq_d3s --repeats 5
 
-# kind: Airflow KubernetesExecutor vs Airflow multi-executor vs RustFlow (configs not yet run)
+# kind: Airflow KubernetesExecutor vs Airflow multi-executor vs RustFlow
 benchmarks/scripts/run_suite.sh --profile kind \
     --engines rustflow-k8s,airflow-k8s,airflow-multi --workload w5_cron_fleet --repeats 5
+
+# B01 idle + B02 cold/warm start (Airflow login from AIRFLOW_BENCH_USER / AIRFLOW_BENCH_PASSWORD)
+benchmarks/scripts/idle_start.py --profile single-host \
+    --engines rustflow,airflow-local,airflow-celery --out /path/to/results/idle_single
+benchmarks/scripts/idle_start.py --profile kind \
+    --engines rustflow-k8s,airflow-k8s,airflow-multi --kind-interval 15 --out /path/to/results/idle_kind
 ```
+
+`idle_start.py` reports percentiles with its own rounding (`round(q * (n - 1))`), not the nearest-rank
+percentile `summarize.py` uses; with 600 idle samples or 10 starts the difference is at most one sample.
 
 Each repeat folder keeps `window.json`, `runs.jsonl`, `attempts.csv`, `effects.jsonl`,
 `samples.csv`, `summary.json` and the driver log. `results.csv` beside the repeats uses the protocol's

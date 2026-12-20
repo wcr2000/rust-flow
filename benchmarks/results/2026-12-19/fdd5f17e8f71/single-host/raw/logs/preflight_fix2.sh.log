@@ -1,0 +1,162 @@
+[05:34:53] repeat 0: airflow-local w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Contaairflow w2_fanout_mapped: 1 runs triggered, 0 not finished in time
+airflow: 102 attempts -> /opt/rfbench/results/preflight/w2_fanout_mapped/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 1,
+    "p50": 1145,
+    "p95": 1145,
+    "p99": 1145,
+    "min": 1145,
+    "max": 1145
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 735,
+    "p95": 791,
+    "p99": 791,
+    "min": 735,
+    "max": 791
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines airflow-local --workload w2_fanout_mapped --pipelines w2_mapped_d1s_c16 --runs 1 --repeats 1 --results /opt/rfbench/results/preflight
+
+### ./run_suite.sh --no-build --profile single-host --engines rustflow --workload w5_cron_fleet --minutes 2 --repeats 1 --results /opt/rfbench/results/preflight
+wrote 20 pipelines to /tmp/rfbench.AbAuMV/pipelines-gen
+rustflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+rustflow: 90 attempts -> /opt/rfbench/results/preflight/w5_cron_fleet/rustflow/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 30,
+    "p50": 68,
+    "p95": 182,
+    "p99": 182,
+    "min": 2,
+    "max": 182
+  },
+  "handoff_ms": {
+    "n": 60,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines rustflow --workload w5_cron_fleet --minutes 2 --repeats 1 --results /opt/rfbench/results/preflight
+
+### ./run_suite.sh --no-build --profile single-host --engines airflow-local --workload w5_cron_fleet --minutes 2 --repeats 1 --results /opt/rfbench/results/preflight
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 150 attempts -> /opt/rfbench/results/preflight/w5_cron_fleet/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 622,
+    "p95": 271193,
+    "p99": 271193,
+    "min": 422,
+    "max": 271193
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 172,
+    "p95": 962,
+    "p99": 962,
+    "min": 35,
+    "max": 962
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines airflow-local --workload w5_cron_fleet --minutes 2 --repeats 1 --results /opt/rfbench/results/preflight
+
+### ./run_suite.sh --no-build --profile single-host --engines airflow-celery --workload w5_cron_fleet --minutes 2 --repeats 1 --results /opt/rfbench/results/preflight
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 120 attempts -> /opt/rfbench/results/preflight/w5_cron_fleet/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 1202,
+    "p95": 150904,
+    "p99": 150904,
+    "min": 523,
+    "max": 150904
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 400,
+    "p95": 1233,
+    "p99": 1233,
+    "min": 224,
+    "max": 1233
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines airflow-celery --workload w5_cron_fleet --minutes 2 --repeats 1 --results /opt/rfbench/results/preflight
+=== preflight_fix done 2026-12-19T05:44:34Z ===
+h-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[05:41:34] results in /opt/rfbench/results/preflight
+[05:41:35] repeat 0: airflow-celery w5_cron_fleet (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-redis  Created
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-worker  Started
+[05:44:34] results in /opt/rfbench/results/preflight

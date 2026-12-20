@@ -1,0 +1,40 @@
+{
+  "engine": "airflow-local",
+  "profile": "single-host",
+  "idle_seconds": 600.0,
+  "interval_s": 1.0,
+  "startup_ms": 26751.11,
+  "startup_ready_ms": 11307.04,
+  "startup_detail": "ok",
+  "health_detail": "ok",
+  "samples": 600,
+  "core_rss_mib": {
+    "n": 600,
+    "p50": 5121.9,
+    "p95": 5122.15,
+    "min": 5112.73,
+    "max": 5284.32
+  },
+  "total_mem_mib": {
+    "n": 600,
+    "p50": 975.51,
+    "p95": 976.34,
+    "min": 887.43,
+    "max": 1013.15
+  },
+  "health_checks": {
+    "checked": 10,
+    "ok": 10,
+    "last": "ok"
+  },
+  "last_components": {
+    "postgres": 96.45,
+    "api-server": 234.37,
+    "scheduler": 447.2,
+    "dag-processor": 198.39
+  },
+  "correctness": {
+    "pass": true,
+    "reason": "healthy during idle"
+  }
+}
