@@ -69,7 +69,33 @@ pub enum EnvValue {
     Literal(String),
     /// Read from the named variable of the runner's environment at execution time.
     FromEnv(String),
+    /// A reference to a secret the worker resolves when the task starts (RF-116).
+    Secret(SecretRef),
+    /// A reference to a stored variable the worker reads when the task starts
+    /// (RF-116).
+    Variable(String),
 }
+
+/// A parsed secret reference `provider:name#field` (RF-116). The worker, not
+/// the scheduler, asks the provider for the value when the task starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretRef {
+    /// Provider name, for example `env`, `file` or a configured helper.
+    pub provider: String,
+    /// Secret name inside the provider.
+    pub name: String,
+    /// Optional field inside a secret that holds several values.
+    pub field: Option<String>,
+}
+
+/// Upper bound for a secret provider name (RF-116).
+pub const MAX_SECRET_PROVIDER_LEN: usize = 32;
+/// Upper bound for a secret name (RF-116).
+pub const MAX_SECRET_NAME_LEN: usize = 256;
+/// Upper bound for a secret field (RF-116).
+pub const MAX_SECRET_FIELD_LEN: usize = 64;
+/// Upper bound for a variable name (RF-116).
+pub const MAX_VARIABLE_NAME_LEN: usize = 64;
 
 /// Environment variable prefix reserved for values RustFlow sets (RF-111).
 pub const RESERVED_ENV_PREFIX: &str = "RUSTFLOW_";
@@ -624,7 +650,7 @@ const CONTAINER_FIELDS: &[&str] = &[
 ];
 const MAP_FIELDS: &[&str] = &["over", "path", "max_copies"];
 const SENSOR_FIELDS: &[&str] = &["poke_interval_seconds", "timeout_seconds"];
-const ENV_REF_FIELDS: &[&str] = &["from_env"];
+const ENV_REF_FIELDS: &[&str] = &["from_env", "secret", "variable"];
 
 fn is_identifier(s: &str) -> bool {
     let mut chars = s.chars();
@@ -647,6 +673,69 @@ fn is_env_name(s: &str) -> bool {
     let mut chars = s.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_secret_provider(s: &str) -> bool {
+    let mut chars = s.chars();
+    s.len() <= MAX_SECRET_PROVIDER_LEN
+        && matches!(chars.next(), Some(c) if c.is_ascii_lowercase())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'))
+}
+
+fn is_secret_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_SECRET_NAME_LEN
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'))
+}
+
+fn is_secret_field(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_SECRET_FIELD_LEN
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn is_variable_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_VARIABLE_NAME_LEN
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+/// Parse a secret reference `provider:name` or `provider:name#field`
+/// (RF-116). The error text says what is wrong, never echoes a secret value
+/// (it only sees the reference itself).
+fn parse_secret_ref(s: &str) -> Result<SecretRef, String> {
+    let (base, field) = match s.split_once('#') {
+        Some((base, field)) => (base, Some(field)),
+        None => (s, None),
+    };
+    let Some((provider, name)) = base.split_once(':') else {
+        return Err("write it as `provider:name` or `provider:name#field`".into());
+    };
+    if !is_secret_provider(provider) {
+        return Err(format!(
+            "`{provider}` is not a valid provider name (1-{MAX_SECRET_PROVIDER_LEN} characters of a-z, 0-9, `_` or `-`, starting with a letter)"
+        ));
+    }
+    if !is_secret_name(name) {
+        return Err(format!(
+            "the secret name must be 1-{MAX_SECRET_NAME_LEN} characters of A-Z, a-z, 0-9, `_`, `-`, `.` or `/`"
+        ));
+    }
+    if let Some(field) = field
+        && !is_secret_field(field)
+    {
+        return Err(format!(
+            "the field after `#` must be 1-{MAX_SECRET_FIELD_LEN} characters of A-Z, a-z, 0-9, `_`, `-` or `.`"
+        ));
+    }
+    Ok(SecretRef {
+        provider: provider.to_owned(),
+        name: name.to_owned(),
+        field: field.map(str::to_owned),
+    })
 }
 
 fn join(path: &str, key: &str) -> String {
@@ -1947,7 +2036,11 @@ impl Decoder {
                 Value::Str(s) => Some(EnvValue::Literal(s.clone())),
                 Value::Map(fields) => self.env_ref(fields, &p),
                 other => {
-                    self.wrong_type(&p, "a string or a `from_env` reference", other);
+                    self.wrong_type(
+                        &p,
+                        "a string or a reference mapping (`from_env`, `secret` or `variable`)",
+                        other,
+                    );
                     None
                 }
             };
@@ -1964,10 +2057,38 @@ impl Decoder {
     fn env_ref(&mut self, entries: &[(String, Value)], path: &str) -> Option<EnvValue> {
         let errors_before = self.diags.len();
         let f = self.fields(entries, path, ENV_REF_FIELDS);
-        let source = self.required(&f, path, "from_env").and_then(|v| {
-            let p = join(path, "from_env");
-            match v {
-                Value::Str(s) if is_env_name(s) => Some(s.clone()),
+        let present: Vec<&str> = ENV_REF_FIELDS
+            .iter()
+            .copied()
+            .filter(|k| f.contains_key(k))
+            .collect();
+        let key = match present.as_slice() {
+            [key] => *key,
+            [] => {
+                self.push(
+                    K::MissingField,
+                    path,
+                    "expected exactly one of `from_env`, `secret`, `variable`".into(),
+                );
+                return None;
+            }
+            many => {
+                self.push(
+                    K::InvalidValue,
+                    path,
+                    format!(
+                        "`from_env`, `secret` and `variable` cannot be combined (found {})",
+                        many.join(", ")
+                    ),
+                );
+                return None;
+            }
+        };
+        let value = f[key];
+        let p = join(path, key);
+        let parsed = match key {
+            "from_env" => match value {
+                Value::Str(s) if is_env_name(s) => Some(EnvValue::FromEnv(s.clone())),
                 Value::Str(s) => {
                     self.push(
                         K::InvalidValue,
@@ -1980,12 +2101,50 @@ impl Decoder {
                     self.wrong_type(&p, "a string", other);
                     None
                 }
-            }
-        });
+            },
+            "secret" => match value {
+                Value::Str(s) => match parse_secret_ref(s) {
+                    Ok(r) => Some(EnvValue::Secret(r)),
+                    Err(why) => {
+                        self.push(
+                            K::InvalidValue,
+                            p,
+                            format!("`{s}` is not a valid secret reference: {why}"),
+                        );
+                        None
+                    }
+                },
+                other => {
+                    self.wrong_type(
+                        &p,
+                        "a string (`provider:name` or `provider:name#field`)",
+                        other,
+                    );
+                    None
+                }
+            },
+            _ => match value {
+                Value::Str(s) if is_variable_name(s) => Some(EnvValue::Variable(s.clone())),
+                Value::Str(s) => {
+                    self.push(
+                        K::InvalidValue,
+                        p,
+                        format!(
+                            "`{s}` is not a valid variable name (1-{MAX_VARIABLE_NAME_LEN} characters of A-Z, a-z, 0-9, `_` or `-`)"
+                        ),
+                    );
+                    None
+                }
+                other => {
+                    self.wrong_type(&p, "a string", other);
+                    None
+                }
+            },
+        };
         if self.diags.len() != errors_before {
             return None;
         }
-        source.map(EnvValue::FromEnv)
+        parsed
     }
 }
 
