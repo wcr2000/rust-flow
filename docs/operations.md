@@ -101,11 +101,18 @@ Details: `specs/RF-130-scheduler-failover.md`.
   `serve` listens on loopback by default; `--allow-remote` is for when the
   proxy is on another host or pod.
 - Secrets that tasks need come from the environment of the process that
-  runs them, with `env: { NAME: { from_env: VAR } }` in the pipeline.
-  Task output is redacted best-effort before it is stored (RF-008). For
-  container tasks on Kubernetes, these values are written into the pod
-  spec, so anyone who can read pods in that namespace can read them
-  (RF-120).
+  runs them, with `env: { NAME: { from_env: VAR } }` in the pipeline, or
+  from a secret provider with `env: { NAME: { secret: "provider:name" } }`
+  (RF-116): `env` reads another variable of the worker process, `file`
+  reads a file under `RUSTFLOW_SECRETS_DIR`, and `command` runs
+  `RUSTFLOW_SECRET_COMMAND` (the secret name as its only argument, 30 s
+  limit, 64 KiB output cap). Those two variables belong in the service
+  configuration of `serve`, `worker` and `run` and are validated at start;
+  resolved secret values of at least 4 bytes are added to the attempt's
+  redaction set before the task starts. Task output is redacted best-effort
+  before it is stored (RF-008). For container tasks on Kubernetes, these
+  values are written into the pod spec, so anyone who can read pods in that
+  namespace can read them (RF-120).
 
 ## Monitoring
 

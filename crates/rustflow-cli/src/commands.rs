@@ -16,9 +16,9 @@ use rustflow_api::{ApiState, Server, Token, check_bind, run_export_json};
 use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
-    BackfillRequest, ContainerConfig, ParamInput, Runner, RunnerConfig, SchedulerError, StepReport,
-    backfill_schedule, create_manual_run_with_params, evaluate_datasets_in, evaluate_schedules,
-    register_dataset_trigger, register_schedule, tick,
+    BackfillRequest, ContainerConfig, ParamInput, Runner, RunnerConfig, SchedulerError,
+    SecretConfig, StepReport, backfill_schedule, create_manual_run_with_params,
+    evaluate_datasets_in, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
@@ -254,6 +254,13 @@ const CONTAINER_CLI_ENV: &[&str] = &[
     "no_proxy",
 ];
 
+/// Secret provider settings for the process that runs tasks (RF-116): read
+/// from `RUSTFLOW_SECRETS_DIR` and `RUSTFLOW_SECRET_COMMAND`. A set but
+/// invalid value refuses to start the process.
+fn secret_config() -> Result<SecretConfig, Failure> {
+    SecretConfig::from_env().map_err(|e| config(format!("{e}; refusing to start")))
+}
+
 fn container_config(args: Option<&ContainerArgs>) -> Option<ContainerConfig> {
     let args = args?;
     let exe = match std::env::current_exe() {
@@ -314,6 +321,7 @@ pub(crate) fn worker(
     state_flag: Option<PathBuf>,
 ) -> Outcome {
     crate::log::configure().map_err(config)?;
+    let secrets = secret_config()?;
     let stop = shutdown_on_signal()?;
     // `serve` creates the store; a worker started at the same time waits.
     // (A PostgreSQL store is created by whichever opens it first.)
@@ -346,6 +354,7 @@ pub(crate) fn worker(
         pools: pools.clone(),
         tick: false,
         container: container_config(container.as_ref()),
+        secrets,
         ..RunnerConfig::default()
     });
     let pools = if pools.is_empty() {
@@ -450,6 +459,7 @@ pub(crate) fn run(
     container: Option<&ContainerArgs>,
     state_flag: Option<PathBuf>,
 ) -> Outcome {
+    let secrets = secret_config()?;
     let (text, _) = load_file(file).map_err(failed)?;
     if key.is_some_and(|k| !rustflow_scheduler::valid_token(k)) {
         return Err(config("--key must be 1-128 characters of [A-Za-z0-9._:-]"));
@@ -473,6 +483,7 @@ pub(crate) fn run(
         only_run: Some(run_id.clone()),
         launcher: launcher(),
         container: container_config(container),
+        secrets,
         ..RunnerConfig::default()
     });
     let mut interrupted = false;
@@ -1203,6 +1214,7 @@ pub(crate) fn serve(
     } = opts;
     crate::log::configure().map_err(config)?;
     check_bind(bind, allow_remote).map_err(|e| config(e.to_string()))?;
+    let secrets = secret_config()?;
     let stop = shutdown_on_signal()?;
     let (dir, mut store) = open_store(state_flag, "scheduler")?;
     let (token, source) = load_token(token_file, &dir)?;
@@ -1257,6 +1269,7 @@ pub(crate) fn serve(
         launcher: launcher(),
         pools: execution.pools.clone(),
         container: container_config(execution.container.as_ref()),
+        secrets,
         ..RunnerConfig::default()
     });
     if execution.no_execute {

@@ -20,6 +20,7 @@ mod resolve;
 mod rules;
 mod runner;
 pub mod schedule;
+mod secrets;
 mod tick;
 pub mod tz;
 
@@ -51,6 +52,10 @@ pub use runner::{
 pub use rustflow_storage::WaitReason;
 pub use rustflow_storage::{MissedBatch, MissedReason, ScheduleRecord};
 pub use schedule::schedule_run_key;
+pub use secrets::{
+    MAX_SECRET_BYTES, ResolvedSecret, SECRET_COMMAND_ENV, SECRET_COMMAND_TIMEOUT, SECRETS_DIR_ENV,
+    SecretConfig,
+};
 pub use tick::{
     RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result,
     record_result_with_output, tick, tick_scoped,
