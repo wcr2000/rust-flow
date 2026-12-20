@@ -75,8 +75,13 @@ A review of the harness against the raw data found these. Fixed in this PR unles
    stop no longer waits out the 200 ms step interval. Re-measured on 2026-12-20 (`efec0c2`): warm p50
    957 ms (stop 651 ms, start-to-ready 306 ms) — see
    [the 2026-12-20 results](../2026-12-20/efec0c2/README.md).
-9. **Warm "state retained" check proves little** (open): no run exists before the restart, and RF-K
-   state is an emptyDir. Needs a finished run before the restart and a check that it survives.
+9. **Warm "state retained" check proves little** (**Fixed**): `idle_start.py` now runs one empty seed
+   workflow to completion before the warm restarts (`b02-seed` on RustFlow, the `bench_seed` DAG on
+   Airflow), snapshots that run's state before and after every restart, and the warm gate fails when
+   no seeded run exists; RF-K state moved from an `emptyDir` to a `rustflow-state` PVC. Re-measured on
+   2026-12-20 (`17ed61a`): 10/10 warm restarts on rustflow, airflow-local and airflow-celery kept the
+   finished run, and RF-K kept it across 3 rollout restarts on kind — see
+   [the 2026-12-20 `17ed61a` results](../2026-12-20/17ed61a/README.md).
 10. **kind sink cleanup could abort a second repeat** (`run_suite.sh`): the payload writes `counters/`
     as the container user. **Fixed** with the same root-container fallback as `cleanup()`.
 

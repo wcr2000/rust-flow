@@ -337,6 +337,36 @@ class IdleStartTests(unittest.TestCase):
         self.assertIsNone(idle_start.stop_split([999_000.0], 1_000_000.0, 900.0))
         self.assertIsNone(idle_start.stop_split([1_002_000.0], 1_000_000.0, 900.0))
 
+    def test_correctness_needs_a_seeded_run_for_the_warm_check(self):
+        ok = idle_start.correctness_summary(10, 10, 10, 10, True)
+        self.assertTrue(ok["pass"])
+        self.assertTrue(ok["warm_state_seeded"])
+        unseeded = idle_start.correctness_summary(10, 10, 10, 10, False)
+        self.assertFalse(unseeded["pass"])
+        self.assertFalse(unseeded["warm_state_seeded"])
+        self.assertTrue(unseeded["warm_all_ready_same_state"])
+        unknown = idle_start.correctness_summary(10, 10, 10, 10, None)
+        self.assertFalse(unknown["pass"])
+
+    def test_correctness_warm_restarts_must_all_keep_state(self):
+        bad = idle_start.correctness_summary(10, 10, 9, 10, True)
+        self.assertFalse(bad["pass"])
+        self.assertFalse(bad["warm_all_ready_same_state"])
+        cold_only = idle_start.correctness_summary(10, 10, 0, 0, None)
+        self.assertTrue(cold_only["pass"])
+        self.assertIsNone(cold_only["warm_state_seeded"])
+        self.assertFalse(idle_start.correctness_summary(9, 10, 10, 10, True)["pass"])
+
+    def test_seed_pipeline_is_a_one_task_workflow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = idle_start.write_seed_pipeline(Path(tmp))
+            text = p.read_text()
+        self.assertIn('name: "b02-seed"', text)
+        self.assertIn("  seed:", text)
+        self.assertEqual(text.count("command:"), 1)
+        self.assertIn('"--duration", "0"', text)
+        self.assertIn('"--sink", "/bench/sink"', text)
+
 
 if __name__ == "__main__":
     unittest.main()
