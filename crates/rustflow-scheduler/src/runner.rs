@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use rustflow_core::{Json, TaskState, UnixMillis, random_hex};
 use rustflow_dag::template::{Lookup, Piece, parse_template, render, resolve_output};
-use rustflow_dag::{EnvValue, ParamValue, PipelineSpec, TaskSpec, load_pipeline};
+use rustflow_dag::{EnvValue, ParamValue, PipelineSpec, SecretRef, TaskSpec, load_pipeline};
 use rustflow_executor::{
     CancelToken, ChunkData, Executor, OutputChunk, ProcessEnd, ProcessSpec, TaskHandle,
 };
@@ -26,6 +26,7 @@ use rustflow_storage::{
     copy_index,
 };
 
+use crate::secrets::SecretConfig;
 use crate::{
     AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, effective_params,
     record_result_with_output, tick_scoped,
@@ -42,8 +43,11 @@ pub struct RunnerConfig {
     pub lease: Duration,
     /// Start tasks only of this run (used by `rustflow run`).
     pub only_run: Option<String>,
-    /// Reads a variable of the runner's environment, for `from_env` values.
+    /// Reads a variable of the runner's environment, for `from_env` values
+    /// and for the `env` secret provider.
     pub env_lookup: fn(&str) -> Option<String>,
+    /// Secret providers for `{secret: ...}` task variables (RF-116).
+    pub secrets: SecretConfig,
     /// Start task processes through this launcher (RF-004
     /// `Executor::with_launcher`); empty for none. The CLI uses itself, so
     /// that tasks do not inherit its blocked signals.
@@ -163,6 +167,7 @@ impl Default for RunnerConfig {
             lease: DEFAULT_LEASE,
             only_run: None,
             env_lookup: process_env,
+            secrets: SecretConfig::default(),
             launcher: Vec::new(),
             pools: Vec::new(),
             tick: true,
@@ -1077,7 +1082,7 @@ impl Runner {
                 || self.plain_process_spec(task),
                 |v| self.process_spec(task, v),
             )
-            .map(|mut spec| {
+            .map(|(mut spec, secret_texts)| {
                 spec.env.insert("RUSTFLOW_RUN_ID".into(), run_id.to_owned());
                 spec.env
                     .insert("RUSTFLOW_TASK_ID".into(), task_id.to_owned());
@@ -1090,11 +1095,11 @@ impl Runner {
                     spec.env
                         .insert("RUSTFLOW_OUTPUT_FILE".into(), path.display().to_string());
                 }
-                spec
+                (spec, secret_texts)
             });
         let prepared = match &task.container {
             None => prepared,
-            Some(c) => prepared.and_then(|spec| {
+            Some(c) => prepared.and_then(|(spec, secret_texts)| {
                 containerize(
                     self.config.container.as_ref(),
                     spec,
@@ -1104,9 +1109,10 @@ impl Runner {
                     task_id,
                     claim.attempt_id,
                 )
+                .map(|spec| (spec, secret_texts))
             }),
         };
-        let spec = match prepared {
+        let (spec, secret_texts) = match prepared {
             Ok(p) => p,
             Err(message) => {
                 // Queued first, so a store failure here loses neither the
@@ -1123,13 +1129,16 @@ impl Runner {
                 return self.record_pending(store, now, Some(report));
             }
         };
-        // Values taken from the runner's environment are secrets for
-        // redaction; literals are not.
-        let secrets = task
+        // Values taken from the runner's environment and resolved secrets
+        // are secrets for redaction; literals are not. A secret picked with
+        // `#field` also brings the whole provider text (RF-116).
+        let secrets: Vec<String> = task
             .env
             .iter()
-            .filter(|(_, v)| matches!(v, EnvValue::FromEnv(_)))
-            .filter_map(|(name, _)| spec.env.get(name));
+            .filter(|(_, v)| matches!(v, EnvValue::FromEnv(_) | EnvValue::Secret(_)))
+            .filter_map(|(name, _)| spec.env.get(name).cloned())
+            .chain(secret_texts)
+            .collect();
         self.redactions
             .insert(claim.attempt_id, Redaction::new(Redactor::new(secrets)));
         let cancel = CancelToken::new();
@@ -1253,8 +1262,12 @@ impl Runner {
         })
     }
 
-    /// The process for a task without placeholders.
-    fn plain_process_spec(&self, task: &TaskSpec) -> std::result::Result<ProcessSpec, String> {
+    /// The process for a task without placeholders, and the texts its
+    /// secret references resolved to.
+    fn plain_process_spec(
+        &self,
+        task: &TaskSpec,
+    ) -> std::result::Result<(ProcessSpec, Vec<String>), String> {
         struct NoValues;
         impl Lookup for NoValues {
             fn param(&self, _: &str) -> Option<String> {
@@ -1277,15 +1290,42 @@ impl Runner {
         &self,
         task: &TaskSpec,
         values: &Values,
-    ) -> std::result::Result<ProcessSpec, String> {
+    ) -> std::result::Result<(ProcessSpec, Vec<String>), String> {
         self.process_spec_with(task, values)
+    }
+
+    /// Resolve one `{secret: ...}` task variable (RF-116 part 2) and collect
+    /// the texts to redact. Errors name the task variable and the reference,
+    /// never a value.
+    fn resolve_secret(
+        &self,
+        variable: &str,
+        reference: &SecretRef,
+        redact: &mut Vec<String>,
+    ) -> std::result::Result<String, String> {
+        let resolved = self
+            .config
+            .secrets
+            .resolve(reference, self.config.env_lookup)
+            .map_err(|why| {
+                let reference = match &reference.field {
+                    Some(field) => format!("{}:{}#{field}", reference.provider, reference.name),
+                    None => format!("{}:{}", reference.provider, reference.name),
+                };
+                format!(
+                    "task variable {variable} could not resolve secret {reference}: {why}; \
+                     the task was not started"
+                )
+            })?;
+        redact.extend(resolved.redact);
+        Ok(resolved.value)
     }
 
     fn process_spec_with(
         &self,
         task: &TaskSpec,
         values: &dyn Lookup,
-    ) -> std::result::Result<ProcessSpec, String> {
+    ) -> std::result::Result<(ProcessSpec, Vec<String>), String> {
         let argv = task
             .command
             .iter()
@@ -1293,6 +1333,7 @@ impl Runner {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let mut spec = ProcessSpec::new(argv);
         spec.timeout = task.timeout_seconds.map(Duration::from_secs);
+        let mut secret_texts = Vec::new();
         for (name, value) in &task.env {
             let resolved = match value {
                 EnvValue::Literal(v) => render(v, values)?,
@@ -1308,11 +1349,8 @@ impl Runner {
                          in the runner's environment; the task was not started"
                     )
                 })?,
-                EnvValue::Secret(_) => {
-                    return Err(format!(
-                        "task variable {name} uses a secret reference, which this release does \
-                         not resolve yet (RF-116 part 2); the task was not started"
-                    ));
+                EnvValue::Secret(reference) => {
+                    self.resolve_secret(name, reference, &mut secret_texts)?
                 }
                 EnvValue::Variable(_) => {
                     return Err(format!(
@@ -1323,7 +1361,7 @@ impl Runner {
             };
             spec.env.insert(name.clone(), resolved);
         }
-        Ok(spec)
+        Ok((spec, secret_texts))
     }
 }
 

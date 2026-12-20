@@ -1,10 +1,11 @@
 # RF-116 — Secrets and variables resolved at task start
 
-Status: part implemented — the schema accepts `{secret: ...}` and
-`{variable: ...}` env references and their diagnostics; a task that uses one
-currently fails before its process starts ("not resolved yet"). Providers,
-resolution, redaction and the variable store/API/CLI are pending (parts 2
-and 3).
+Status: part implemented — parts 1 and 2 ship: the schema accepts
+`{secret: ...}` and `{variable: ...}`, the `env`, `file` and `command`
+providers resolve secret references in the worker at task start, and
+resolved secrets are redacted from logs. A task using `{variable: ...}`
+still fails before its process starts ("not resolved yet"); the variable
+store, API and CLI are pending (part 3).
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #28, PRD row RF-105); no Airflow code, docs, issues or tests were
 consulted.
@@ -57,8 +58,9 @@ schedule time. Three providers ship with RustFlow:
   value; with `#field` the resolved text must be a JSON object and the named
   member's string value is used. A missing member, a non-string member or
   invalid JSON fails the attempt.
-- `file`: the file's bytes as UTF-8, verbatim (no trimming). A name that
-  escapes `RUSTFLOW_SECRETS_DIR` (`..`, absolute path) fails the attempt.
+- `file`: the file's bytes as UTF-8, verbatim (no trimming), at most 64 KiB.
+  A name that escapes `RUSTFLOW_SECRETS_DIR` (`..`, absolute path, or a link
+  leading outside it) fails the attempt.
 - `command`: the helper runs with the secret name as its only argument and
   no shell; its stdout is the value with trailing line breaks removed. A
   nonzero exit, a signal, a timeout (30 s) or more than 64 KiB of output
@@ -114,13 +116,13 @@ editing pipelines.
 | malformed `secret` reference or variable name | schema diagnostic at the reference key |
 | `secret` / `variable` value not a string | schema diagnostic (`InvalidType`) |
 | unknown field in a reference mapping | schema diagnostic (`UnknownField`) |
-| reference used at runtime before parts 2/3 ship | attempt fails before start, retry policy applies |
-| (part 2) unknown provider, missing env var, file, field or helper error | attempt fails before start, message names the reference |
+| `{variable: ...}` before part 3 ships | attempt fails before start, retry policy applies |
+| unknown provider, missing env var or file, bad `#field`, directory escape, oversized file or helper failure | attempt fails before start, message names the task variable and the reference (provider:name), never a value |
 | (part 3) variable not set | attempt fails before start, message names the variable |
 
 ## Acceptance
 
-Part 1 (this change):
+Part 1 (earlier change):
 - [x] schema accepts `{secret: "provider:name"}`, `{secret:
   "provider:name#field"}` and `{variable: NAME}` alongside `{from_env: NAME}`
 - [x] diagnostics for grammar violations, wrong types, unknown keys and
@@ -129,5 +131,20 @@ Part 1 (this change):
   diagnostic now points at the reference mapping
 - [x] a task using a secret or variable reference fails before starting
   (no silent skip, no value echoed)
-- [ ] providers, resolution, `#field`, redaction (part 2, pending)
+
+Part 2 (this change):
+- [x] `env`, `file` and `command` providers configured from the process
+  environment only (`RUSTFLOW_SECRETS_DIR`, `RUSTFLOW_SECRET_COMMAND`);
+  an invalid setting refuses to start `serve`, `worker` and `run`
+- [x] a secret reference resolves in the worker after the claim and before
+  the process starts, again on every attempt; a failure starts no process,
+  names the task variable and reference (never a value), and follows the
+  retry policy
+- [x] `#field` picks a string member of a JSON object; value rule, `env`
+  database-address refusal and the `file`/`command` limits as specified
+- [x] every resolved secret value of at least 4 bytes, and the whole text a
+  `#field` was picked from, joins the attempt's redaction set before start;
+  values never enter the store, snapshot, logs or exports; `{variable: ...}`
+  still fails before start
+
 - [ ] variable table, audit, API and CLI (part 3, pending)

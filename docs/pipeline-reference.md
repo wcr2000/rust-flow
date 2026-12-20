@@ -227,11 +227,24 @@ Placeholders are substituted only in literal values, not in references.
 
 `{secret: ...}` names a provider (`env`, `file` or `command`, configured on
 the worker, never in the pipeline), a secret name and an optional `#field`
-of a JSON object. `{variable: NAME}` reads a stored non-secret variable.
-Both are accepted by the schema and their references are validated, but
-resolution is not implemented yet (RF-116 parts 2 and 3): a task that uses
-one fails without starting until those parts ship, and no value is ever
-stored or logged.
+of a JSON object. Providers are read from the environment of the process
+that runs tasks (`serve`, `worker`, `run`): `env` is built in (the worker's
+own environment); `file` reads a UTF-8 file of at most 64 KiB under
+`RUSTFLOW_SECRETS_DIR`, by relative path only; `command` runs
+`RUSTFLOW_SECRET_COMMAND` with the secret name as its only argument (no
+shell, 30 s limit, 64 KiB output cap, trailing line breaks removed, stderr
+discarded). An invalid `RUSTFLOW_SECRETS_DIR` or `RUSTFLOW_SECRET_COMMAND`
+refuses to start the process. Without `#field` the resolved text is the
+value; with `#field` it must be a JSON object and the named member's string
+value is used. Any failure fails the attempt before a process starts, with
+a message naming the task variable and `provider:name`, never a value; the
+retry policy applies. Resolution happens in the worker only, per attempt,
+after the claim and before start: resolved secret values of at least 4
+bytes (and the whole text a `#field` was picked from) are redacted from logs
+and outputs (RF-008), and nothing resolved enters the snapshot, store, API
+or exports. `{variable: NAME}` reads a stored non-secret variable; that
+store, API and CLI are not implemented yet (RF-116 part 3), so a task that
+uses one fails without starting.
 
 ### `map` keys
 
