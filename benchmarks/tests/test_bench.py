@@ -21,6 +21,7 @@ sys.path.insert(0, str(BENCH / "scripts"))
 
 import bench_spec  # noqa: E402
 import collect  # noqa: E402
+import driver  # noqa: E402
 import idle_start  # noqa: E402
 import summarize  # noqa: E402
 
@@ -366,6 +367,43 @@ class IdleStartTests(unittest.TestCase):
         self.assertEqual(text.count("command:"), 1)
         self.assertIn('"--duration", "0"', text)
         self.assertIn('"--sink", "/bench/sink"', text)
+
+
+class WindowFixTests(unittest.TestCase):
+    def test_failed_attempts_ignore_in_flight_states(self):
+        attempts = [{"state": "succeeded"}, {"state": "running"}, {"state": "queued"},
+                    {"state": "up_for_retry"}, {"state": "failed"}, {"state": "upstream_failed"}]
+        self.assertEqual(summarize.failed_attempt_count(attempts), 2)
+
+    def test_cron_run_due_before_the_window_is_not_measured(self):
+        self.assertTrue(summarize.before_window(999, 1000))
+        self.assertFalse(summarize.before_window(1000, 1000))
+        self.assertFalse(summarize.before_window(1001, 1000))
+        self.assertFalse(summarize.before_window(None, 1000))
+        self.assertFalse(summarize.before_window(1, None))
+
+    def test_wait_drained_polls_until_no_run_is_pending(self):
+        class Engine:
+            def __init__(self):
+                self.left = [2, 1, 0]
+
+            def pending_runs(self, pipelines):
+                return [{"state": "running"}] * self.left.pop(0)
+
+        self.assertEqual(driver.wait_drained(Engine(), ["p"], 5, poll_s=0),
+                         {"drained": True, "waited_ms": 0, "still_pending": 0})
+        res = driver.wait_drained(Engine(), ["p"], 0, poll_s=0)
+        self.assertFalse(res["drained"])
+        self.assertEqual(res["still_pending"], 2)
+
+    def test_wait_drained_reports_a_query_error_instead_of_raising(self):
+        class Engine:
+            def pending_runs(self, pipelines):
+                raise RuntimeError("engine unreachable")
+
+        res = driver.wait_drained(Engine(), ["p"], 5, poll_s=0)
+        self.assertFalse(res["drained"])
+        self.assertIn("engine unreachable", res["error"])
 
 
 if __name__ == "__main__":

@@ -103,6 +103,16 @@ class RustFlow:
     def terminal(self, state: str) -> bool:
         return state in self.TERMINAL
 
+    def pending_runs(self, pipelines: list[str]) -> list[dict]:
+        """Runs of these pipelines that have not reached a terminal state yet."""
+        out: list[dict] = []
+        for p in pipelines:
+            st, body = self.http.call("GET", f"/api/v1/runs?workflow={p}&limit=1000")
+            if st != 200:
+                raise RuntimeError(f"rustflow runs {p}: {st} {body}")
+            out += [r for r in body.get("runs", []) if not self.terminal(r.get("state", ""))]
+        return out
+
 
 class Airflow:
     TERMINAL = {"success", "failed"}
@@ -148,6 +158,35 @@ class Airflow:
 
     def terminal(self, state: str) -> bool:
         return state in self.TERMINAL
+
+    def pending_runs(self, pipelines: list[str]) -> list[dict]:
+        """DAG runs of these DAGs that have not reached a terminal state yet."""
+        out: list[dict] = []
+        for p in pipelines:
+            st, body = self.http.call("GET", f"/api/v2/dags/{p}/dagRuns?limit=200")
+            if st != 200:
+                raise RuntimeError(f"airflow runs {p}: {st} {body}")
+            out += [r for r in body.get("dag_runs", [])
+                    if r.get("state") not in self.TERMINAL]
+        return out
+
+
+def wait_drained(engine, pipelines: list[str], timeout_s: float, poll_s: float = 2.0) -> dict:
+    """Wait until every run of these pipelines is terminal, so a cron window is not
+    collected with runs still in flight (bug 5).  Returns what happened either way."""
+    t0 = time.monotonic()
+    while True:
+        try:
+            pending = engine.pending_runs(pipelines)
+        except Exception as e:  # keep the window; report the failure
+            return {"drained": False, "waited_ms": int((time.monotonic() - t0) * 1000),
+                    "still_pending": None, "error": f"{e}"}
+        waited_ms = int((time.monotonic() - t0) * 1000)
+        if not pending:
+            return {"drained": True, "waited_ms": waited_ms, "still_pending": 0}
+        if time.monotonic() - t0 > timeout_s:
+            return {"drained": False, "waited_ms": waited_ms, "still_pending": len(pending)}
+        time.sleep(poll_s)
 
 
 def wait_all(engine, runs: list[dict], timeout_s: float, poll_s: float = 1.0) -> None:
@@ -224,9 +263,13 @@ def main(argv: list[str] | None = None) -> int:
               "repeat": a.repeat}
     tag = f"{a.workload}-r{a.repeat:02d}-{now_ms()}"
     if kind == "cron":
-        # align the cron window to start at second 30 of a
-        # minute so the last scheduled chain (3 x 3s) finishes before the
-        # window ends and the driver pauses the pipelines.
+        # Align the cron window to start at second 30 of a minute so the last
+        # scheduled chain (3 x 3s) finishes before the window ends.  Keep the DAGs /
+        # pipelines paused until the window opens: unpausing (Airflow) or loading
+        # unpaused (RustFlow) before it books catch-up runs whose latency would be
+        # measured against the window clock (bug 4).
+        for p in names:
+            engine.set_paused(p, True)
         _now = time.time()
         _target = (int(_now // 60) + 1) * 60 + 30
         if _target - _now < 5:
@@ -239,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
         rid = engine.trigger(p, key)
         runs.append({"pipeline": p, "key": key, "engine_run_id": rid, "triggered_ms": t0})
 
-    if a.engine == "airflow":
+    if a.engine == "airflow" and kind != "cron":
         for p in names:
             engine.set_paused(p, False)
 
@@ -269,9 +312,8 @@ def main(argv: list[str] | None = None) -> int:
         elif kind == "cron":
             minutes = a.minutes if a.minutes is not None else w["observe_minutes"]
             window["minutes"] = minutes
-            if a.engine == "rustflow":
-                for p in names:
-                    engine.set_paused(p, False)
+            for p in names:
+                engine.set_paused(p, False)
             time.sleep(minutes * 60)
         else:
             raise SystemExit(f"unknown arrival kind {kind}")
@@ -282,6 +324,10 @@ def main(argv: list[str] | None = None) -> int:
                 engine.set_paused(p, True)
             except Exception as e:  # keep going; record it
                 window.setdefault("pause_errors", []).append(f"{p}: {e}")
+        if kind == "cron":
+            # Paused only stops new runs; the last chains are still in flight.
+            # Collect only after they end, or the window reports them as failures (bug 5).
+            window["drain"] = wait_drained(engine, names, a.run_timeout)
         with open(out / "runs.jsonl", "w", encoding="utf-8") as f:
             for r in runs:
                 f.write(json.dumps(r, sort_keys=True) + "\n")

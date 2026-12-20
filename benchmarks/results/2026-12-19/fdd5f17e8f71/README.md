@@ -55,14 +55,15 @@ A review of the harness against the raw data found these. Fixed in this PR unles
 3. **kind RF-K B01 core memory was null** (`idle_start.py`): `core_components()` matched only
    `rustflow`, so `rustflow-k8s` got Airflow's component list. **Fixed.** The 1 MiB whole-pod reading
    is metrics-server's own and stays unusable.
-4. **Pre-window runs in w5 latency** (open): Airflow unpause books a catch-up run up to 5 min before the
-   window, and RustFlow pipelines load unpaused and fire during the :30 alignment sleep (in one RF-S
-   repeat, 20 of 40 runs are due before the window start). The 330 s collection margin keeps their
-   effects matched but also puts them in the latency numbers. Needs: pause RustFlow pipelines before the
-   sleep and leave runs due before the window out of latency.
-5. **w5 collects before in-flight runs finish** (open): the driver pauses and collects 30 s after the
-   last tick without waiting, and `failed_attempts` counts any non-success state, including `running`.
-   Needs: wait (with a timeout) for runs created in the window, and count only failure states.
+4. **Pre-window runs in w5 latency** (**Fixed**): `driver.py` keeps the DAGs and pipelines paused
+   until the window opens (pause before the `:30` alignment sleep, resume at the window start), and
+   `summarize.py` now counts a cron run whose due time is before the window start for correctness
+   only, leaving it out of the latency metrics (`pre_window_runs` in the summary).
+5. **w5 collects before in-flight runs finish** (**Fixed**): the driver pauses, then waits (up to
+   `--run-timeout`) for every run of the window to reach a terminal state
+   (`driver.wait_drained`, recorded as `window.json` → `drain`), and `failed_attempts` now counts only
+   `failed` / `upstream_failed` attempts, not `running` or `queued` ones. The re-run on the fixed
+   harness is the 2026-12-21 sweep (see `benchmarks/PLAN.md`).
 6. **kind warm restarts did not wait for the rollout** (`idle_start.py`): readiness could be answered by
    the old pod, and back-to-back restarts within one second were refused by kubectl. RF-K's 752 ms and
    AF-K's 722 ms are lower bounds. **Fixed** (waits for each rollout).
