@@ -95,6 +95,19 @@ fn invalid_secret_provider_configuration_refuses_to_start() {
     assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
     let err = text(&o.stderr);
     assert!(
+        err.contains("RUSTFLOW_SECRETS_DIR") && err.contains("cannot be read"),
+        "{err}"
+    );
+    assert!(!d.path("state").exists(), "no store was created");
+
+    // `run`: a directory variable that names a regular file.
+    let o = cmd(&["run", pipeline.to_str().unwrap(), "--state-dir", &state])
+        .env("RUSTFLOW_SECRETS_DIR", &not_exec)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    let err = text(&o.stderr);
+    assert!(
         err.contains("RUSTFLOW_SECRETS_DIR") && err.contains("not a directory"),
         "{err}"
     );
