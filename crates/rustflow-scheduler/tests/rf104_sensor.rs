@@ -415,12 +415,15 @@ impl Drop for TempDir {
     }
 }
 
+/// Finished pokes of the sensor task, in attempt order. A claimed attempt
+/// row exists while its process is still running, so only ones that ended
+/// count as pokes.
 fn wait_pokes(store: &Store, run_id: &str) -> Vec<AttemptRecord> {
     store
         .attempts(run_id)
         .unwrap()
         .into_iter()
-        .filter(|a| a.task_id == "wait")
+        .filter(|a| a.task_id == "wait" && a.ended_at.is_some())
         .collect()
 }
 
