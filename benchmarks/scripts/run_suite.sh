@@ -235,7 +235,11 @@ for ((r = 0; r < REPEATS; r++)); do
     if [[ "$PROFILE" == kind ]]; then
       # kind pods mount /bench/sink at a fixed path inside the node, so every
       # repeat gets a fresh 0777 sink there rather than a per-repeat host dir.
-      SINK="${WORK:?}/sink"; rm -rf "$SINK"; mkdir -p "$SINK"; chmod 0777 "$SINK"
+      SINK="${WORK:?}/sink"
+      # The payload writes counters/ as the container user; fall back to a root container.
+      rm -rf "$SINK" 2>/dev/null || docker run --rm --user 0 --entrypoint /bin/rm \
+        -v "$WORK:/w" rustflow-bench/rustflow:dev -rf /w/sink >/dev/null
+      mkdir -p "$SINK"; chmod 0777 "$SINK"
     else
       SINK="$WORK/sink-$r-$k"; mkdir -p "$SINK"; chmod 0777 "$SINK"   # fresh per repeat
     fi

@@ -146,18 +146,20 @@ def main(argv: list[str] | None = None) -> int:
     effects = load_effects(Path(a.sink), set(win["pipelines"]))
     match_effects(attempts, effects)
 
-    by_run: dict[str, list[dict]] = defaultdict(list)
+    # Key by (pipeline, run_id): Airflow names scheduled runs by their logical date
+    # (scheduled__<ts>), so DAGs firing on the same tick share a run_id.
+    by_run: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for x in attempts:
-        by_run[x["run_id"]].append(x)
+        by_run[(x["pipeline"], x["run_id"])].append(x)
 
     first_task, first_user, dispatch, handoff, handoff_user = [], [], [], [], []
     overhead, retry_gap, timeout_obs = [], [], []
-    run_states: dict[str, str] = {}
-    for run_id, xs in by_run.items():
+    run_states: dict[tuple[str, str], str] = {}
+    for key, xs in by_run.items():
         pdef = pdefs.get(xs[0]["pipeline"])
         if pdef is None:
             continue
-        run_states[run_id] = xs[0]["run_state"]
+        run_states[key] = xs[0]["run_state"]
         roots = {t.task_id for t in pdef.tasks if not t.depends_on}
         due = xs[0]["run_due_ms"]
         firsts = [x for x in xs if x["task_id"] in roots and x["attempt"] == 1 and x["start_ms"]]

@@ -143,7 +143,8 @@ fails anywhere, no performance number is published until it is fixed.
 
 First reduced-scope run: 2026-12-19 at commit `fdd5f17e8f71`, on a non-dedicated WSL2 host, below the
 protocol's repeat counts. Cells are repeats passing the correctness gate / repeats run. Criterion 3 is
-not met (one AF-K w5 repeat), so nothing here is published. Verdicts per criterion and caveats:
+not met (one AF-K w5 repeat, collected while its runs were still in flight), so nothing here is
+published. Harness bugs found afterwards are listed in that run's README. Verdicts per criterion and caveats:
 [results/2026-12-19/fdd5f17e8f71/README.md](results/2026-12-19/fdd5f17e8f71/README.md).
 
 | Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |
@@ -155,8 +156,8 @@ not met (one AF-K w5 repeat), so nothing here is published. Verdicts per criteri
 | w4 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
 | w5 | 3/3 | 3/3 | 3/3 | **0/1** | 1/1 | 1/1 |
 | w6 | N/A | 3/3 | 3/3 | 1/1 | 1/1 | N/A |
-| B01 | pass | pass | pass | pass | pass | pass (memory sample unusable) |
-| B02 cold / warm | 10/10, 10/10 | 10/10, 10/10 | 10/10, 10/10 | 3/3, 2/3 (warm invalid) | 3/3, 0/3 (warm invalid) | 3/3, 3/3 (warm invalid) |
+| B01 | pass | invalid (not cold) | invalid (not cold) | pass | pass | pass (memory sample unusable) |
+| B02 cold / warm | 10/10, 10/10 | invalid (not cold), 10/10 | invalid (not cold), 10/10 | 3/3, 2/3 (warm invalid) | 3/3, 0/3 (warm invalid) | 3/3, 3/3 (warm invalid) |
 
 ## Order of work
 

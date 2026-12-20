@@ -10,7 +10,8 @@ this set, and [PLAN.md](../../../PLAN.md) says no performance number is publishe
 
 Each folder has the operator's `manifest.md` (environment, versions, every deviation) and `report.md`
 (full tables), plus the raw files per repeat. Both were written by the agent that ran the suite; host
-details were generalized before commit (see "Left out" below).
+details were generalized before commit (see "Left out" below). Where this README and those reports
+differ, this README is the checked version (see "Harness bugs found after the runs").
 
 ## What was measured
 
@@ -24,38 +25,64 @@ details were generalized before commit (see "Left out" below).
 
 ## Win criteria (PLAN.md, agreed before the runs)
 
-All numbers below were recomputed from the raw files in this folder (see "How this was checked").
-Latency is pooled `first_user_ms` over all repeats, nearest-rank percentiles, n = runs.
+All numbers below were recomputed from the raw files in this folder with the fixed `summarize.py`
+(see "How this was checked"). Latency is pooled `first_user_ms` over all repeats, nearest-rank
+percentiles, n = runs.
 
 | # | Criterion | Verdict | Evidence |
 |---|---|---|---|
-| 1 | kind: RF-K p95 ≤ 1/5 of AF-K and ≤ AF-M + 20 % (w4, w5); single host: RF-S not worse than AF-L/AF-C by >20 % | **Met for w4 on kind and for single host. w5 on kind is not a valid result yet.** | kind w4 (3 repeats, all pass): RF-K p95 **200 ms** vs AF-K **56,931 ms** (1/285) and AF-M **1,800 ms** (RF-K 9.0× lower). p50: 115 vs 33,852 (294×) and 833 ms (7.2×). kind w5 (1 repeat): RF-K 235 ms (n=40) vs AF-K 294,534 ms (n=3, repeat failed the gate) and AF-M 272,956 ms (n=4, Airflow catch-up run dominates), so it is not counted. Single host w4: RF-S 209 ms vs AF-L 2,179 / AF-C 12,718 ms; w5: 293 vs 272,709 / 213,234 ms; RF-S p95 is lower on every workload both ran. |
+| 1 | kind: RF-K p95 ≤ 1/5 of AF-K and ≤ AF-M + 20 % (w4, w5); single host: RF-S not worse than AF-L/AF-C by >20 % | **Met for w4 on kind and for single host. w5 is not a valid result yet.** | kind w4 (3 repeats, all pass): RF-K p95 **200 ms** vs AF-K **56,931 ms** (1/285) and AF-M **1,800 ms** (RF-K 9.0× lower). p50: 115 vs 33,852 (294×) and 833 ms (7.2×). Single host w4: RF-S 209 ms vs AF-L 2,179 / AF-C 12,718 ms; RF-S p95 is lower on every workload both ran. w5 p95 (RF-K 235 ms vs AF-K 303,765 / AF-M 273,047 ms; single host RF-S 293 vs AF-L 272,718 / AF-C 213,363 ms) is dominated by pre-window catch-up runs on both engines (bug 4 below), and the AF-K w5 repeat fails the gate, so it is not counted. |
 | 2 | RustFlow median memory and CPU-s per 1,000 tasks ≥ 50 % lower than the Airflow setup whose p95 is within 20 % of RustFlow's | **Cannot be applied as written; needs a maintainer reading.** | No Airflow setup came within 20 % of RustFlow's p95, so the comparator the criterion names does not exist. Against every setup directly (same tasks completed per window, so per-1,000-task ratios equal these): single host w4 peak memory median 10.8 MiB vs AF-L 1,646 / AF-C 5,222 MiB, CPU 0.91 s vs 35.6 / 60.6 s; kind w4 RF-K 8 MiB vs AF-M 1,995 / AF-K 4,309 MiB, CPU 0.52 s vs 34.4 / 1,791 s. |
-| 3 | Every repeat passes the gate; w3 matches Airflow; no lost or duplicated runs | **Not met.** | 103 of 104 measured windows pass. The failure is Airflow's: `kind/raw/measured_kind/w5_cron_fleet/airflow-k8s/repeat-00` has `failed_attempts=2` (two attempts still running at collection cutoff). All 28 RustFlow windows pass (21 single host, 7 kind); w3 states match Airflow in every repeat; 0 bad hashes, 0 duplicate effects, 0 missing runs. kind B02 warm restarts for AF-K (2/3) and AF-M (0/3) also fail, from a harness bug (below). |
-| 4 | RustFlow idle core RSS < 50 MiB and start-to-ready < 1 s | **Idle met; start-to-ready met for cold start, not for warm restart.** | Single host B01 (600 × 1 s samples): RustFlow core RSS p50 **5.46 MiB**, whole deployment 8.23 MiB, next to AF-L 975.5 MiB and AF-C 4,581 MiB (whole deployment). B02 single host: cold start p50 **864 ms** (852–886, 10/10); warm restart p50 **1,106 ms** (1,050–1,156, 10/10), over 1 s. Timings include the `docker compose up`/`restart` command. B01's own launch sample was 1,257 ms. |
+| 3 | Every repeat passes the gate; w3 matches Airflow; no lost or duplicated runs | **Not met.** | 103 of 104 measured windows pass. The failure, `kind/.../w5_cron_fleet/airflow-k8s/repeat-00`, has all 40 Airflow runs still `running` at collection: the harness collects 30 s after the last tick, and a 3-task chain with one pod per task takes longer (bug 5). No bad hash, duplicate or lost run. It still counts as a failed repeat until w5 is rerun with a collection that waits. All 28 RustFlow windows pass (21 single host, 7 kind); w3 states match Airflow in every repeat. |
+| 4 | RustFlow idle core RSS < 50 MiB and start-to-ready < 1 s | **Idle met; cold start met; warm restart not met as measured.** | Single host B01 (600 × 1 s samples): RustFlow core RSS p50 **5.46 MiB**, whole deployment 8.23 MiB. B02 single host: RustFlow cold start p50 **864 ms** (852–886, 10/10); warm restart p50 **1,106 ms** (1,050–1,156, 10/10), over 1 s, but this time includes the graceful stop of the old container (`docker compose restart`), which cold start does not (bug 8). Airflow's single-host B01/B02 numbers are not comparable (bug 1). |
 
-## Known problems in this data
+## Harness bugs found after the runs
 
-- **kind warm restarts are not valid timings for any engine.** `idle_start.py` issued
-  `kubectl rollout restart` and reconnected without waiting for the rollout, so readiness could be
-  answered by the old pod, and back-to-back restarts inside one second were refused by kubectl (the
-  AF-K and AF-M failures). The operator's report flags this for Airflow; RF-K's 752 ms went through
-  the same path and is a lower bound too. Fixed in this PR (the script now waits for each rollout).
-- **kind RF-K B01 memory is unusable**: metrics-server returned no core sample and a 1 MiB pod working
-  set. Criterion 4 uses the single-host 1 s cgroup sample instead.
-- **RF-K peak memory / CPU are null** in short kind windows (w1, w2 static, w3) where no 15 s
-  metrics-server sample landed. Left null, not estimated.
-- **w5 on Airflow** books a catch-up run per DAG at unpause; in a 2-minute window those dominate p95
-  (≈213–295 s) and Airflow books only 3–4 runs vs 30–40 for RustFlow. The 30-minute protocol window is
-  needed for a fair w5.
-- **Celery cold-start spikes** (≈12–15 s p95 on single host) come from the first runs while the worker
-  starts; kept in the data.
-- **Airflow core RSS sums** in B01 add `VmRSS` over forked processes that share pages, so they can
-  exceed the cgroup total. The whole-deployment cgroup number is the footprint figure.
+A review of the harness against the raw data found these. Fixed in this PR unless marked open.
 
-## Harness changes
+1. **Airflow single-host teardown never ran** (`idle_start.py`): `down()` passed `--profile`, `local`,
+   `--profile`, `celery` as four separate commands, which all failed silently. Airflow "cold" starts in
+   single-host B02 therefore started on running containers with retained volumes, and Airflow's
+   single-host B01 measured an instance that was already up. Those Airflow numbers (AF-L 975.5 MiB /
+   AF-C 4,581 MiB idle, 6.8 / 7.3 s cold start) are not valid. RustFlow's teardown was a separate,
+   working call, so its numbers stand. **Fixed**; down failures now raise.
+2. **Airflow scheduled runs merged across DAGs** (`summarize.py`): runs were grouped by `run_id`
+   alone, and Airflow names scheduled runs `scheduled__<logical date>`, so every DAG firing on the same
+   tick became one run. Only w5 on Airflow is affected (8 windows). The reports' statement that Airflow
+   booked only 3–4 w5 runs is wrong: it booked 40–50 per window, all successful on single host and
+   AF-M. **Fixed** (key is now pipeline + run). Each affected window has a `summary.recomputed.json`
+   beside the operator's `summary.json`; the numbers in this README use the recomputed ones.
+3. **kind RF-K B01 core memory was null** (`idle_start.py`): `core_components()` matched only
+   `rustflow`, so `rustflow-k8s` got Airflow's component list. **Fixed.** The 1 MiB whole-pod reading
+   is metrics-server's own and stays unusable.
+4. **Pre-window runs in w5 latency** (open): Airflow unpause books a catch-up run up to 5 min before the
+   window, and RustFlow pipelines load unpaused and fire during the :30 alignment sleep (in one RF-S
+   repeat, 20 of 40 runs are due before the window start). The 330 s collection margin keeps their
+   effects matched but also puts them in the latency numbers. Needs: pause RustFlow pipelines before the
+   sleep and leave runs due before the window out of latency.
+5. **w5 collects before in-flight runs finish** (open): the driver pauses and collects 30 s after the
+   last tick without waiting, and `failed_attempts` counts any non-success state, including `running`.
+   Needs: wait (with a timeout) for runs created in the window, and count only failure states.
+6. **kind warm restarts did not wait for the rollout** (`idle_start.py`): readiness could be answered by
+   the old pod, and back-to-back restarts within one second were refused by kubectl. RF-K's 752 ms and
+   AF-K's 722 ms are lower bounds. **Fixed** (waits for each rollout).
+7. **AF-M warm restart targeted a Deployment that does not exist** (`idle_start.py`): with LocalExecutor
+   in the list, the chart runs the scheduler as a StatefulSet, so all 3 AF-M warm restarts failed.
+   **Fixed.**
+8. **Warm restart timing includes the stop** (open): measure start-to-ready after the old process has
+   stopped.
+9. **Warm "state retained" check proves little** (open): no run exists before the restart, and RF-K
+   state is an emptyDir. Needs a finished run before the restart and a check that it survives.
+10. **kind sink cleanup could abort a second repeat** (`run_suite.sh`): the payload writes `counters/`
+    as the container user. **Fixed** with the same root-container fallback as `cleanup()`.
 
-Made during the runs (shipped as patches with the results, applied in this PR):
+Other known limits: RF-K peak memory / CPU are null in short kind windows (w1, w2 static, w3) where no
+15 s metrics-server sample landed; Celery shows ≈12–15 s p95 spikes from the first runs after a cold
+deploy; Airflow core RSS sums in B01 add `VmRSS` over forked processes that share pages.
+
+## Harness changes in this PR
+
+Made during the runs (shipped as patches with the results):
 
 - `scripts/driver.py`: cron windows (w5) open at second :30 so the last scheduled 3 × 3 s chain is not
   cut by the window end.
@@ -69,15 +96,15 @@ Made during the runs (shipped as patches with the results, applied in this PR):
   `scripts/run_suite.sh` applying it; kind repeats use one fixed sink at the hostPath the pods mount.
 - `scripts/idle_start.py` (new): B01 and B02 for single host and kind.
 
-Added in this PR after the runs (not used for the data above): `idle_start.py` waits for each
-rollout after a kind warm restart, uses `helm uninstall` (it called a non-existent `kubectl
-uninstall`), drops unused imports; `run_suite.sh` guards the kind sink path; unit tests for the producer
-exclusion and the `idle_start.py` helpers.
+Added after the runs: fixes for bugs 1, 2, 3, 6, 7 and 10 above, `helm uninstall` in place of a
+non-existent `kubectl uninstall`, and unit tests for the producer exclusion, the run grouping and the
+`idle_start.py` helpers. None of these has been run on a real host yet.
 
 ## How this was checked
 
-- `summarize.py` (with the fixes above) was re-run on a copy of every one of the 104 measured windows;
-  every `summary.json` here reproduces exactly (metrics, correctness, counts, resources).
+- `summarize.py` was re-run on a copy of every one of the 104 measured windows. With the run-grouping
+  fix, 96 reproduce the operator's `summary.json` exactly; the 8 Airflow w5 windows differ only through
+  that fix and have `summary.recomputed.json`.
 - Pooled percentiles in the table above were recomputed from `attempts.csv` + `effects.jsonl`.
 - B01/B02 figures were recomputed from `samples.csv`, `cold.csv` and `warm.csv`.
 

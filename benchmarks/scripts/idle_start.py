@@ -195,7 +195,7 @@ class Engine:
         return {}
 
     def core_components(self) -> list[str]:
-        if self.name == "rustflow":
+        if "rustflow" in self.name:
             return ["rustflow"]
         if self.name == "airflow-celery":
             return ["api-server", "scheduler", "dag-processor", "worker"]
@@ -269,10 +269,12 @@ class Engine:
         if self.profile == "single-host":
             env = self.compose_env()
             if self.is_airflow():
-                for prof in ("--profile", "local", "--profile", "celery"):
-                    self.compose(prof, "down", "-v", "--remove-orphans", env=env, timeout=180)
+                p = self.compose("--profile", "local", "--profile", "celery", "down", "-v",
+                                 "--remove-orphans", env=env, timeout=180)
             else:
-                self.compose("down", "-v", "--remove-orphans", env=env, timeout=180)
+                p = self.compose("down", "-v", "--remove-orphans", env=env, timeout=180)
+            if p.returncode != 0:
+                raise RuntimeError(f"compose down failed: {p.stderr[-1000:]}")
             return
         self.pf_kill()
         if self.name == "rustflow-k8s":
@@ -328,8 +330,11 @@ class Engine:
                     svcs.append("airflow-worker")
                 self.compose("restart", *svcs, env=env, timeout=240)
             return
+        # With LocalExecutor in the executor list (airflow-multi) the chart runs the
+        # scheduler as a StatefulSet; with KubernetesExecutor alone it is a Deployment.
+        sched = "sts/airflow-scheduler" if self.name == "airflow-multi" else "deploy/airflow-scheduler"
         dep = ["deploy/rustflow"] if self.name == "rustflow-k8s" else [
-            "deploy/airflow-api-server", "deploy/airflow-scheduler", "deploy/airflow-dag-processor"]
+            "deploy/airflow-api-server", sched, "deploy/airflow-dag-processor"]
         self.kubectl("-n", self.ns, "rollout", "restart", *dep, timeout=120, check=True)
         # Wait for the new pods before reconnecting, so readiness is not answered by
         # an old pod during the rolling update (and back-to-back restarts are not
@@ -591,7 +596,6 @@ def run_b02(eng: Engine, out: Path, args) -> None:
         if not ok:
             rec["warm_error"] = f"baseline cold start failed: {detail}"
         else:
-            before = eng.state()
             time.sleep(2)
             before = eng.state()
             warm_rows = []

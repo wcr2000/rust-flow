@@ -265,6 +265,39 @@ class SummarizeTests(unittest.TestCase):
             self.assertEqual(s["correctness"]["duplicate_effects"], 0)
             self.assertTrue(s["correctness"]["pass"])
 
+    def test_scheduled_runs_sharing_a_run_id_stay_separate(self):
+        # Airflow names scheduled runs scheduled__<logical date>, so two DAGs that
+        # fire on the same tick share a run_id. A failed run in one must not hide
+        # behind a successful run in the other.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, "repeat-00")
+            d.mkdir()
+            write_window(d, "w1_sequential", ["w1_seq_d100ms", "w1_seq_d1s"], kind="cron")
+            (d / "runs.jsonl").write_text("")
+            base = {c: "" for c in collect.COLUMNS} | {
+                "engine": "airflow", "run_id": "scheduled__2026-12-19T00:01:00+00:00",
+                "trigger": "scheduled", "run_due_ms": 1_000_000, "run_created_ms": 1_000_000,
+                "run_start_ms": 1_000_010, "run_end_ms": 1_000_500, "task_id": "t01",
+                "attempt": 1, "start_ms": 1_000_020, "end_ms": 1_000_200}
+            rows = [base | {"pipeline": "w1_seq_d100ms", "run_state": "success",
+                            "state": "success"},
+                    base | {"pipeline": "w1_seq_d1s", "run_state": "failed", "state": "failed"}]
+            with open(d / "attempts.csv", "w", newline="") as f:
+                wr = csv.DictWriter(f, fieldnames=collect.COLUMNS)
+                wr.writeheader()
+                wr.writerows(rows)
+            e = {"engine": "airflow", "pipeline": "w1_seq_d100ms", "task_id": "t01",
+                 "item": None, "pid": 1,
+                 "result_hash": bench_spec.result_hash("w1_seq_d100ms", "t01", None,
+                                                       "rf-bench-1"),
+                 "user_start_ns": 1_000_030 * 1_000_000, "user_end_ns": 1_000_130 * 1_000_000}
+            (d / "effects.jsonl").write_text(json.dumps(e) + "\n")
+            summarize.main(["--results", str(d), "--sink", str(d)])
+            s = json.loads((d / "summary.json").read_text())
+            self.assertEqual(s["runs_seen"], 2)
+            self.assertEqual(s["run_states"], {"success": 1, "failed": 1})
+            self.assertFalse(s["correctness"]["pass"])
+
     def test_percentile_nearest_rank(self):
         self.assertEqual(summarize.pct([1, 2, 3, 4], 50), 2)
         self.assertEqual(summarize.pct([1, 2, 3, 4], 95), 4)
