@@ -48,6 +48,7 @@ Messages go to standard error; results go to standard output.
 | `status [RUN_ID] [--workflow NAME] [--limit N]` | Without a run ID: the most recent runs (default 20), newest first, one per line. With one: the run, then each task with state and attempt count. Exit 1 if the run does not exist. |
 | `cancel RUN_ID` | Durably request cancellation (RF-005). A runner stops the run's processes on its next step. Exit 1 if the run does not exist or is already finished. |
 | `logs RUN_ID [--task TASK] [--attempt N]` | Write the stored output of the latest attempt of each task (or of the given task and attempt) to standard output, in the order it was captured, each block headed by `== TASK attempt N ==`. Bytes are written as stored. Exit 1 if the run, task or attempt does not exist. |
+| `variable list|set NAME VALUE|delete NAME` | Stored non-secret variables read by `{variable: NAME}` at task start (RF-116): `list` prints `NAME=VALUE (updated RFC3339)` per variable, `set` creates or replaces one, `delete` removes one. Exit 1 if the name is invalid, the store is missing, or `delete` names no variable. |
 
 `--parallel N` (1–256, default: the number of CPUs, at most 16) caps how many
 task processes run at once. `--limit` is 1–1000.
@@ -204,6 +205,10 @@ else (including percent-encoding) is 400.
 | `POST /workflows/{name}/pause` | 200 `{"workflow", "paused": true, "changed"}`; pauses the schedule and the dataset trigger (RF-121), whichever exist; 404 if the workflow has neither |
 | `POST /workflows/{name}/resume` | 200 `{"workflow", "paused": false, "changed", "missed"}` (missed fire times while paused, or null) |
 | `GET /datasets` | 200 `{"datasets":[{name, events, last:{event_id, workflow, run_id, task_id, at}}], "triggers":[{workflow, datasets, mode, paused, cursor, updated}]}`; `updated` lists the trigger's datasets with events it has not used yet (RF-121) |
+| `GET /variables` | 200 `{"variables":[{name, value, updated_at}]}` for every stored variable, by name (RF-116) |
+| `GET /variables/{name}` | 200 `{name, value, updated_at}`; 404 if no variable has that name (RF-116) |
+| `PUT /variables/{name}` | Body `{"value": "…"}`; sets or replaces the variable and returns `{name, value, updated_at}`; 400 for an invalid name or value (RF-116) |
+| `DELETE /variables/{name}` | 200 `{"name", "deleted": true}`; 404 if no variable has that name (RF-116) |
 | `GET /runs?workflow=NAME&limit=N` | 200 `{"runs":[…]}`, newest first; limit 1–1000, default 50 |
 | `GET /runs/{id}` | 200 run: `run_id, workflow, run_key, trigger, state, cancel_requested, logical_start, logical_end, created_at, started_at, ended_at` |
 | `GET /runs/{id}/tasks` | 200 `{"tasks":[{task_id, state, attempts, max_attempts, eligible_at, attempt_history:[…]}]}` |

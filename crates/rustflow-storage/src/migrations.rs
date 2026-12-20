@@ -341,10 +341,33 @@ CREATE UNIQUE INDEX run_by_logical_date ON run (workflow, logical_start)
 "#,
         rebuilds_tables: true,
     },
+    Migration {
+        version: 11,
+        name: "variables and their change history",
+        sql: r#"
+-- RF-116: non-secret configuration variables and their change history.
+CREATE TABLE variable (
+    name       TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE variable_audit (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    changed_at INTEGER NOT NULL,
+    actor      TEXT NOT NULL,
+    old_value  TEXT,
+    new_value  TEXT
+);
+CREATE INDEX variable_audit_by_name ON variable_audit (name, id);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 10;
+pub const LATEST_SCHEMA_VERSION: u32 = 11;
 
 #[cfg(test)]
 mod tests {

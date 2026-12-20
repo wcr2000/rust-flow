@@ -38,6 +38,9 @@ pub enum StoreError {
     /// A claim was refused because a concurrency limit is reached (RF-115).
     /// Try again later.
     LimitReached(String),
+    /// A request was refused before anything was stored (RF-116): for
+    /// example a variable name or value outside its limits.
+    Invalid(String),
     /// A stored value could not be interpreted (for example, an unknown state name).
     Corrupt(String),
 }
@@ -74,6 +77,7 @@ impl fmt::Display for StoreError {
                 max_attempts,
             } => write!(f, "task `{task_id}` has used all {max_attempts} attempt(s)"),
             Self::LimitReached(why) => write!(f, "limit reached: {why}"),
+            Self::Invalid(why) => write!(f, "invalid: {why}"),
             Self::Corrupt(why) => write!(f, "corrupt stored value: {why}"),
         }
     }

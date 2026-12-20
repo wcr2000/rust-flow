@@ -28,13 +28,14 @@ upstream material is attributed under its applicable license.
 | Local process executor: no shell, clean environment, timeouts, cancel, process-group kill, output cap | RF-004 |
 | Cron schedules with IANA time zones, DST policy, catchup, pause and resume; manual runs with idempotency keys | RF-006 |
 | Start dates, logical intervals and explicit backfill of past fire times (`rustflow backfill`, `POST /api/v1/workflows/{name}/backfill`) | RF-102 |
-| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
+| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `variable`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
 | Stored task logs with best-effort redaction and retention, run export, graph endpoints, dashboard at `/ui/` | RF-008 |
 | PostgreSQL store for many hosts, next to the SQLite default | RF-101 |
 | Task outputs passed between tasks as JSON; typed run parameters | RF-111, RF-119 |
 | Trigger rules, a `skipped` state, tasks allowed to fail | RF-112 |
 | Standing workers with pools and draining; a crate for tasks written in Rust | RF-113 |
 | Run and task concurrency limits, pipeline-level defaults | RF-115 |
+| Secrets and variables resolved at task start: `env`, `file` and `command` secret providers; stored variables (`rustflow variable`, `/api/v1/variables`) | RF-116 |
 | Dynamic task mapping | RF-117 |
 | Run history retention | RF-118 |
 | Tasks in containers (Docker, Podman) or Kubernetes pods | RF-120 |

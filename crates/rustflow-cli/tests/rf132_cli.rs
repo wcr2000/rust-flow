@@ -136,11 +136,11 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-102's logical-date index and column).
+        // Undo the newest migration (RF-116's variable tables).
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "DROP INDEX run_by_logical_date;
-             ALTER TABLE schedule DROP COLUMN start_date;
+            "DROP TABLE variable_audit;
+             DROP TABLE variable;
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

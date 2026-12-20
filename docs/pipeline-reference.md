@@ -242,9 +242,12 @@ retry policy applies. Resolution happens in the worker only, per attempt,
 after the claim and before start: resolved secret values of at least 4
 bytes (and the whole text a `#field` was picked from) are redacted from logs
 and outputs (RF-008), and nothing resolved enters the snapshot, store, API
-or exports. `{variable: NAME}` reads a stored non-secret variable; that
-store, API and CLI are not implemented yet (RF-116 part 3), so a task that
-uses one fails without starting.
+or exports. `{variable: NAME}` reads a stored non-secret variable at task
+start (set with `rustflow variable set NAME VALUE` or `PUT
+/api/v1/variables/NAME`). A missing variable fails the attempt before a
+process starts, with a message naming the variable, and the retry policy
+applies; values are not redacted. A change takes effect for attempts that
+start after it is committed.
 
 ### `map` keys
 

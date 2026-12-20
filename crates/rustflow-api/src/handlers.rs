@@ -12,7 +12,7 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, RunRecord, Store, StoreError,
-    TaskRecord,
+    TaskRecord, VariableRecord,
 };
 
 use crate::http::{Request, Response};
@@ -105,6 +105,7 @@ impl From<StoreError> for ApiError {
     fn from(e: StoreError) -> Self {
         match e {
             StoreError::NotFound(what) => Self::not_found(what),
+            StoreError::Invalid(why) => Self::bad(why),
             e @ (StoreError::Conflict(_)
             | StoreError::InvalidTransition { .. }
             | StoreError::AttemptsExhausted { .. }) => Self::conflict(e.to_string()),
@@ -324,6 +325,29 @@ fn dispatch(
             only(req, "GET")?;
             no_query(query)?;
             list_datasets(state)
+        }
+        ["variables"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            list_variables(state)
+        }
+        ["variables", name] => {
+            no_query(query)?;
+            match req.method.as_str() {
+                "GET" => get_variable(state, name),
+                "PUT" => set_variable(state, req, name, now),
+                "DELETE" => delete_variable(state, name, now),
+                _ => {
+                    let mut e = ApiError::new(
+                        405,
+                        "method_not_allowed",
+                        "this endpoint accepts GET, PUT and DELETE only",
+                    );
+                    e.extra_headers
+                        .push(("Allow".to_owned(), "GET, PUT, DELETE".to_owned()));
+                    Err(e)
+                }
+            }
         }
         ["runs"] => {
             only(req, "GET")?;
@@ -563,6 +587,61 @@ fn list_datasets(state: &ApiState) -> ApiResult {
             .finish())
     })?;
     Ok((200, body))
+}
+
+/// Every stored variable (RF-116 part 3), by name. Variables are
+/// non-secret, so values are returned in full.
+fn list_variables(state: &ApiState) -> ApiResult {
+    let vars = state.with_store(|st| st.variables())?;
+    let items = vars.iter().map(variable_json);
+    Ok((200, Obj::new().raw("variables", &array(items)).finish()))
+}
+
+fn variable_json(v: &VariableRecord) -> String {
+    Obj::new()
+        .str("name", &v.name)
+        .str("value", &v.value)
+        .time("updated_at", v.updated_at)
+        .finish()
+}
+
+fn get_variable(state: &ApiState, name: &str) -> ApiResult {
+    match state.with_store(|st| st.variable(name))? {
+        Some(v) => Ok((200, variable_json(&v))),
+        None => Err(ApiError::not_found(format!("variable `{name}`"))),
+    }
+}
+
+fn set_variable(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+    let body = std::str::from_utf8(&req.body)
+        .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
+    let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
+    let Json::Object(members) = &doc else {
+        return Err(ApiError::bad("the request body must be a JSON object"));
+    };
+    if let Some((k, _)) = members.iter().find(|(k, _)| k != "value") {
+        return Err(ApiError::bad(format!(
+            "unknown field `{k}` in the request body; expected `value`"
+        )));
+    }
+    let value = match doc.get("value") {
+        Some(Json::String(s)) => s.clone(),
+        Some(_) => return Err(ApiError::bad("`value` must be a string")),
+        None => return Err(ApiError::bad("`value` is required")),
+    };
+    let v = state.with_store(|st| st.set_variable(name, &value, now))?;
+    Ok((200, variable_json(&v)))
+}
+
+fn delete_variable(state: &ApiState, name: &str, now: UnixMillis) -> ApiResult {
+    if state.with_store(|st| st.delete_variable(name, now))? {
+        Ok((
+            200,
+            Obj::new().str("name", name).bool("deleted", true).finish(),
+        ))
+    } else {
+        Err(ApiError::not_found(format!("variable `{name}`")))
+    }
 }
 
 fn get_workflow(state: &ApiState, name: &str) -> ApiResult {

@@ -94,8 +94,8 @@ Details: `specs/RF-130-scheduler-failover.md`.
 - There is one token with full access; there are no users or roles yet
   (ADR-006). Put the API behind your SSO proxy if you need more.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
-  `prune-history`, `backfill`, `db`) read and write the store directly and need no
-  token. Whoever can read the state directory, or holds the PostgreSQL
+  `prune-history`, `backfill`, `variable`, `db`) read and write the store
+  directly and need no token. Whoever can read the state directory, or holds the PostgreSQL
   credentials, has full access: protect those like the token (ADR-006).
 - TLS ends at a reverse proxy or ingress in front of RustFlow (ADR-008).
   `serve` listens on loopback by default; `--allow-remote` is for when the
@@ -113,6 +113,18 @@ Details: `specs/RF-130-scheduler-failover.md`.
   before it is stored (RF-008). For container tasks on Kubernetes, these
   values are written into the pod spec, so anyone who can read pods in that
   namespace can read them (RF-120).
+- Non-secret configuration values are stored as variables and read at task
+  start with `env: { NAME: { variable: my_value } }` (RF-116). Manage them
+  with `rustflow variable` or the `/api/v1/variables` endpoints; values are
+  not secret and are not redacted, and every set or delete is recorded in
+  the store's `variable_audit` table with its actor (`api`, `cli`). A missing
+  variable fails the attempt before it starts and retries per RF-005.
+
+```sh
+rustflow variable set api_endpoint https://api.example.com
+rustflow variable list
+rustflow variable delete api_endpoint
+```
 
 ## Monitoring
 

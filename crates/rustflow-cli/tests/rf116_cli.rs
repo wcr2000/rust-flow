@@ -197,3 +197,151 @@ fn run_resolves_file_and_command_secrets_and_redacts_logs() {
         );
     }
 }
+
+#[test]
+fn variable_commands_manage_the_store_and_the_pipeline_reads_the_value() {
+    let d = TempDir::new("rf116-vars");
+    let pipeline = d.write(
+        "vars.yaml",
+        "version: 1\nname: vars\ntasks:\n  show:\n    command:\n      - sh\n      - -c\n      - |\n        printf 'endpoint=%s\\n' \"$ENDPOINT\"\n    env:\n      ENDPOINT: {variable: api_endpoint}\n",
+    );
+    let state = d.state();
+    // A fresh state directory has no store to list.
+    let o = rustflow(&["variable", "list", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("no RustFlow store"),
+        "{}",
+        text(&o.stderr)
+    );
+
+    let o = rustflow(&[
+        "variable",
+        "set",
+        "api_endpoint",
+        "https://v1.example",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stdout).contains("variable api_endpoint set"),
+        "{}",
+        text(&o.stdout)
+    );
+    let o = rustflow(&["variable", "list", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stdout).contains("api_endpoint=https://v1.example"),
+        "{}",
+        text(&o.stdout)
+    );
+
+    // The task sees the stored value.
+    let o = cmd(&["run", pipeline.to_str().unwrap(), "--state-dir", &state])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let run_id = text(&o.stdout)
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("run ")
+        .to_owned();
+    let o = rustflow(&["logs", &run_id, "--state-dir", &state]);
+    assert!(
+        text(&o.stdout).contains("endpoint=https://v1.example"),
+        "{}",
+        text(&o.stdout)
+    );
+
+    // Changing the variable changes what the next run sees.
+    let o = rustflow(&[
+        "variable",
+        "set",
+        "api_endpoint",
+        "https://v2.example",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let o = cmd(&["run", pipeline.to_str().unwrap(), "--state-dir", &state])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let run_id = text(&o.stdout)
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("run ")
+        .to_owned();
+    let o = rustflow(&["logs", &run_id, "--state-dir", &state]);
+    assert!(
+        text(&o.stdout).contains("endpoint=https://v2.example"),
+        "{}",
+        text(&o.stdout)
+    );
+
+    // An invalid name and a missing delete are failures, not silent.
+    let o = rustflow(&["variable", "set", "a.b", "v", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("variable name"),
+        "{}",
+        text(&o.stderr)
+    );
+    let o = rustflow(&["variable", "delete", "nope", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("not found"), "{}", text(&o.stderr));
+
+    let o = rustflow(&["variable", "delete", "api_endpoint", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    let o = rustflow(&["variable", "list", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout).trim(), "", "{}", text(&o.stdout));
+
+    // Usage errors for the argument shapes.
+    for args in [
+        &["variable"][..],
+        &["variable", "set", "only-name"],
+        &["variable", "delete"],
+        &["variable", "bogus"],
+        &["variable", "list", "extra"],
+    ] {
+        let o = rustflow(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+    }
+}
+
+#[test]
+fn variable_arguments_parse() {
+    use rustflow_cli::{Command, VariableAction, parse_args};
+    let p =
+        |a: &[&str]| parse_args(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(
+        p(&["variable", "list", "--state-dir", "s"]),
+        Command::Variable {
+            action: VariableAction::List,
+            state_dir: Some("s".into()),
+        }
+    );
+    assert_eq!(
+        p(&["variable", "set", "name", "value"]),
+        Command::Variable {
+            action: VariableAction::Set {
+                name: "name".into(),
+                value: "value".into(),
+            },
+            state_dir: None,
+        }
+    );
+    assert_eq!(
+        p(&["variable", "delete", "name"]),
+        Command::Variable {
+            action: VariableAction::Delete {
+                name: "name".into(),
+            },
+            state_dir: None,
+        }
+    );
+}

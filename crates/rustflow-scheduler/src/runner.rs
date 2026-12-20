@@ -1063,6 +1063,10 @@ impl Runner {
             attempt_id: claim.attempt_id,
             number: claim.number,
         });
+        // Stored variables are read in the attempt, after the claim and
+        // before the process starts (RF-116); a missing one fails the
+        // attempt without starting anything.
+        let variables = self.variables(store, task)?;
         // Without an output directory the task still runs, only without
         // RUSTFLOW_OUTPUT_FILE; the attempt's log says why.
         let output_path = match self.outputs_dir() {
@@ -1079,8 +1083,8 @@ impl Runner {
         let prepared = values
             .as_ref()
             .map_or_else(
-                || self.plain_process_spec(task),
-                |v| self.process_spec(task, v),
+                || self.plain_process_spec(task, &variables),
+                |v| self.process_spec(task, v, &variables),
             )
             .map(|(mut spec, secret_texts)| {
                 spec.env.insert("RUSTFLOW_RUN_ID".into(), run_id.to_owned());
@@ -1267,6 +1271,7 @@ impl Runner {
     fn plain_process_spec(
         &self,
         task: &TaskSpec,
+        variables: &BTreeMap<String, Option<String>>,
     ) -> std::result::Result<(ProcessSpec, Vec<String>), String> {
         struct NoValues;
         impl Lookup for NoValues {
@@ -1281,7 +1286,7 @@ impl Runner {
             }
         }
         // Rendering text without placeholders returns it unchanged.
-        self.process_spec_with(task, &NoValues)
+        self.process_spec_with(task, &NoValues, variables)
     }
 
     /// The process to start for `task`, or why it cannot be started. The
@@ -1290,8 +1295,28 @@ impl Runner {
         &self,
         task: &TaskSpec,
         values: &Values,
+        variables: &BTreeMap<String, Option<String>>,
     ) -> std::result::Result<(ProcessSpec, Vec<String>), String> {
-        self.process_spec_with(task, values)
+        self.process_spec_with(task, values, variables)
+    }
+
+    /// The values of the stored variables (RF-116 part 3) that `task`'s
+    /// `{variable: NAME}` references name; `None` for a name that is not
+    /// set. A store failure is an error of the step, not of the attempt.
+    fn variables(
+        &self,
+        store: &Store,
+        task: &TaskSpec,
+    ) -> Result<BTreeMap<String, Option<String>>> {
+        let mut out = BTreeMap::new();
+        for value in task.env.values() {
+            if let EnvValue::Variable(name) = value
+                && !out.contains_key(name)
+            {
+                out.insert(name.clone(), store.variable(name)?.map(|v| v.value));
+            }
+        }
+        Ok(out)
     }
 
     /// Resolve one `{secret: ...}` task variable (RF-116 part 2) and collect
@@ -1325,6 +1350,7 @@ impl Runner {
         &self,
         task: &TaskSpec,
         values: &dyn Lookup,
+        variables: &BTreeMap<String, Option<String>>,
     ) -> std::result::Result<(ProcessSpec, Vec<String>), String> {
         let argv = task
             .command
@@ -1352,11 +1378,16 @@ impl Runner {
                 EnvValue::Secret(reference) => {
                     self.resolve_secret(name, reference, &mut secret_texts)?
                 }
-                EnvValue::Variable(_) => {
-                    return Err(format!(
-                        "task variable {name} uses a variable reference, which this release does \
-                         not resolve yet (RF-116 part 3); the task was not started"
-                    ));
+                EnvValue::Variable(var) => {
+                    match variables.get(var.as_str()).and_then(Option::as_ref) {
+                        Some(value) => value.clone(),
+                        None => {
+                            return Err(format!(
+                                "task variable {name} refers to variable `{var}`, which is not set; \
+                             the task was not started"
+                            ));
+                        }
+                    }
                 }
             };
             spec.env.insert(name.clone(), resolved);
