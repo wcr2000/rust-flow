@@ -105,6 +105,66 @@ class Http:
             return 0, {}
 
 
+class DockerEvents:
+    """Collect daemon events for one container while a command runs.
+
+    Gives the wall-clock moment the old container died, so a warm restart
+    can be reported as stop time plus start-to-ready instead of one number
+    that hides the stop.  A Kubernetes rolling update overlaps old and new
+    pods, so kind warm restarts have no stop split (None).
+    """
+
+    def __init__(self, container: str):
+        self.proc = subprocess.Popen(
+            ["docker", "events", "--filter", f"container={container}", "--format", "{{json .}}"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+
+    def finish(self) -> list[dict]:
+        self.proc.terminate()
+        try:
+            out, _ = self.proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            out, _ = self.proc.communicate()
+        events = []
+        for line in out.splitlines():
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                pass
+        return events
+
+
+def die_times_ms(events: list[dict]) -> list[float]:
+    """Container death timestamps (ms since the epoch) from `docker events`."""
+    out = []
+    for e in events:
+        if e.get("Action") != "die":
+            continue
+        nano = e.get("timeNano") or e.get("Time")
+        if nano:
+            out.append(nano / 1e6)
+    return out
+
+
+def stop_split(dies_ms: list[float], t0_ms: float,
+               elapsed_ms: float) -> tuple[float, float] | None:
+    """Split a warm restart into stop time and start-to-ready.
+
+    `dies_ms` are container death timestamps, `t0_ms` when the restart
+    command was issued (same clock) and `elapsed_ms` the whole restart to
+    validated readiness.  Returns `(stop_ms, start_to_ready_ms)`, or None
+    when the old container's death was not seen inside this window.
+    """
+    dies = [d for d in dies_ms if d >= t0_ms]
+    if not dies:
+        return None
+    stop = min(dies) - t0_ms
+    if stop > elapsed_ms:
+        return None
+    return round(stop, 2), round(elapsed_ms - stop, 2)
+
+
 def docker_cgroup(container: str) -> Path:
     cid = run(["docker", "inspect", "-f", "{{.Id}}", container], timeout=30, check=True).stdout.strip()
     for p in (Path(f"/sys/fs/cgroup/system.slice/docker-{cid}.scope"),
@@ -318,18 +378,31 @@ class Engine:
             raise RuntimeError(f"helm install failed: {p.stderr[-1500:]}")
         self.pf_start()
 
-    def warm_restart(self):
+    def warm_restart(self) -> list[float]:
+        """Restart the serving components with state retained.
+
+        Returns the old container's death timestamps (ms since the epoch)
+        when the harness can see them (single-host RustFlow), so the caller
+        can split the restart into stop and start-to-ready; an empty list
+        means the split is not observable (kind rolls pods over, Airflow
+        restarts several containers).
+        """
         log(f"{self.name}: warm restart")
         if self.profile == "single-host":
             env = self.compose_env()
             if self.name == "rustflow":
-                self.compose("restart", "rustflow", env=env, timeout=180)
+                watcher = DockerEvents("rfbench-rustflow")
+                try:
+                    self.compose("restart", "rustflow", env=env, timeout=180)
+                finally:
+                    events = watcher.finish()
+                return die_times_ms(events)
             else:
                 svcs = ["airflow-apiserver", "airflow-scheduler", "airflow-dag-processor"]
                 if self.name == "airflow-celery":
                     svcs.append("airflow-worker")
                 self.compose("restart", *svcs, env=env, timeout=240)
-            return
+            return []
         # With LocalExecutor in the executor list (airflow-multi) the chart runs the
         # scheduler as a StatefulSet; with KubernetesExecutor alone it is a Deployment.
         sched = "sts/airflow-scheduler" if self.name == "airflow-multi" else "deploy/airflow-scheduler"
@@ -344,6 +417,7 @@ class Engine:
                          timeout=620, check=True)
         self.pf_kill()
         self.pf_start()
+        return []
 
     # ---- readiness ---------------------------------------------------------
     def _af_headers(self):
@@ -389,7 +463,7 @@ class Engine:
             ok, detail = self.validated()
             if ok:
                 return True, mono_ms() - t0, detail
-            time.sleep(0.5 if self.profile == "kind" else 0.2)
+            time.sleep(0.5 if self.profile == "kind" else 0.05)
         return False, mono_ms() - t0, detail
 
     def state(self):
@@ -602,9 +676,11 @@ def run_b02(eng: Engine, out: Path, args) -> None:
             log(f"B02 {eng.name}: warm restarts x{args.warm}")
             for i in range(args.warm):
                 t0 = mono_ms()
+                wall0 = time.time() * 1000.0
                 err = ""
+                dies: list[float] = []
                 try:
-                    eng.warm_restart()
+                    dies = eng.warm_restart()
                     hok, hdetail = eng.validated()
                     if not hok:
                         hok, _, hdetail = eng.wait_ready(args.ready_timeout)
@@ -615,17 +691,23 @@ def run_b02(eng: Engine, out: Path, args) -> None:
                 elapsed = mono_ms() - t0
                 after = eng.state() if ok_w else {"error": "not ready"}
                 same = before == after
+                split = stop_split(dies, wall0, elapsed)
+                stop_ms, start_ms = split if split else (None, None)
                 warm_rows.append({"repeat": i, "ok": bool(ok_w and same),
                                   "ready": bool(ok_w), "state_same": same,
-                                  "elapsed_ms": round(elapsed, 2), "detail": detail_w,
+                                  "elapsed_ms": round(elapsed, 2),
+                                  "stop_ms": stop_ms,
+                                  "start_to_ready_ms": start_ms,
+                                  "detail": detail_w,
                                   "error": err, "ts_ms": now_ms(),
                                   "state_before": before, "state_after": after})
                 log(f"B02 {eng.name}: warm {i + 1}/{args.warm} ok={ok_w} same={same} "
-                    f"{elapsed:.0f} ms")
+                    f"{elapsed:.0f} ms (stop {stop_ms if stop_ms is not None else 'n/a'})")
             rec["state_checks"] = {"before": before,
                                    "after": warm_rows[-1]["state_after"] if warm_rows else None}
             with (d / "warm.csv").open("w", newline="") as f:
-                fields = ["repeat", "ok", "ready", "state_same", "elapsed_ms", "detail", "error", "ts_ms"]
+                fields = ["repeat", "ok", "ready", "state_same", "elapsed_ms", "stop_ms",
+                          "start_to_ready_ms", "detail", "error", "ts_ms"]
                 w = csv.DictWriter(f, fieldnames=fields)
                 w.writeheader()
                 for row in warm_rows:
@@ -645,6 +727,8 @@ def run_b02(eng: Engine, out: Path, args) -> None:
     if args.warm > 0:
         rec["warm_rows"] = warm_rows
         rec["warm_elapsed_ms"] = stats([r["elapsed_ms"] for r in warm_rows if r["ok"]])
+        rec["warm_stop_ms"] = stats([r["stop_ms"] for r in warm_rows if r["ok"]])
+        rec["warm_start_to_ready_ms"] = stats([r["start_to_ready_ms"] for r in warm_rows if r["ok"]])
         rec["warm_ok"] = sum(1 for r in warm_rows if r["ok"])
     rec["correctness"] = {
         "cold_all_ready": rec["cold_ok"] == args.cold,
@@ -655,7 +739,9 @@ def run_b02(eng: Engine, out: Path, args) -> None:
     (d / "summary.json").write_text(json.dumps(rec, indent=2))
     log(f"B02 {eng.name}: cold ok={rec['cold_ok']}/{args.cold} p50="
         f"{rec['cold_elapsed_ms']['p50']} ms; warm ok={rec.get('warm_ok', 0)}/{args.warm} "
-        f"p50={rec.get('warm_elapsed_ms', {}).get('p50')} ms")
+        f"p50={rec.get('warm_elapsed_ms', {}).get('p50')} ms "
+        f"(stop {rec.get('warm_stop_ms', {}).get('p50')} ms, "
+        f"start-to-ready {rec.get('warm_start_to_ready_ms', {}).get('p50')} ms)")
     eng.teardown()
 
 

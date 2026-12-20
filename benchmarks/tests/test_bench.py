@@ -316,6 +316,27 @@ class IdleStartTests(unittest.TestCase):
         self.assertEqual((s["n"], s["p50"], s["min"], s["max"]), (3, 2.0, 1.0, 3.0))
         self.assertEqual(idle_start.stats([None])["p50"], None)
 
+    def test_die_times_reads_only_die_events(self):
+        events = [
+            {"Action": "kill", "timeNano": 1_000_000_000_000},
+            {"Action": "die", "timeNano": 1_000_100_000_000},
+            {"Action": "start", "Time": 1_000_900_000_000},
+            {"Action": "die", "Time": 1_001_000_000_000},
+            {"Action": "die"},
+        ]
+        self.assertEqual(idle_start.die_times_ms(events), [1_000_100.0, 1_001_000.0])
+        self.assertEqual(idle_start.die_times_ms([]), [])
+
+    def test_stop_split_uses_first_death_after_the_command(self):
+        dies = [999_000.0, 1_000_400.0, 1_000_700.0]
+        self.assertEqual(idle_start.stop_split(dies, 1_000_000.0, 1_050.0),
+                         (400.0, 650.0))
+
+    def test_stop_split_needs_a_death_inside_the_window(self):
+        self.assertIsNone(idle_start.stop_split([], 1_000_000.0, 900.0))
+        self.assertIsNone(idle_start.stop_split([999_000.0], 1_000_000.0, 900.0))
+        self.assertIsNone(idle_start.stop_split([1_002_000.0], 1_000_000.0, 900.0))
+
 
 if __name__ == "__main__":
     unittest.main()
