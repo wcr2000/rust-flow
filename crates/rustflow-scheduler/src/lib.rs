@@ -10,6 +10,7 @@
 //! `specs/RF-006-cron-and-manual-runs.md`. [`Runner`] is the loop that
 //! executes runs with the RF-004 executor (`specs/RF-007-cli-and-api.md`).
 
+mod backfill;
 mod datasets;
 mod error;
 mod evaluate;
@@ -22,6 +23,10 @@ pub mod schedule;
 mod tick;
 pub mod tz;
 
+pub use backfill::{
+    BackfillReport, BackfillRequest, BackfillRun, MAX_BACKFILL_RUNS, MAX_BACKFILL_TRUNCATED,
+    backfill_schedule,
+};
 pub use datasets::{
     DatasetReport, DatasetRun, dataset_run_key, evaluate_datasets, evaluate_datasets_in,
     pause_dataset_trigger, register_dataset_trigger, resume_dataset_trigger,

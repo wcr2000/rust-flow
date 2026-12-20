@@ -9,6 +9,7 @@ source:
     - docs/sop/RUSTFLOW_ARCHITECTURE.md
     - specs/RF-006-cron-and-manual-runs.md
     - docs/adr/ADR-003-cron-and-intervals.md
+    - docs/adr/ADR-010-explicit-backfill.md
     - RFC 3339, Date and Time on the Internet: Timestamps (public specification)
   license_evidence: []
   spdx: null
@@ -33,6 +34,19 @@ destination_paths:
   - crates/rustflow-storage/tests/rf102_schedule_store.rs
   - specs/RF-102-backfill-and-intervals.md
   - docs/adr/ADR-009-start-dates-and-logical-intervals.md
+  - docs/adr/ADR-010-explicit-backfill.md
+  - crates/rustflow-scheduler/src/backfill.rs
+  - crates/rustflow-scheduler/src/lib.rs
+  - crates/rustflow-scheduler/tests/rf102_backfill.rs
+  - crates/rustflow-storage/tests/rf102_backfill_store.rs
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/lib.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf102_backfill_cli.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf102_backfill_api.rs
+  - README.md
+  - docs/operations.md
 dependencies: [] # internal workspace crates only; no new third-party dependency
 obligations:
   license_copy: not_applicable

@@ -27,7 +27,8 @@ upstream material is attributed under its applicable license.
 | Durable runs, claims with fences, retries with backoff, lost-lease recovery, failure propagation | RF-003, RF-005 |
 | Local process executor: no shell, clean environment, timeouts, cancel, process-group kill, output cap | RF-004 |
 | Cron schedules with IANA time zones, DST policy, catchup, pause and resume; manual runs with idempotency keys | RF-006 |
-| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
+| Start dates, logical intervals and explicit backfill of past fire times (`rustflow backfill`, `POST /api/v1/workflows/{name}/backfill`) | RF-102 |
+| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
 | Stored task logs with best-effort redaction and retention, run export, graph endpoints, dashboard at `/ui/` | RF-008 |
 | PostgreSQL store for many hosts, next to the SQLite default | RF-101 |
 | Task outputs passed between tasks as JSON; typed run parameters | RF-111, RF-119 |
@@ -44,7 +45,7 @@ upstream material is attributed under its applicable license.
 | Deployment files (Kubernetes, single host) and a side-by-side trial kit | RF-140 |
 | Benchmark suite against Airflow (`benchmarks/`) | tooling in place; **no results yet** |
 
-Not done yet: backfill of past intervals (RF-102), dataset events from
+Not done yet: dataset events from
 outside RustFlow, mapping over a mapped task, secret references for
 container tasks (RF-116), TLS in RustFlow itself (it ends at a proxy,
 ADR-008), TLS to PostgreSQL, and users and roles in the API (one shared
