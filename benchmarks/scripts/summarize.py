@@ -39,6 +39,21 @@ sys.path.insert(0, str(HERE.parent / "payload"))
 import bench_spec  # noqa: E402
 
 OK_STATES = {"succeeded", "success"}
+# Attempts that really failed.  In-flight, queued and up_for_retry states are not
+# failures: a window collected while a chain is still running is a window that was
+# not waited for (bug 5), not a failed repeat.
+FAIL_STATES = {"failed", "upstream_failed"}
+
+
+def failed_attempt_count(attempts: list[dict]) -> int:
+    return sum(1 for x in attempts if x.get("state") in FAIL_STATES)
+
+
+def before_window(due_ms, window_start_ms) -> bool:
+    """A cron run due before the window opened is a catch-up, not a measurement (bug 4)."""
+    return due_ms is not None and window_start_ms is not None and due_ms < window_start_ms
+
+
 SCHEMA = ["run_id", "engine", "version", "commit", "profile", "workload", "repeat",
           "concurrency", "started_at", "elapsed_ms", "core_idle_mib", "total_idle_mib",
           "total_peak_mib", "cpu_seconds", "tasks_completed", "runs_completed",
@@ -155,6 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     first_task, first_user, dispatch, handoff, handoff_user = [], [], [], [], []
     overhead, retry_gap, timeout_obs = [], [], []
     run_states: dict[tuple[str, str], str] = {}
+    pre_window = 0
     for key, xs in by_run.items():
         pdef = pdefs.get(xs[0]["pipeline"])
         if pdef is None:
@@ -162,6 +178,11 @@ def main(argv: list[str] | None = None) -> int:
         run_states[key] = xs[0]["run_state"]
         roots = {t.task_id for t in pdef.tasks if not t.depends_on}
         due = xs[0]["run_due_ms"]
+        if win["kind"] == "cron" and before_window(due, win["start_ms"]):
+            # Catch-up run booked before the window opened: counted for correctness,
+            # left out of latency (its clock starts before the window, bug 4).
+            pre_window += 1
+            continue
         firsts = [x for x in xs if x["task_id"] in roots and x["attempt"] == 1 and x["start_ms"]]
         if due is not None and firsts:
             first_task.append(min(x["start_ms"] for x in firsts) - due)
@@ -226,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         missing = []
     expected_fail = win["workload"] in ("w3_retry_timeout", "w6_notify_branches")
-    failed_tasks = sum(1 for x in attempts if x["state"] not in OK_STATES)
+    failed_tasks = failed_attempt_count(attempts)
     correctness = (not bad_hash and unmatched_ok == 0 and duplicate_effects == 0 and not lost
                    and not missing
                    and (expected_fail or all(s in OK_STATES for s in run_states.values())))
@@ -239,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         "window": win,
         "runs_triggered": len(runs_triggered),
         "runs_seen": len(run_states),
+        "pre_window_runs": pre_window,
         "run_states": {s: list(run_states.values()).count(s) for s in set(run_states.values())},
         "attempts": len(attempts),
         "effects": len(effects),
