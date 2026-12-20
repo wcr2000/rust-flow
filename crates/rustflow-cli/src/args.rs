@@ -149,6 +149,32 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `variable list|set NAME VALUE|delete NAME` (RF-116).
+    Variable {
+        /// What to do with the stored variables.
+        action: VariableAction,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
+}
+
+/// What `rustflow variable` does (RF-116 part 3): list, set or delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VariableAction {
+    /// `variable list`: print every stored variable.
+    List,
+    /// `variable set NAME VALUE`: store or replace one variable.
+    Set {
+        /// Variable name.
+        name: String,
+        /// New value.
+        value: String,
+    },
+    /// `variable delete NAME`: remove one variable.
+    Delete {
+        /// Variable name.
+        name: String,
+    },
 }
 
 /// A parsed command line with the options that do not belong to one
@@ -233,6 +259,7 @@ Usage:
   rustflow backfill WORKFLOW --from TIMESTAMP --to TIMESTAMP [--max-runs N]
                   [--dry-run] [--state-dir DIR]
   rustflow export RUN_ID --out DIR [--state-dir DIR]
+  rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
 
@@ -252,6 +279,8 @@ Commands:
   backfill  create the scheduled runs of a past range of fire times, oldest
             first, at most 100 per request; --dry-run only reports the plan
   export    write a run's record and output to files under DIR
+  variable  list, set or delete stored variables that pipelines read with
+            {variable: NAME} when a task starts
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -794,6 +823,40 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 to,
                 max_runs,
                 dry_run: p.flag("--dry-run"),
+                state_dir: p.path("--state-dir"),
+            })
+        }
+        "variable" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            let words: Vec<&str> = p.positionals.iter().map(String::as_str).collect();
+            let action = match words.as_slice() {
+                ["list"] => VariableAction::List,
+                ["set", name, value] => VariableAction::Set {
+                    name: (*name).to_owned(),
+                    value: (*value).to_owned(),
+                },
+                ["delete", name] => VariableAction::Delete {
+                    name: (*name).to_owned(),
+                },
+                ["set", ..] => return Err(usage("variable set needs NAME VALUE")),
+                ["delete", ..] => return Err(usage("variable delete needs NAME")),
+                ["list", ..] => return Err(usage("variable list takes no other arguments")),
+                [other, ..] => {
+                    return Err(usage(format!(
+                        "variable needs list, set NAME VALUE or delete NAME, not `{}`",
+                        other.escape_default()
+                    )));
+                }
+                _ => return Err(usage("variable needs list, set NAME VALUE or delete NAME")),
+            };
+            Ok(Command::Variable {
+                action,
                 state_dir: p.path("--state-dir"),
             })
         }

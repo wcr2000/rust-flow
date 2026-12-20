@@ -22,7 +22,7 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
-use crate::args::{ContainerArgs, Execution, resolve_state_dir};
+use crate::args::{ContainerArgs, Execution, VariableAction, resolve_state_dir};
 use crate::log::{notice, say};
 
 /// Exit code: the operation ran but did not succeed.
@@ -808,6 +808,52 @@ fn prune_line(r: PruneReport) -> String {
         "removed output of {} attempts ({} chunks)",
         r.attempts, r.chunks
     )
+}
+
+/// `variable list|set NAME VALUE|delete NAME` (RF-116 part 3): the stored
+/// non-secret variables pipelines read with `{variable: NAME}` at task start.
+pub(crate) fn variable(action: &VariableAction, state_flag: Option<PathBuf>) -> Outcome {
+    match action {
+        VariableAction::List => {
+            let store = open_existing_store(state_flag)?;
+            let vars = store
+                .variables()
+                .map_err(|e| failed(format!("reading the store: {e}")))?;
+            for v in vars {
+                say!(
+                    "{}={} (updated {})",
+                    v.name,
+                    v.value,
+                    v.updated_at.to_rfc3339()
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        VariableAction::Set { name, value } => {
+            let (_, mut store) = open_store(state_flag, "cli")?;
+            let v = store
+                .set_variable(name, value, now())
+                .map_err(|e| failed(format!("cannot set variable {name}: {e}")))?;
+            say!(
+                "variable {} set (updated {})",
+                v.name,
+                v.updated_at.to_rfc3339()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        VariableAction::Delete { name } => {
+            let (_, mut store) = open_store(state_flag, "cli")?;
+            let removed = store
+                .delete_variable(name, now())
+                .map_err(|e| failed(format!("cannot delete variable {name}: {e}")))?;
+            if removed {
+                say!("variable {name} deleted");
+                Ok(ExitCode::SUCCESS)
+            } else {
+                Err(failed(format!("variable {name} not found")))
+            }
+        }
+    }
 }
 
 /// `serve` options that do not belong to [`crate::Command::Serve`].

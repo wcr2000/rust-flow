@@ -1,11 +1,10 @@
 # RF-116 — Secrets and variables resolved at task start
 
-Status: part implemented — parts 1 and 2 ship: the schema accepts
-`{secret: ...}` and `{variable: ...}`, the `env`, `file` and `command`
-providers resolve secret references in the worker at task start, and
-resolved secrets are redacted from logs. A task using `{variable: ...}`
-still fails before its process starts ("not resolved yet"); the variable
-store, API and CLI are pending (part 3).
+Status: implemented — parts 1–3 ship: the schema accepts `{secret: ...}`
+and `{variable: ...}`, the `env`, `file` and `command` providers resolve
+secret references in the worker at task start, resolved secrets are
+redacted from logs, and stored variables have a table with change audit,
+API, CLI and task-start resolution.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #28, PRD row RF-105); no Airflow code, docs, issues or tests were
 consulted.
@@ -94,14 +93,16 @@ schedule time. Three providers ship with RustFlow:
 Non-secret configuration values kept in the store and changed without
 editing pipelines.
 
-- **Store** (part 3): migration adds `variable (name PRIMARY KEY, value NOT
-  NULL, updated_at)` with names 1–64 characters of `A-Z`, `a-z`, `0-9`, `_`
-  or `-` (`MAX_VARIABLE_NAME_LEN`), and `variable_audit (id, name,
-  changed_at, actor, old_value, new_value)` — one row per set or delete.
-  Values are at most 4 KiB of UTF-8 and must not contain NUL.
-- **API / CLI** (part 3): `GET /api/v1/variables`, `GET|PUT|DELETE
-  /api/v1/variables/<name>` (authenticated mutations, RF-007), and `rustflow
-  variable list|set NAME VALUE|delete NAME`.
+- **Store**: migration 11 (SQLite and PostgreSQL) adds `variable (name
+  PRIMARY KEY, value NOT NULL, updated_at)` with names 1–64 characters of
+  `A-Z`, `a-z`, `0-9`, `_` or `-` (`MAX_VARIABLE_NAME_LEN`), and
+  `variable_audit (id, name, changed_at, actor, old_value, new_value)` —
+  one row per set or delete. Values are at most 4 KiB of UTF-8 and must not
+  contain NUL.
+- **API / CLI**: `GET /api/v1/variables`, `GET|PUT|DELETE
+  /api/v1/variables/<name>` (authenticated, RF-007; `PUT` takes
+  `{"value": "…"}`; 400 for an invalid name or value, 404 when not set),
+  and `rustflow variable list|set NAME VALUE|delete NAME`.
 - **Resolution**: `{variable: NAME}` reads the stored value at task start;
   a missing variable fails the attempt without starting the process and the
   retry policy applies. Values are not redacted (they are non-secret).
@@ -116,9 +117,8 @@ editing pipelines.
 | malformed `secret` reference or variable name | schema diagnostic at the reference key |
 | `secret` / `variable` value not a string | schema diagnostic (`InvalidType`) |
 | unknown field in a reference mapping | schema diagnostic (`UnknownField`) |
-| `{variable: ...}` before part 3 ships | attempt fails before start, retry policy applies |
 | unknown provider, missing env var or file, bad `#field`, directory escape, oversized file or helper failure | attempt fails before start, message names the task variable and the reference (provider:name), never a value |
-| (part 3) variable not set | attempt fails before start, message names the variable |
+| variable not set | attempt fails before start, message names the variable, retry policy applies |
 
 ## Acceptance
 
@@ -147,4 +147,16 @@ Part 2 (this change):
   values never enter the store, snapshot, logs or exports; `{variable: ...}`
   still fails before start
 
-- [ ] variable table, audit, API and CLI (part 3, pending)
+Part 3 (this change):
+- [x] `variable` and `variable_audit` tables (migration 11, SQLite and
+  PostgreSQL); names 1–64 of `[A-Za-z0-9_-]`, values up to 4 KiB without
+  NUL; every set or delete records an audit row with its actor (`api`,
+  `cli`)
+- [x] `GET /api/v1/variables`, `GET|PUT|DELETE /api/v1/variables/<name>`
+  (authenticated; invalid name or value is 400, missing is 404) and
+  `rustflow variable list|set NAME VALUE|delete NAME`
+- [x] `{variable: NAME}` resolves from the store at task start, again on
+  every attempt; a missing variable fails the attempt before start, names
+  the variable, starts no process and follows the retry policy; values are
+  not redacted
+- [x] a change takes effect for attempts that start after it is committed

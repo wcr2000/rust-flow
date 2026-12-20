@@ -424,26 +424,6 @@ fn a_secret_reference_failure_fails_the_attempt_before_start_and_retries() {
 }
 
 #[test]
-fn a_variable_reference_still_fails_until_part_3_ships() {
-    let pipeline = "version: 1\nname: vars\ntasks:\n  t:\n    command: [sh, -c, 'echo started']\n    env:\n      ENDPOINT: {variable: api_endpoint}\n";
-    let mut store = Store::open_for_tests().unwrap();
-    let (run_id, state) = run_pipeline(
-        &mut store,
-        pipeline,
-        RunnerConfig {
-            parallel: 1,
-            ..RunnerConfig::default()
-        },
-    );
-    assert_eq!(state, RunState::Failed);
-    let attempt = store.attempts(&run_id).unwrap().pop().unwrap();
-    let err = attempt.error.clone().unwrap_or_default();
-    assert!(err.contains("task variable ENDPOINT"), "{err}");
-    assert!(err.contains("RF-116 part 3"), "{err}");
-    assert_eq!(attempt.exit_code, None);
-}
-
-#[test]
 fn each_attempt_resolves_its_secret_again() {
     let d = TempDir::new("rf116-again");
     d.write("secrets/tok", b"first-secret-value");

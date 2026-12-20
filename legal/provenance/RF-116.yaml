@@ -23,16 +23,29 @@ destination_paths:
   - crates/rustflow-dag/src/schema.rs
   - crates/rustflow-dag/src/lib.rs
   - crates/rustflow-dag/tests/rf116_schema.rs
+  - crates/rustflow-storage/src/variables.rs
+  - crates/rustflow-storage/src/error.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/migrations.rs
+  - crates/rustflow-storage/src/pg_schema.rs
+  - crates/rustflow-storage/tests/rf116_variables_store.rs
   - crates/rustflow-scheduler/src/runner.rs
   - crates/rustflow-scheduler/src/secrets.rs
   - crates/rustflow-scheduler/src/lib.rs
   - crates/rustflow-scheduler/tests/rf116_secrets.rs
+  - crates/rustflow-scheduler/tests/rf116_variables.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf116_variables_api.rs
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/lib.rs
   - crates/rustflow-cli/src/commands.rs
   - crates/rustflow-cli/tests/rf116_cli.rs
   - specs/RF-116-secrets-and-variables.md
+  - specs/RF-007-cli-and-api.md
   - docs/adr/ADR-012-secrets-and-variables.md
   - docs/pipeline-reference.md
   - docs/operations.md
+  - README.md
 dependencies: [] # internal workspace crates only; no new third-party dependency
 obligations:
   license_copy: not_applicable
