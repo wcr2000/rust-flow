@@ -207,8 +207,15 @@ def main(argv: list[str] | None = None) -> int:
     # to completion more often than successful attempts say.
     bad_hash = [e for e in effects if e["result_hash"] != bench_spec.result_hash(
         e["pipeline"], e["task_id"], e["item"], spec["seed"])]
-    ok_attempts = sum(1 for x in attempts if x["state"] in OK_STATES)
-    unmatched_ok = sum(1 for x in attempts if x["state"] in OK_STATES and "user_start_ms" not in x)
+    # tasks that only emit an item list (emits_items) run no
+    # payload and write no effect; exclude them from the payload accounting.
+    producer = {(p.name, t.task_id) for p in pdefs.values() for t in p.tasks
+                if t.emits_items is not None}
+    ok_attempts = sum(1 for x in attempts if x["state"] in OK_STATES
+                      and (x["pipeline"], x["task_id"]) not in producer)
+    unmatched_ok = sum(1 for x in attempts if x["state"] in OK_STATES
+                       and "user_start_ms" not in x
+                       and (x["pipeline"], x["task_id"]) not in producer)
     duplicate_effects = max(0, len(effects) - ok_attempts)
     lost = [r for r in runs_triggered if r.get("final_state") is None and r.get("timed_out_waiting")]
     known_runs = {x["run_id"] for x in attempts}

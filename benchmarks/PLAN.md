@@ -141,20 +141,26 @@ fails anywhere, no performance number is published until it is fixed.
 
 ## Results
 
+First reduced-scope run: 2026-12-19 at commit `fdd5f17e8f71`, on a non-dedicated WSL2 host, below the
+protocol's repeat counts. Cells are repeats passing the correctness gate / repeats run. Criterion 3 is
+not met (one AF-K w5 repeat), so nothing here is published. Verdicts per criterion and caveats:
+[results/2026-12-19/fdd5f17e8f71/README.md](results/2026-12-19/fdd5f17e8f71/README.md).
+
 | Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |
 |---|---|---|---|---|---|---|
-| w1 | not run | not run | not run | not run | not run | not run |
-| w2 static | not run | not run | not run | not run | not run | not run |
-| w2 mapped | N/A | not run | not run | not run | not run | N/A |
-| w3 | not run | not run | not run | not run | not run | not run |
-| w4 | not run | not run | not run | not run | not run | not run |
-| w5 | not run | not run | not run | not run | not run | not run |
-| w6 | N/A | not run | not run | not run | not run | N/A |
-| B01/B02 | not run | not run | not run | not run | not run | not run |
+| w1 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 | 1/1 |
+| w2 static | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 | 1/1 |
+| w2 mapped | N/A | 5/5 | 5/5 | 1/1 | 1/1 | N/A |
+| w3 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 | 1/1 |
+| w4 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
+| w5 | 3/3 | 3/3 | 3/3 | **0/1** | 1/1 | 1/1 |
+| w6 | N/A | 3/3 | 3/3 | 1/1 | 1/1 | N/A |
+| B01 | pass | pass | pass | pass | pass | pass (memory sample unusable) |
+| B02 cold / warm | 10/10, 10/10 | 10/10, 10/10 | 10/10, 10/10 | 3/3, 2/3 (warm invalid) | 3/3, 0/3 (warm invalid) | 3/3, 3/3 (warm invalid) |
 
 ## Order of work
 
 1. This PR: suite, configs, unit tests and a CI smoke job (shared runner; smoke output only).
-2. Single-host runs on the dedicated machine.
-3. kind runs (the kind configs are written but have not been run yet).
+2. Single-host runs on the dedicated machine. (A reduced first run on a non-dedicated host: 2026-12-19.)
+3. kind runs. (A reduced first run: 2026-12-19; kind warm-restart timing fixed afterwards.)
 4. Re-run after RF-113 (#25), and add w2 mapped / w6 after #29, #23 and #24.

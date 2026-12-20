@@ -223,6 +223,15 @@ def main(argv: list[str] | None = None) -> int:
     window = {"engine": a.engine, "workload": a.workload, "pipelines": names, "kind": kind,
               "repeat": a.repeat}
     tag = f"{a.workload}-r{a.repeat:02d}-{now_ms()}"
+    if kind == "cron":
+        # align the cron window to start at second 30 of a
+        # minute so the last scheduled chain (3 x 3s) finishes before the
+        # window ends and the driver pauses the pipelines.
+        _now = time.time()
+        _target = (int(_now // 60) + 1) * 60 + 30
+        if _target - _now < 5:
+            _target += 60
+        time.sleep(_target - _now)
 
     def trigger(p: str, i: int) -> None:
         key = f"bench-{tag}-{p}-{i:05d}"
