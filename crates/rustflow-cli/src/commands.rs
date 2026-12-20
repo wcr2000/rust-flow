@@ -213,6 +213,20 @@ fn shutdown_on_signal() -> Result<Arc<AtomicBool>, Failure> {
     Ok(flag)
 }
 
+/// Sleep for up to `total`, waking as soon as `stop` is set. A stop signal
+/// should end the process at once, not after the current step interval.
+fn sleep_unless_stopped(stop: &AtomicBool, total: Duration) {
+    const SLICE: Duration = Duration::from_millis(10);
+    let deadline = std::time::Instant::now() + total;
+    while !stop.load(Ordering::SeqCst) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(SLICE.min(left));
+    }
+}
+
 // ---- container tasks (RF-120) ----
 
 /// Variables of this process that the container tools need, passed to
@@ -1277,7 +1291,7 @@ pub(crate) fn serve(
         if let Err(e) = runner.step(&mut store, t) {
             notice!("step failed, retrying: {e}");
         }
-        std::thread::sleep(SERVE_STEP);
+        sleep_unless_stopped(&stop, SERVE_STEP);
     }
     notice!("shutting down");
     // Hand the scheduler role over first: a standby takes it within its
