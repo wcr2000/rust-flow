@@ -291,10 +291,60 @@ CREATE INDEX task_instance_by_state_time ON task_instance (state, updated_at);
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 10,
+        name: "schedule start date and one run per logical date",
+        sql: r#"
+-- RF-102: a schedule may start at a fixed date instead of at registration.
+-- NULL means registration time, as before. The table is rebuilt because
+-- SQLite has no conditional ADD COLUMN, which also lets this migration run
+-- again on a database restored to an earlier state.
+CREATE TABLE schedule_new (
+    workflow        TEXT PRIMARY KEY,
+    version_id      INTEGER NOT NULL,
+    cron            TEXT NOT NULL,
+    timezone        TEXT NOT NULL,
+    catchup         INTEGER NOT NULL CHECK (catchup IN (0, 1)),
+    paused          INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),
+    cursor          INTEGER NOT NULL,
+    missed_total    INTEGER NOT NULL DEFAULT 0 CHECK (missed_total >= 0),
+    missed_count    INTEGER CHECK (missed_count >= 1),
+    missed_at_least INTEGER CHECK (missed_at_least IN (0, 1)),
+    missed_first    INTEGER,
+    missed_last     INTEGER,
+    missed_reason   TEXT CHECK (missed_reason IN ('catchup_off', 'catchup_limit', 'paused')),
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL,
+    start_date      INTEGER,
+    CHECK ((missed_count IS NULL) = (missed_reason IS NULL)
+       AND (missed_count IS NULL) = (missed_at_least IS NULL)
+       AND (missed_count IS NULL) = (missed_first IS NULL)
+       AND (missed_count IS NULL) = (missed_last IS NULL)),
+    CHECK (missed_first <= missed_last),
+    FOREIGN KEY (workflow, version_id) REFERENCES workflow_version (workflow, version_id)
+);
+INSERT INTO schedule_new (workflow, version_id, cron, timezone, catchup, paused, cursor,
+                          missed_total, missed_count, missed_at_least, missed_first,
+                          missed_last, missed_reason, created_at, updated_at, start_date)
+    SELECT workflow, version_id, cron, timezone, catchup, paused, cursor,
+           missed_total, missed_count, missed_at_least, missed_first,
+           missed_last, missed_reason, created_at, updated_at, NULL
+    FROM schedule;
+DROP TABLE schedule;
+ALTER TABLE schedule_new RENAME TO schedule;
+
+-- One run per workflow and logical date (the start of its data interval),
+-- whatever trigger created it. Manual runs without a logical date are NULL
+-- and not restricted here.
+CREATE UNIQUE INDEX run_by_logical_date ON run (workflow, logical_start)
+    WHERE logical_start IS NOT NULL;
+"#,
+        rebuilds_tables: true,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 9;
+pub const LATEST_SCHEMA_VERSION: u32 = 10;
 
 #[cfg(test)]
 mod tests {

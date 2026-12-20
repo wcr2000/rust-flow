@@ -26,6 +26,8 @@ pub enum SchedulerError {
     InvalidToken(String),
     /// Run parameters do not match the pipeline's declarations (RF-119).
     InvalidParams(String),
+    /// A pipeline's `start_date` could not be resolved (RF-102).
+    InvalidStartDate(String),
     /// A run's stored snapshot could not be used.
     Snapshot {
         /// Run ID.
@@ -47,6 +49,7 @@ impl fmt::Display for SchedulerError {
                 "invalid run token {t:?}: use 1-128 characters from A-Z a-z 0-9 . _ : -"
             ),
             Self::InvalidParams(why) => write!(f, "invalid run parameters: {why}"),
+            Self::InvalidStartDate(t) => write!(f, "invalid start_date {t:?}"),
             Self::Snapshot { run_id, message } => {
                 write!(f, "snapshot of run {run_id}: {message}")
             }
@@ -61,7 +64,10 @@ impl std::error::Error for SchedulerError {
             Self::Pipeline(d) => Some(d),
             Self::Cron(e) => Some(e),
             Self::Timezone(e) => Some(e),
-            Self::InvalidToken(_) | Self::InvalidParams(_) | Self::Snapshot { .. } => None,
+            Self::InvalidToken(_)
+            | Self::InvalidParams(_)
+            | Self::InvalidStartDate(_)
+            | Self::Snapshot { .. } => None,
         }
     }
 }

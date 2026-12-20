@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use rustflow_core::{UnixMillis, random_hex};
+use rustflow_core::{ParsedTimestamp, UnixMillis, days_from_civil, parse_timestamp, random_hex};
 use rustflow_dag::cron::CronExpr;
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_storage::{
@@ -13,7 +13,7 @@ use rustflow_storage::{
 use crate::error::{Result, SchedulerError};
 use crate::schedule::{Schedule, schedule_run_key};
 use crate::tick::{create_run_from_pipeline, new_run_from_pipeline};
-use crate::tz::TimeZone;
+use crate::tz::{LocalResult, TimeZone};
 
 /// Most runs one schedule gets per evaluation when catching up.
 pub const MAX_CATCHUP_RUNS: usize = 100;
@@ -68,6 +68,11 @@ pub enum ResumeOutcome {
 /// Validate `pipeline` and register its schedule, or remove the schedule if
 /// the pipeline has none (returning `None`). The timezone must exist.
 /// Registering again keeps the cursor and the paused flag.
+///
+/// A new schedule starts at registration time, or at its `start_date`: with a
+/// start date its cursor begins at the first fire time at or after it (RF-102).
+/// With `run_immediately`, the run for the interval containing `now` is
+/// created as well, unless it already exists.
 pub fn register_schedule(
     store: &mut Store,
     pipeline: &str,
@@ -79,9 +84,15 @@ pub fn register_schedule(
         store.delete_schedule(&spec.name)?;
         return Ok(None);
     };
-    CronExpr::parse(&cron).map_err(SchedulerError::Cron)?;
+    let cron_expr = CronExpr::parse(&cron).map_err(SchedulerError::Cron)?;
     let timezone = spec.timezone.clone().unwrap_or_else(|| "UTC".to_owned());
-    TimeZone::load(&timezone).map_err(SchedulerError::Timezone)?;
+    let tz = TimeZone::load(&timezone).map_err(SchedulerError::Timezone)?;
+    let schedule = Schedule::new(cron_expr, tz);
+    let start_date = match &spec.start_date {
+        Some(text) => Some(resolve_start_date(text, &schedule)?),
+        None => None,
+    };
+    let first_logical = start_date.and_then(|sd| first_at_or_after(&schedule, sd));
     let record = store.upsert_schedule(
         &ScheduleDef {
             workflow: spec.name,
@@ -89,10 +100,66 @@ pub fn register_schedule(
             cron,
             timezone,
             catchup: spec.catchup,
+            start_date,
+            cursor: first_logical,
         },
         now,
     )?;
+    if spec.run_immediately
+        && !record.paused
+        && let Some(latest) = schedule.prev_at_or_before(now)
+        && match start_date {
+            Some(_) => first_logical.is_some_and(|first| latest >= first),
+            None => true,
+        }
+        && let Some(end) = schedule.next_after(latest)
+    {
+        // The interval the schedule is in at registration. The run key is the
+        // one the schedule itself would use at interval end, so the later
+        // evaluation sees it as existing.
+        create_run_from_pipeline(
+            store,
+            pipeline,
+            &schedule_run_key(end),
+            Trigger::Schedule,
+            Some((latest, end)),
+            now,
+        )?;
+    }
     Ok(Some(record))
+}
+
+/// The first fire time at or after `t`, if one exists.
+fn first_at_or_after(s: &Schedule, t: UnixMillis) -> Option<UnixMillis> {
+    s.next_after(UnixMillis(t.0.saturating_sub(1)))
+}
+
+/// A pipeline's `start_date` as an instant: a timestamp with an offset is
+/// taken as written; a bare date starts at midnight in the schedule's
+/// timezone. A midnight that falls in a clock gap starts at the first instant
+/// of that date; an ambiguous midnight takes the earlier occurrence.
+fn resolve_start_date(text: &str, s: &Schedule) -> Result<UnixMillis> {
+    match parse_timestamp(text) {
+        Some(ParsedTimestamp::Instant(t)) => Ok(t),
+        Some(ParsedTimestamp::Date { year, month, day }) => {
+            let days = days_from_civil(year, month, day)
+                .ok_or_else(|| SchedulerError::InvalidStartDate(text.to_owned()))?;
+            let local = days.saturating_mul(86_400);
+            match s.timezone().resolve_local_secs(local) {
+                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Ok(t),
+                LocalResult::Nonexistent => {
+                    for add in (60..=4 * 3600).step_by(60) {
+                        match s.timezone().resolve_local_secs(local.saturating_add(add)) {
+                            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => return Ok(t),
+                            LocalResult::Nonexistent => {}
+                        }
+                    }
+                    Err(SchedulerError::InvalidStartDate(text.to_owned()))
+                }
+            }
+        }
+        None => Err(SchedulerError::InvalidStartDate(text.to_owned())),
+    }
 }
 
 /// Create the runs that are due for every active schedule at `now`.
@@ -185,7 +252,16 @@ fn evaluate_one(
     zones: &mut Zones,
 ) -> Result<()> {
     let s = zones.schedule_of(record)?;
-    let cursor = record.cursor;
+    let stored_cursor = record.cursor;
+    // Intervals before a start date are not part of the schedule, even when
+    // the stored cursor is earlier (for example after the start date moved).
+    let cursor = match record.start_date {
+        Some(sd) => match first_at_or_after(&s, sd) {
+            Some(first) => stored_cursor.max(first),
+            None => return Ok(()),
+        },
+        None => stored_cursor,
+    };
     let Some(first_due) = s.next_after(cursor).filter(|&f| f <= now) else {
         return Ok(());
     };
@@ -219,8 +295,14 @@ fn evaluate_one(
         start = fire;
     }
     let last = fires[fires.len() - 1];
-    let Some(results) =
-        store.create_scheduled_runs(&record.workflow, cursor, &runs, last, missed.as_ref(), now)?
+    let Some(results) = store.create_scheduled_runs(
+        &record.workflow,
+        stored_cursor,
+        &runs,
+        last,
+        missed.as_ref(),
+        now,
+    )?
     else {
         // Another evaluator handled this schedule, or it was paused, after
         // `record` was read. Nothing was created.

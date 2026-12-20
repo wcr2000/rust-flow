@@ -69,6 +69,12 @@ pub struct ScheduleDef {
     pub timezone: String,
     /// Whether every missed interval is run.
     pub catchup: bool,
+    /// Earliest instant an interval may start at (RF-102); `None` means the
+    /// schedule starts at registration.
+    pub start_date: Option<UnixMillis>,
+    /// Cursor of a new schedule; `None` is the registration time. Ignored
+    /// when the schedule already exists.
+    pub cursor: Option<UnixMillis>,
 }
 
 /// A stored schedule.
@@ -98,11 +104,14 @@ pub struct ScheduleRecord {
     pub created_at: UnixMillis,
     /// When the schedule last changed.
     pub updated_at: UnixMillis,
+    /// Earliest instant an interval may start at (RF-102); `None` means at
+    /// registration.
+    pub start_date: Option<UnixMillis>,
 }
 
 const SCHEDULE_SELECT: &str = "SELECT s.workflow, s.version_id, v.snapshot, s.cron, s.timezone,
         s.catchup, s.paused, s.cursor, s.missed_total, s.missed_count, s.missed_at_least,
-        s.missed_first, s.missed_last, s.missed_reason, s.created_at, s.updated_at
+        s.missed_first, s.missed_last, s.missed_reason, s.created_at, s.updated_at, s.start_date
      FROM schedule s JOIN workflow_version v ON v.version_id = s.version_id";
 
 fn schedule_from_row(r: &Row<'_>) -> crate::db::Result<ScheduleRecord> {
@@ -133,6 +142,7 @@ fn schedule_from_row(r: &Row<'_>) -> crate::db::Result<ScheduleRecord> {
         last_missed,
         created_at: UnixMillis(r.get(14)?),
         updated_at: UnixMillis(r.get(15)?),
+        start_date: r.get::<_, Option<i64>>(16)?.map(UnixMillis),
     })
 }
 
@@ -172,13 +182,14 @@ impl Store {
         let version_id = version_for(&tx, &def.workflow, &def.snapshot, now)?;
         tx.execute(
             "INSERT INTO schedule (workflow, version_id, cron, timezone, catchup, paused, cursor,
-                                   created_at, updated_at)
+                                   start_date, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5,
                      COALESCE((SELECT paused FROM dataset_consumer WHERE workflow = ?1), 0),
-                     ?6, ?6, ?6)
+                     ?6, ?7, ?8, ?8)
              ON CONFLICT (workflow) DO UPDATE SET
                  version_id = excluded.version_id, cron = excluded.cron,
                  timezone = excluded.timezone, catchup = excluded.catchup,
+                 start_date = excluded.start_date,
                  updated_at = excluded.updated_at",
             params![
                 def.workflow,
@@ -186,6 +197,8 @@ impl Store {
                 def.cron,
                 def.timezone,
                 def.catchup,
+                def.cursor.unwrap_or(now).0,
+                def.start_date.map(|t| t.0),
                 now.0
             ],
         )?;

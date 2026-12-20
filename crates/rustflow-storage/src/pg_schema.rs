@@ -193,6 +193,14 @@ CREATE INDEX attempt_by_end ON attempt (ended_at) WHERE ended_at IS NOT NULL;
 CREATE INDEX task_instance_by_state_time ON task_instance (state, updated_at);
 "#,
     },
+    PgMigration {
+        version: 10,
+        sql: r#"
+ALTER TABLE schedule ADD COLUMN start_date BIGINT;
+CREATE UNIQUE INDEX run_by_logical_date ON run (workflow, logical_start)
+    WHERE logical_start IS NOT NULL;
+"#,
+    },
 ];
 
 #[cfg(test)]
