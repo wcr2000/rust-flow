@@ -380,6 +380,66 @@ impl Store {
         tx.commit()?;
         Ok(Some(created))
     }
+
+    /// Create the runs of one explicit backfill request (RF-102) and move
+    /// the schedule's cursor forward to `new_cursor`, in one transaction.
+    ///
+    /// Returns one result per run, in order: a run key already used by a
+    /// scheduled run of this workflow counts as that run; a key used by a
+    /// run with another trigger is a [`StoreError::Conflict`] and nothing is
+    /// created. The cursor moves only forward (a schedule whose cursor is
+    /// already later keeps it) and no missed batch is recorded; the paused
+    /// flag is left as it is. Every run must have trigger [`Trigger::Schedule`].
+    pub fn create_backfill_runs(
+        &mut self,
+        workflow: &str,
+        runs: &[NewRun],
+        new_cursor: UnixMillis,
+        now: UnixMillis,
+    ) -> Result<Vec<CreatedRun>> {
+        if let Some(r) = runs
+            .iter()
+            .find(|r| r.workflow != workflow || r.trigger != Trigger::Schedule)
+        {
+            return Err(StoreError::Conflict(format!(
+                "run `{}` is not a scheduled run of workflow `{workflow}`",
+                r.run_key
+            )));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut created = Vec::with_capacity(runs.len());
+        for run in runs {
+            match create_run_in(&tx, &self.actor, run, None, now) {
+                Ok(c) => created.push(c),
+                Err(StoreError::Conflict(message)) => {
+                    let taken: Option<(String, String)> = tx
+                        .query_row(
+                            "SELECT run_id, trigger_kind FROM run
+                             WHERE workflow = ?1 AND run_key = ?2",
+                            [workflow, run.run_key.as_str()],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()?;
+                    match taken {
+                        Some((run_id, trigger)) if trigger == Trigger::Schedule.as_str() => {
+                            created.push(CreatedRun::Existing(run_id));
+                        }
+                        _ => return Err(StoreError::Conflict(message)),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        tx.execute(
+            "UPDATE schedule SET cursor = ?2, updated_at = ?3
+             WHERE workflow = ?1 AND cursor < ?2",
+            params![workflow, new_cursor.0, now.0],
+        )?;
+        tx.commit()?;
+        Ok(created)
+    }
 }
 
 /// Check that a schedule exists, is active, still has `expected_cursor` and

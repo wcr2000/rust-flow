@@ -16,8 +16,8 @@ use rustflow_api::{ApiState, Server, Token, check_bind, run_export_json};
 use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
 use rustflow_dag::{load_pipeline, plan};
 use rustflow_scheduler::{
-    ContainerConfig, ParamInput, Runner, RunnerConfig, SchedulerError, StepReport,
-    create_manual_run_with_params, evaluate_datasets_in, evaluate_schedules,
+    BackfillRequest, ContainerConfig, ParamInput, Runner, RunnerConfig, SchedulerError, StepReport,
+    backfill_schedule, create_manual_run_with_params, evaluate_datasets_in, evaluate_schedules,
     register_dataset_trigger, register_schedule, tick,
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
@@ -882,6 +882,62 @@ pub(crate) fn prune_logs(days: u32, state_flag: Option<PathBuf>) -> Outcome {
     let report = prune(&mut store, days, now())
         .map_err(|e| failed(format!("removing old output failed: {e}")))?;
     say!("{}", prune_line(report));
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(crate) fn backfill(
+    workflow: &str,
+    from: &str,
+    to: &str,
+    max_runs: Option<u32>,
+    dry_run: bool,
+    state_flag: Option<PathBuf>,
+) -> Outcome {
+    let mut store = open_existing_store(state_flag)?;
+    let request = BackfillRequest {
+        workflow: workflow.to_owned(),
+        from: from.to_owned(),
+        to: to.to_owned(),
+        max_runs,
+        dry_run,
+    };
+    let report = backfill_schedule(&mut store, &request, now())
+        .map_err(|e| failed(format!("backfill of {workflow} failed: {e}")))?;
+    for run in &report.created {
+        match &run.run_id {
+            Some(id) => say!(
+                "created run {id} {} logical {}..{}",
+                run.run_key,
+                run.logical_start.to_rfc3339(),
+                run.logical_end.to_rfc3339()
+            ),
+            None => say!(
+                "would create run {} logical {}..{}",
+                run.run_key,
+                run.logical_start.to_rfc3339(),
+                run.logical_end.to_rfc3339()
+            ),
+        }
+    }
+    let created = if report.dry_run {
+        format!("would create {}", report.created.len())
+    } else {
+        format!("created {}", report.created.len())
+    };
+    let at_least = if report.truncated_at_least {
+        " (at least)"
+    } else {
+        ""
+    };
+    say!(
+        "backfill {} {}..{}: {created}, existing {}, skipped {}, truncated {}{at_least}",
+        report.workflow,
+        report.from.to_rfc3339(),
+        report.to.to_rfc3339(),
+        report.existing,
+        report.skipped,
+        report.truncated
+    );
     Ok(ExitCode::SUCCESS)
 }
 

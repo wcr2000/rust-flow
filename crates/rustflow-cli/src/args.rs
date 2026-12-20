@@ -110,6 +110,21 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `backfill WORKFLOW --from T --to T [--max-runs N] [--dry-run]` (RF-102).
+    Backfill {
+        /// Pipeline whose registered schedule is backfilled.
+        workflow: String,
+        /// First fire time of the closed range: a date or RFC 3339 timestamp.
+        from: String,
+        /// Last fire time of the closed range: a date or RFC 3339 timestamp.
+        to: String,
+        /// Most runs to create (1 to 100); 100 when absent.
+        max_runs: Option<u32>,
+        /// Report what would be created without writing anything.
+        dry_run: bool,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
     /// `worker` (RF-113): a standing worker that runs ready tasks of the
     /// runs in the state directory.
     Worker {
@@ -215,6 +230,8 @@ Usage:
   rustflow logs RUN_ID [--task TASK [--attempt N]] [--state-dir DIR]
   rustflow prune-logs --older-than-days N [--state-dir DIR]
   rustflow prune-history --older-than-days N [--dry-run] [--state-dir DIR]
+  rustflow backfill WORKFLOW --from TIMESTAMP --to TIMESTAMP [--max-runs N]
+                  [--dry-run] [--state-dir DIR]
   rustflow export RUN_ID --out DIR [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
@@ -232,6 +249,8 @@ Commands:
   prune-logs  remove stored output of runs that ended more than N days ago
   prune-history  delete finished runs that ended more than N days ago (the
             newest run of each pipeline is kept)
+  backfill  create the scheduled runs of a past range of fire times, oldest
+            first, at most 100 per request; --dry-run only reports the plan
   export    write a run's record and output to files under DIR
   db        show the store's schema version, or upgrade it and exit
 
@@ -734,6 +753,46 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 .ok_or_else(|| usage("prune-history needs --older-than-days N"))?;
             Ok(Command::PruneHistory {
                 older_than_days,
+                dry_run: p.flag("--dry-run"),
+                state_dir: p.path("--state-dir"),
+            })
+        }
+        "backfill" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--from", "--to", "--max-runs", "--state-dir"],
+                    flags: &["--dry-run"],
+                },
+            )?;
+            let workflow = exactly_one(&p, "backfill", "a WORKFLOW")?;
+            let from = p
+                .value("--from")
+                .ok_or_else(|| usage("backfill needs --from TIMESTAMP"))?
+                .to_owned();
+            let to = p
+                .value("--to")
+                .ok_or_else(|| usage("backfill needs --to TIMESTAMP"))?
+                .to_owned();
+            let max_runs = p
+                .value("--max-runs")
+                .map(|v| {
+                    v.parse::<u32>()
+                        .ok()
+                        .filter(|n| (1..=rustflow_scheduler::MAX_BACKFILL_RUNS).contains(n))
+                        .ok_or_else(|| {
+                            usage(format!(
+                                "--max-runs must be a number from 1 to {}",
+                                rustflow_scheduler::MAX_BACKFILL_RUNS
+                            ))
+                        })
+                })
+                .transpose()?;
+            Ok(Command::Backfill {
+                workflow,
+                from,
+                to,
+                max_runs,
                 dry_run: p.flag("--dry-run"),
                 state_dir: p.path("--state-dir"),
             })

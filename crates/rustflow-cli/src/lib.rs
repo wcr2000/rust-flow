@@ -129,6 +129,14 @@ pub fn run(args: &[String]) -> ExitCode {
             dry_run,
             state_dir,
         } => commands::prune_history(older_than_days, dry_run, state_dir),
+        Command::Backfill {
+            workflow,
+            from,
+            to,
+            max_runs,
+            dry_run,
+            state_dir,
+        } => commands::backfill(&workflow, &from, &to, max_runs, dry_run, state_dir),
         Command::Export {
             run_id,
             out,

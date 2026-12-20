@@ -139,26 +139,36 @@ fn first_at_or_after(s: &Schedule, t: UnixMillis) -> Option<UnixMillis> {
 /// timezone. A midnight that falls in a clock gap starts at the first instant
 /// of that date; an ambiguous midnight takes the earlier occurrence.
 fn resolve_start_date(text: &str, s: &Schedule) -> Result<UnixMillis> {
+    resolve_local_text(text, s).ok_or_else(|| SchedulerError::InvalidStartDate(text.to_owned()))
+}
+
+/// A pipeline timestamp as an instant: a timestamp with an offset is taken
+/// as written; a bare date starts at midnight in the schedule's timezone. A
+/// midnight that falls in a clock gap starts at the first instant of that
+/// date; an ambiguous midnight takes the earlier occurrence. `None` when
+/// the text is not a timestamp or the date does not exist.
+pub(crate) fn resolve_local_text(text: &str, s: &Schedule) -> Option<UnixMillis> {
     match parse_timestamp(text) {
-        Some(ParsedTimestamp::Instant(t)) => Ok(t),
+        Some(ParsedTimestamp::Instant(t)) => Some(t),
         Some(ParsedTimestamp::Date { year, month, day }) => {
-            let days = days_from_civil(year, month, day)
-                .ok_or_else(|| SchedulerError::InvalidStartDate(text.to_owned()))?;
+            let days = days_from_civil(year, month, day)?;
             let local = days.saturating_mul(86_400);
             match s.timezone().resolve_local_secs(local) {
-                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Ok(t),
+                LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => Some(t),
                 LocalResult::Nonexistent => {
                     for add in (60..=4 * 3600).step_by(60) {
                         match s.timezone().resolve_local_secs(local.saturating_add(add)) {
-                            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => return Ok(t),
+                            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => {
+                                return Some(t);
+                            }
                             LocalResult::Nonexistent => {}
                         }
                     }
-                    Err(SchedulerError::InvalidStartDate(text.to_owned()))
+                    None
                 }
             }
         }
-        None => Err(SchedulerError::InvalidStartDate(text.to_owned())),
+        None => None,
     }
 }
 

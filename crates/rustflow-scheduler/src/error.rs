@@ -28,6 +28,8 @@ pub enum SchedulerError {
     InvalidParams(String),
     /// A pipeline's `start_date` could not be resolved (RF-102).
     InvalidStartDate(String),
+    /// A backfill request was refused (RF-102).
+    InvalidBackfill(String),
     /// A run's stored snapshot could not be used.
     Snapshot {
         /// Run ID.
@@ -50,6 +52,7 @@ impl fmt::Display for SchedulerError {
             ),
             Self::InvalidParams(why) => write!(f, "invalid run parameters: {why}"),
             Self::InvalidStartDate(t) => write!(f, "invalid start_date {t:?}"),
+            Self::InvalidBackfill(why) => write!(f, "invalid backfill: {why}"),
             Self::Snapshot { run_id, message } => {
                 write!(f, "snapshot of run {run_id}: {message}")
             }
@@ -67,6 +70,7 @@ impl std::error::Error for SchedulerError {
             Self::InvalidToken(_)
             | Self::InvalidParams(_)
             | Self::InvalidStartDate(_)
+            | Self::InvalidBackfill(_)
             | Self::Snapshot { .. } => None,
         }
     }

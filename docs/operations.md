@@ -94,7 +94,7 @@ Details: `specs/RF-130-scheduler-failover.md`.
 - There is one token with full access; there are no users or roles yet
   (ADR-006). Put the API behind your SSO proxy if you need more.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
-  `prune-history`, `db`) read and write the store directly and need no
+  `prune-history`, `backfill`, `db`) read and write the store directly and need no
   token. Whoever can read the state directory, or holds the PostgreSQL
   credentials, has full access: protect those like the token (ADR-006).
 - TLS ends at a reverse proxy or ingress in front of RustFlow (ADR-008).
@@ -164,6 +164,24 @@ backup. Details: `specs/RF-132-schema-upgrades.md`.
   files, for keeping outside the store.
 
 Without the retention options, everything is kept.
+
+## Backfill
+
+`rustflow backfill WORKFLOW --from TIMESTAMP --to TIMESTAMP [--max-runs N]
+[--dry-run]` creates the scheduled runs of a past, closed range of fire
+times (`from` and `to` are fire times; a date means midnight in the
+schedule's time zone, or an RFC 3339 timestamp is taken as written). At most
+`--max-runs` runs (1 to 100, default 100) are created per request, oldest
+first, and a repeat request continues where the limit stopped; `--dry-run`
+prints the plan without writing anything. Intervals before `start_date` are
+skipped, intervals that already have a run are reported as existing, and the
+schedule's cursor moves forward to the newest handled fire time (never
+back). `POST /api/v1/workflows/{name}/backfill` with
+`{"from": "...", "to": "...", "max_runs": N, "dry_run": false}` does the
+same over HTTP. Backfilled runs are ordinary scheduled runs under the usual
+concurrency limits, and a paused schedule can still be backfilled. Details:
+`specs/RF-102-backfill-and-intervals.md` and
+`docs/adr/ADR-010-explicit-backfill.md`.
 
 ## Day-to-day commands
 

@@ -6,8 +6,9 @@ use std::sync::{Mutex, MutexGuard};
 use rustflow_core::{Json, UnixMillis, random_hex};
 use rustflow_dag::{PipelineSpec, load_pipeline};
 use rustflow_scheduler::{
-    ParamInput, Resolution, ResumeOutcome, SchedulerError, create_manual_run_with_params,
-    pause_dataset_trigger, pause_schedule, resolve_task, resume_dataset_trigger, resume_schedule,
+    BackfillReport, BackfillRequest, MAX_BACKFILL_RUNS, ParamInput, Resolution, ResumeOutcome,
+    SchedulerError, backfill_schedule, create_manual_run_with_params, pause_dataset_trigger,
+    pause_schedule, resolve_task, resume_dataset_trigger, resume_schedule,
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, RunRecord, Store, StoreError,
@@ -124,6 +125,7 @@ impl From<SchedulerError> for ApiError {
                 Self::bad("Idempotency-Key must be 1-128 characters of [A-Za-z0-9._:-]")
             }
             SchedulerError::InvalidParams(why) => Self::new(422, "invalid_params", why),
+            SchedulerError::InvalidBackfill(why) => Self::new(422, "invalid_backfill", why),
             _ => Self::new(500, "internal", "internal error"),
         }
     }
@@ -312,6 +314,11 @@ fn dispatch(
             only(req, "POST")?;
             no_query(query)?;
             set_paused(state, name, *action == "pause", now)
+        }
+        ["workflows", name, "backfill"] => {
+            only(req, "POST")?;
+            no_query(query)?;
+            backfill(state, req, name, now)
         }
         ["datasets"] => {
             only(req, "GET")?;
@@ -697,6 +704,89 @@ fn set_paused(state: &ApiState, name: &str, pause: bool, now: UnixMillis) -> Api
         }
     })?;
     Ok((200, body))
+}
+
+fn backfill(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+    let body = std::str::from_utf8(&req.body)
+        .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
+    let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
+    let Json::Object(members) = &doc else {
+        return Err(ApiError::bad("the request body must be a JSON object"));
+    };
+    if let Some((k, _)) = members
+        .iter()
+        .find(|(k, _)| !matches!(k.as_str(), "from" | "to" | "max_runs" | "dry_run"))
+    {
+        return Err(ApiError::bad(format!(
+            "unknown field `{k}` in the request body; expected from, to, max_runs or dry_run"
+        )));
+    }
+    let text = |field: &str| -> Result<String, ApiError> {
+        match doc.get(field) {
+            Some(Json::String(s)) if !s.is_empty() => Ok(s.clone()),
+            Some(Json::String(_)) => Err(ApiError::bad(format!("`{field}` must not be empty"))),
+            Some(_) => Err(ApiError::bad(format!(
+                "`{field}` must be a string (a date or an RFC 3339 timestamp)"
+            ))),
+            None => Err(ApiError::bad(format!("`{field}` is required"))),
+        }
+    };
+    let from = text("from")?;
+    let to = text("to")?;
+    let max_runs = match doc.get("max_runs") {
+        None | Some(Json::Null) => None,
+        Some(v @ Json::Number(_)) => match v.as_i64().and_then(|n| u32::try_from(n).ok()) {
+            Some(n) if (1..=MAX_BACKFILL_RUNS).contains(&n) => Some(n),
+            _ => {
+                return Err(ApiError::new(
+                    422,
+                    "invalid_backfill",
+                    format!("max_runs must be from 1 to {MAX_BACKFILL_RUNS}"),
+                ));
+            }
+        },
+        Some(_) => return Err(ApiError::bad("`max_runs` must be an integer")),
+    };
+    let dry_run = match doc.get("dry_run") {
+        None | Some(Json::Null) => false,
+        Some(Json::Bool(b)) => *b,
+        Some(_) => return Err(ApiError::bad("`dry_run` must be true or false")),
+    };
+    let report = state.with_store(|st| -> Result<BackfillReport, ApiError> {
+        let request = BackfillRequest {
+            workflow: name.to_owned(),
+            from,
+            to,
+            max_runs,
+            dry_run,
+        };
+        Ok(backfill_schedule(st, &request, now)?)
+    })?;
+    Ok((200, backfill_json(&report)))
+}
+
+fn backfill_json(r: &BackfillReport) -> String {
+    let created = array(r.created.iter().map(|c| {
+        Obj::new()
+            .opt_str("run_id", c.run_id.as_deref())
+            .str("run_key", &c.run_key)
+            .time("logical_start", c.logical_start)
+            .time("logical_end", c.logical_end)
+            .finish()
+    }));
+    let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    Obj::new()
+        .str("workflow", &r.workflow)
+        .time("from", r.from)
+        .time("to", r.to)
+        .bool("dry_run", r.dry_run)
+        .int("max_runs", i64::from(r.max_runs))
+        .raw("created", &created)
+        .int("existing", count(r.existing))
+        .int("skipped", count(r.skipped))
+        .int("truncated", count(r.truncated))
+        .bool("truncated_at_least", r.truncated_at_least)
+        .finish()
 }
 
 fn list_runs(state: &ApiState, workflow: Option<&str>, limit: u32) -> ApiResult {

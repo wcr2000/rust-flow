@@ -774,6 +774,23 @@ impl Store {
             .optional()?)
     }
 
+    /// The run holding a workflow's logical key, whichever trigger created
+    /// it (RF-102).
+    pub fn run_by_logical_start(
+        &self,
+        workflow: &str,
+        logical_start: UnixMillis,
+    ) -> Result<Option<RunRecord>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{RUN_SELECT} WHERE workflow = ?1 AND logical_start = ?2"),
+                params![workflow, logical_start.0],
+                run_from_row,
+            )
+            .optional()?)
+    }
+
     /// Runs, newest first, optionally for one workflow, at most `limit`.
     pub fn runs(&self, workflow: Option<&str>, limit: u32) -> Result<Vec<RunRecord>> {
         let mut stmt = self.conn.prepare(&format!(
