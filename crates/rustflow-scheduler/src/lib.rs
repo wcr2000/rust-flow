@@ -39,8 +39,8 @@ pub use evaluate::{
 };
 pub use params::{effective_params, params_from_json, params_from_text};
 pub use policy::{
-    AttemptEnd, DEFAULT_LEASE, DEFAULT_RETRY_DELAY, MAX_RETRY_DELAY, TaskPolicy, decide,
-    retry_delay,
+    AttemptEnd, DEFAULT_LEASE, DEFAULT_RETRY_DELAY, MAX_RETRY_DELAY, SensorPolicy, TaskPolicy,
+    attempt_bound, decide, decide_sensor, retry_delay,
 };
 pub use resolve::{Resolution, resolve_task};
 pub use rules::resolve_rule;

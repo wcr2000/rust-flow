@@ -1,8 +1,9 @@
 # RF-104 — Sensors: waiting for a condition without busy looping
 
-Status: part implemented — the pipeline schema accepts `sensor:` and its
-diagnostics (part 1). The scheduler behavior described below (pokes, the wait
-bound, rerouting `retry_wait`) is part 2 and still pending. The branching
+Status: implemented — the pipeline schema accepts `sensor:` and its
+diagnostics, and the scheduler polls a sensor's probe on its interval, waits
+in `retry_wait` between pokes, fails the task at its wait bound and stores
+the derived attempt bound at run creation. The branching
 half of the PRD row (trigger rules, `skipped`, `allow_failure`) shipped in
 RF-112.
 Upstream reference: none. Behavior comes from RustFlow's own requirements

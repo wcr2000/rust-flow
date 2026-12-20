@@ -252,9 +252,10 @@ per-poke `timeout_seconds` is not ready and the task waits
 `poke_interval_seconds` before the next poke. `max_attempts`,
 `retry_delay_seconds` and `runtime: container` are refused with `sensor`
 (settings inherited from `defaults` are ignored for a sensor), and
-`poke_interval_seconds` may not exceed `timeout_seconds`. The schema
-diagnostics are implemented; the scheduler behavior is RF-104 part 2 and
-pending.
+`poke_interval_seconds` may not exceed `timeout_seconds`. Between pokes the
+task is `retry_wait` and holds no worker slot; a poke that is not ready and
+ends at or after the first poke's start plus `timeout_seconds` fails the
+task with `sensor timed out after <N>s`.
 
 ## `trigger` keys
 
