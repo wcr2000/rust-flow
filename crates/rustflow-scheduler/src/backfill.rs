@@ -205,22 +205,22 @@ pub fn backfill_schedule(
         last_handled = Some(t);
         next = s.next_after(t);
     }
-    if let Some(last) = last_handled {
-        if !req.dry_run {
-            let new_cursor = record.cursor.max(last);
-            let results = store.create_backfill_runs(workflow, &planned, new_cursor, now)?;
-            let mut created = Vec::with_capacity(entries.len());
-            for (entry, result) in entries.into_iter().zip(results) {
-                match result {
-                    CreatedRun::Created(run_id) => created.push(BackfillRun {
-                        run_id: Some(run_id),
-                        ..entry
-                    }),
-                    CreatedRun::Existing(_) => existing += 1,
-                }
+    if let Some(last) = last_handled
+        && !req.dry_run
+    {
+        let new_cursor = record.cursor.max(last);
+        let results = store.create_backfill_runs(workflow, &planned, new_cursor, now)?;
+        let mut created = Vec::with_capacity(entries.len());
+        for (entry, result) in entries.into_iter().zip(results) {
+            match result {
+                CreatedRun::Created(run_id) => created.push(BackfillRun {
+                    run_id: Some(run_id),
+                    ..entry
+                }),
+                CreatedRun::Existing(_) => existing += 1,
             }
-            entries = created;
         }
+        entries = created;
     }
     Ok(BackfillReport {
         workflow: record.workflow,
