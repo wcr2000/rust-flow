@@ -23,6 +23,11 @@ destination_paths:
   - crates/rustflow-dag/src/schema.rs
   - crates/rustflow-dag/src/lib.rs
   - crates/rustflow-dag/tests/rf104_schema.rs
+  - crates/rustflow-scheduler/src/policy.rs
+  - crates/rustflow-scheduler/src/tick.rs
+  - crates/rustflow-scheduler/src/lib.rs
+  - crates/rustflow-scheduler/tests/rf104_sensor.rs
+  - crates/rustflow-storage/src/lib.rs
   - specs/RF-104-sensors.md
   - docs/adr/ADR-011-sensors.md
   - docs/pipeline-reference.md

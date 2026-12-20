@@ -2,7 +2,7 @@
 //! periodic tick that reconciles leases, promotes retries, propagates
 //! failures and aggregates run states.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustflow_core::{RunState, TaskState, UnixMillis, aggregate_run};
 use rustflow_dag::{PipelineSpec, TriggerRule, load_pipeline, plan};
@@ -12,7 +12,9 @@ use rustflow_storage::{
 };
 
 use crate::error::{Result, SchedulerError};
-use crate::policy::{AttemptEnd, DEFAULT_RETRY_DELAY, TaskPolicy, decide};
+use crate::policy::{
+    AttemptEnd, DEFAULT_RETRY_DELAY, SensorPolicy, TaskPolicy, attempt_bound, decide, decide_sensor,
+};
 use crate::rules::{self, resolve_rule};
 
 /// A task state change made by [`tick`].
@@ -89,7 +91,7 @@ pub(crate) fn new_run_from_pipeline(
             .iter()
             .map(|(id, t)| NewTask {
                 task_id: id.as_str().to_owned(),
-                max_attempts: TaskPolicy::from_spec(t).max_attempts,
+                max_attempts: attempt_bound(t),
             })
             .collect(),
     })
@@ -125,28 +127,36 @@ impl Specs {
     }
 }
 
-/// The task's policy from the run's snapshot, with the stored
-/// `max_attempts` (what claims enforce). If the snapshot cannot be used,
-/// falls back to the stored bound, the default delay and non-idempotent, so
-/// a result is never dropped.
-fn policy_for(store: &Store, specs: &mut Specs, attempt: &AttemptRecord) -> Result<TaskPolicy> {
-    let from_spec = match specs.get(store, &attempt.run_id) {
-        Ok(spec) => spec
-            .tasks
-            .get(base_task_id(&attempt.task_id))
-            .map(TaskPolicy::from_spec),
+/// How a task's results are decided: an ordinary task retries on its
+/// `max_attempts` and delay (RF-005); a sensor polls on its interval until
+/// its wait bound (RF-104).
+enum TaskMode {
+    Retry(TaskPolicy),
+    Sensor(SensorPolicy),
+}
+
+/// The task's mode from the run's snapshot. For an ordinary task the stored
+/// `max_attempts` (what claims enforce) replaces the spec's. If the snapshot
+/// cannot be used, falls back to the stored bound, the default delay and
+/// non-idempotent, so a result is never dropped.
+fn policy_for(store: &Store, specs: &mut Specs, attempt: &AttemptRecord) -> Result<TaskMode> {
+    let task = match specs.get(store, &attempt.run_id) {
+        Ok(spec) => spec.tasks.get(base_task_id(&attempt.task_id)),
         Err(SchedulerError::Snapshot { .. }) => None,
         Err(e) => return Err(e),
     };
-    let mut policy = from_spec.unwrap_or(TaskPolicy {
+    if let Some(sensor) = task.and_then(SensorPolicy::from_spec) {
+        return Ok(TaskMode::Sensor(sensor));
+    }
+    let mut policy = task.map(TaskPolicy::from_spec).unwrap_or(TaskPolicy {
         max_attempts: 1,
         retry_delay: DEFAULT_RETRY_DELAY,
         idempotent: false,
     });
-    if let Some(task) = store.task(&attempt.run_id, &attempt.task_id)? {
-        policy.max_attempts = task.max_attempts;
+    if let Some(record) = store.task(&attempt.run_id, &attempt.task_id)? {
+        policy.max_attempts = record.max_attempts;
     }
-    Ok(policy)
+    Ok(TaskMode::Retry(policy))
 }
 
 fn record(
@@ -159,15 +169,26 @@ fn record(
     now: UnixMillis,
 ) -> Result<(FinishOutcome, Finish)> {
     let expiry = *end == AttemptEnd::LeaseExpired;
-    let policy = policy_for(store, specs, attempt)?;
-    let finish = decide(
-        end,
-        attempt.number,
-        &policy,
-        &attempt.run_id,
-        &attempt.task_id,
-        now,
-    );
+    let mode = policy_for(store, specs, attempt)?;
+    let finish = match mode {
+        TaskMode::Retry(policy) => decide(
+            end,
+            attempt.number,
+            &policy,
+            &attempt.run_id,
+            &attempt.task_id,
+            now,
+        ),
+        TaskMode::Sensor(sensor) => {
+            // The wait bound is counted from the task's first poke, read
+            // from the attempt history so it survives a restart or another
+            // worker (RF-104).
+            let first = store
+                .first_attempt_start(&attempt.run_id, &attempt.task_id)?
+                .unwrap_or(attempt.started_at);
+            decide_sensor(end, &sensor, Some(first), now)
+        }
+    };
     let outcome = if expiry {
         store.expire_attempt(attempt.attempt_id, fence, &finish, now)?
     } else {
@@ -380,6 +401,13 @@ fn tick_run(
         .filter(|(_, t)| t.allow_failure)
         .map(|(id, _)| id.as_str().to_owned())
         .collect();
+    let sensor_tasks: BTreeSet<String> = specs
+        .get(store, run_id)?
+        .tasks
+        .iter()
+        .filter(|(_, t)| t.sensor.is_some())
+        .map(|(id, _)| id.as_str().to_owned())
+        .collect();
     let records = store.tasks(run_id)?;
     let eligible: BTreeMap<String, Option<UnixMillis>> = records
         .iter()
@@ -455,12 +483,17 @@ fn tick_run(
         .map(|(id, _)| id.clone())
         .collect();
     for task_id in due {
+        let reason = if sensor_tasks.contains(&task_id) {
+            "sensor poke interval passed"
+        } else {
+            "retry delay passed"
+        };
         let m = TaskMove {
             run_id,
             task_id: &task_id,
             from: TaskState::RetryWait,
             to: TaskState::Ready,
-            reason: "retry delay passed",
+            reason,
         };
         if move_task(store, report, &m, now)? {
             states.insert(task_id, TaskState::Ready);
@@ -475,12 +508,9 @@ fn tick_run(
         .tasks
         .iter()
         .filter_map(|(id, t)| {
-            t.map.clone().map(|m| {
-                (
-                    id.as_str().to_owned(),
-                    (m, TaskPolicy::from_spec(t).max_attempts),
-                )
-            })
+            t.map
+                .clone()
+                .map(|m| (id.as_str().to_owned(), (m, attempt_bound(t))))
         })
         .collect();
     loop {

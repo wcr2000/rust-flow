@@ -879,6 +879,18 @@ impl Store {
             .optional()?)
     }
 
+    /// When the task instance's first attempt was claimed, or `None` if it
+    /// has no attempt yet. A sensor's wait bound is measured from here
+    /// (RF-104), so it survives a restart and another worker.
+    pub fn first_attempt_start(&self, run_id: &str, task_id: &str) -> Result<Option<UnixMillis>> {
+        let at: Option<i64> = self.conn.query_row(
+            "SELECT MIN(started_at) FROM attempt WHERE run_id = ?1 AND task_id = ?2",
+            [run_id, task_id],
+            |r| r.get(0),
+        )?;
+        Ok(at.map(UnixMillis))
+    }
+
     /// Every attempt still marked `running`, in claim order.
     pub fn running_attempts(&self) -> Result<Vec<AttemptRecord>> {
         let mut stmt = self.conn.prepare(&format!(
