@@ -14,7 +14,7 @@ binaries, notices and an SBOM built by CI from the tagged commit.
 
 - Workspace version `0.1.0` (`Cargo.toml`, `Cargo.lock`); `rustflow
   --version` and the `rustflow_build_info` metric report it.
-- `CHANGELOG.md` with a `0.1.0` section marked "not released yet".
+- `CHANGELOG.md` with a `0.1.0` section, dated when the release is approved.
 - `docs/releases/v0.1.0.md`: draft release notes.
 - `.github/workflows/build.yml`: builds `rustflow` for x86_64 and aarch64
   Linux (on Ubuntu 22.04, so glibc 2.35 or newer; aarch64 cross-compiled)
