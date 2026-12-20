@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rustflow_core::{RunState, SystemClock, TaskState, UnixMillis};
+use rustflow_core::{Clock, RunState, SystemClock, TaskState, UnixMillis};
 use rustflow_dag::SecretRef;
 use rustflow_scheduler::{MAX_SECRET_BYTES, Runner, RunnerConfig, SecretConfig, create_manual_run};
 use rustflow_storage::{LogStream, Store};
