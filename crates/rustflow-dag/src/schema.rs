@@ -516,6 +516,13 @@ pub struct PipelineSpec {
     /// Whether every missed schedule interval is run, not only the latest
     /// (RF-006). Off by default.
     pub catchup: bool,
+    /// Earliest date or instant an interval may start at (RF-102): a bare
+    /// `YYYY-MM-DD` (midnight in the pipeline's timezone) or an RFC 3339
+    /// timestamp with an explicit offset. `None` starts at registration.
+    pub start_date: Option<String>,
+    /// Also create the run for the interval that contains registration time
+    /// (RF-102). Off by default.
+    pub run_immediately: bool,
     /// Most runs of this pipeline active (`running` or `needs_review`) at
     /// once (RF-115). `None` means no limit.
     pub max_active_runs: Option<u32>,
@@ -545,6 +552,8 @@ const TOP_FIELDS: &[&str] = &[
     "schedule",
     "timezone",
     "catchup",
+    "start_date",
+    "run_immediately",
     "max_active_runs",
     "defaults",
     "params",
@@ -804,7 +813,7 @@ impl Decoder {
             }
         };
         if !f.contains_key("schedule") {
-            for key in ["timezone", "catchup"] {
+            for key in ["timezone", "catchup", "start_date", "run_immediately"] {
                 if f.contains_key(key) {
                     self.push(
                         K::InvalidValue,
@@ -814,6 +823,29 @@ impl Decoder {
                 }
             }
         }
+        let start_date = f.get("start_date").map(|v| {
+            let s = self.non_blank_string(v, "start_date")?;
+            if rustflow_core::parse_timestamp(&s).is_some() {
+                Some(s)
+            } else {
+                self.push(
+                    K::InvalidValue,
+                    "start_date",
+                    format!(
+                        "`{s}` is not a valid start date (expected YYYY-MM-DD, or an RFC 3339 timestamp with Z or an offset, for example 2026-12-01T00:00:00+07:00)"
+                    ),
+                );
+                None
+            }
+        });
+        let run_immediately = match f.get("run_immediately") {
+            None => Some(false),
+            Some(Value::Bool(b)) => Some(*b),
+            Some(other) => {
+                self.wrong_type("run_immediately", "a boolean", other);
+                None
+            }
+        };
 
         let max_active_runs = f.get("max_active_runs").map(|v| {
             self.int_in_range(v, "max_active_runs", 1, i64::from(MAX_ACTIVE_RUNS_LIMIT))
@@ -857,6 +889,8 @@ impl Decoder {
             schedule: schedule.flatten(),
             timezone: timezone.flatten(),
             catchup: catchup?,
+            start_date: start_date.flatten(),
+            run_immediately: run_immediately?,
             max_active_runs: max_active_runs.flatten(),
             defaults: defaults?,
             params: params?,

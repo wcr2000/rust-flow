@@ -537,6 +537,8 @@ fn one_broken_schedule_does_not_stop_the_others() {
                 cron: "0 * * * *".into(),
                 timezone: "Nowhere/Atlantis".into(),
                 catchup: false,
+                start_date: None,
+                cursor: None,
             },
             at(0, 30),
         )
@@ -614,6 +616,8 @@ fn a_schedule_that_cannot_be_evaluated_can_still_be_paused_and_resumed() {
                 cron: "0 * * * *".to_owned(),
                 timezone: "Nowhere/Gone".to_owned(),
                 catchup: false,
+                start_date: None,
+                cursor: None,
             },
             at(0, 0),
         )

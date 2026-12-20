@@ -130,6 +130,122 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (y, m as u32, d as u32)
 }
 
+/// A calendar date or an instant read from a timestamp string (RF-102).
+///
+/// Used for `start_date` in a pipeline: a bare date is midnight in the
+/// schedule's timezone, decided where the timezone is known; an RFC 3339
+/// date-time carries its own offset and is an exact instant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParsedTimestamp {
+    /// `YYYY-MM-DD`.
+    Date {
+        /// Year.
+        year: i64,
+        /// Month, 1–12.
+        month: u32,
+        /// Day of month, 1–31.
+        day: u32,
+    },
+    /// A date with a time and an explicit `Z` or `±HH:MM` offset.
+    Instant(UnixMillis),
+}
+
+impl fmt::Display for ParsedTimestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Date { year, month, day } => {
+                write!(f, "date:{year:04}-{month:02}-{day:02}")
+            }
+            Self::Instant(t) => write!(f, "{t}"),
+        }
+    }
+}
+
+/// Parse `YYYY-MM-DD`, or an RFC 3339 date-time with seconds and an explicit
+/// `Z` or `±HH:MM` offset. A date-time without an offset is refused: it is
+/// ambiguous across a clock change. Fractions beyond milliseconds are
+/// truncated. Nothing else is accepted.
+pub fn parse_timestamp(s: &str) -> Option<ParsedTimestamp> {
+    let b = s.as_bytes();
+    if b.len() < 10 {
+        return None;
+    }
+    let num = |from: usize, len: usize| -> Option<i64> {
+        let part = b.get(from..from + len)?;
+        if !part.iter().all(u8::is_ascii_digit) {
+            return None;
+        }
+        part.iter().try_fold(0i64, |acc, d| {
+            acc.checked_mul(10)?.checked_add(i64::from(d - b'0'))
+        })
+    };
+    let year = num(0, 4)?;
+    if b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let month = u32::try_from(num(5, 2)?).ok()?;
+    let day = u32::try_from(num(8, 2)?).ok()?;
+    let days = days_from_civil(year, month, day)?;
+    if civil_from_days(days) != (year, month, day) {
+        return None;
+    }
+    if b.len() == 10 {
+        return Some(ParsedTimestamp::Date { year, month, day });
+    }
+    if b[10] != b'T' || b.len() < 19 {
+        return None;
+    }
+    let hour = num(11, 2)?;
+    if b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+    let minute = num(14, 2)?;
+    let second = num(17, 2)?;
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    let mut at = 19;
+    let mut millis = 0i64;
+    if b.get(at) == Some(&b'.') {
+        at += 1;
+        let start = at;
+        while b.get(at).is_some_and(u8::is_ascii_digit) {
+            at += 1;
+        }
+        let digits = at - start;
+        if digits == 0 {
+            return None;
+        }
+        // Milliseconds: the first three digits, padded.
+        let mut value = 0i64;
+        for i in 0..3 {
+            let d = if i < digits { b[start + i] - b'0' } else { 0 };
+            value = value * 10 + i64::from(d);
+        }
+        millis = value;
+    }
+    let offset = match b.get(at) {
+        Some(b'Z') | Some(b'z') if at + 1 == b.len() => 0i64,
+        Some(sign @ (b'+' | b'-')) if at + 6 == b.len() => {
+            let hour = num(at + 1, 2)?;
+            let minute = num(at + 4, 2)?;
+            if b[at + 3] != b':' || hour > 23 || minute > 59 {
+                return None;
+            }
+            let value = hour * 3600 + minute * 60;
+            if *sign == b'+' { value } else { -value }
+        }
+        _ => return None,
+    };
+    let secs = days
+        .checked_mul(86_400)?
+        .checked_add(hour * 3600 + minute * 60 + second)?
+        .checked_sub(offset)?;
+    Some(ParsedTimestamp::Instant(UnixMillis(
+        secs.checked_mul(1000)?.checked_add(millis)?,
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,5 +290,48 @@ mod tests {
         assert_eq!(c2.now(), UnixMillis(15));
         c2.set(UnixMillis(1));
         assert_eq!(c.now(), UnixMillis(1));
+    }
+
+    #[test]
+    fn timestamp_parsing() {
+        assert_eq!(
+            parse_timestamp("2026-12-18").map(|t| t.to_string()),
+            Some("date:2026-12-18".to_owned())
+        );
+        assert_eq!(
+            parse_timestamp("2026-12-18T01:02:03Z"),
+            Some(ParsedTimestamp::Instant(UnixMillis(1_797_555_723_000)))
+        );
+        assert_eq!(
+            parse_timestamp("2026-12-18T08:02:03.5+07:00"),
+            Some(ParsedTimestamp::Instant(UnixMillis(1_797_555_723_500)))
+        );
+        assert_eq!(
+            parse_timestamp("2026-12-17T20:02:03-05:00"),
+            Some(ParsedTimestamp::Instant(UnixMillis(1_797_555_723_000)))
+        );
+        for bad in [
+            "",
+            "2026-12-18T01:02:03",
+            "2026-12-18 01:02:03Z",
+            "2026-02-30",
+            "2026-13-01",
+            "2026-1-1",
+            "2026-12-18T24:00:00Z",
+            "2026-12-18T01:60:00Z",
+            "2026-12-18T01:02:60Z",
+            "2026-12-18T01:02:03+24:00",
+            "2026-12-18T01:02:03+07",
+            "2026-12-18T01:02:03.Z",
+            "2026-12-18T01:02:03Z ",
+            "2026-12-18T01:02:03+0700",
+        ] {
+            assert_eq!(parse_timestamp(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            parse_timestamp("2024-02-29").map(|t| t.to_string()),
+            Some("date:2024-02-29".to_owned())
+        );
+        assert_eq!(parse_timestamp("2025-02-29"), None);
     }
 }

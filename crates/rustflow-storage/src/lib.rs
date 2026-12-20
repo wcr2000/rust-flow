@@ -1886,6 +1886,20 @@ pub(crate) fn create_run_in(
             ))),
         };
     }
+    // One run per workflow and logical date, whatever trigger created it
+    // (RF-102): a run already holding the logical date counts as this run.
+    if let Some(start) = new.logical_start {
+        let taken: Option<String> = tx
+            .query_row(
+                "SELECT run_id FROM run WHERE workflow = ?1 AND logical_start = ?2",
+                params![new.workflow, start.0],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(run_id) = taken {
+            return Ok(CreatedRun::Existing(run_id));
+        }
+    }
 
     let version_id = version_for(tx, &new.workflow, &new.snapshot, now)?;
 

@@ -50,6 +50,8 @@ fn def(cron: &str, snapshot: &str) -> ScheduleDef {
         cron: cron.into(),
         timezone: "UTC".into(),
         catchup: false,
+        start_date: None,
+        cursor: None,
     }
 }
 
@@ -375,9 +377,10 @@ fn scheduled_runs_and_the_cursor_move_together_or_not_at_all() {
 
     // A key used by a manual run is a conflict, and nothing in the batch is
     // kept: not the run before it, not the cursor.
-    store
-        .create_run(&scheduled_run("schedule:3", Trigger::Manual), at(1))
-        .unwrap();
+    let mut manual = scheduled_run("schedule:3", Trigger::Manual);
+    manual.logical_start = None;
+    manual.logical_end = None;
+    store.create_run(&manual, at(1)).unwrap();
     let mut two = scheduled_run("schedule:2", Trigger::Schedule);
     two.logical_start = Some(at(1));
     two.logical_end = Some(at(2));
