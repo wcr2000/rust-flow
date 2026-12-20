@@ -147,6 +147,12 @@ not met (one AF-K w5 repeat, collected while its runs were still in flight), so 
 published. Harness bugs found afterwards are listed in that run's README. Verdicts per criterion and caveats:
 [results/2026-12-19/fdd5f17e8f71/README.md](results/2026-12-19/fdd5f17e8f71/README.md).
 
+Re-measured 2026-12-20 (`efec0c2`, single-host RustFlow B02 only, 10 cold + 10 warm) after the serve
+sleep became interruptible and the harness split a warm restart into stop and start-to-ready: cold
+p50 **710.69 ms**, warm p50 **957.25 ms** (stop 651.28 ms + start-to-ready 305.67 ms), 10/10 both —
+criterion 4's start-to-ready is under 1 s on both readings. See
+[results/2026-12-20/efec0c2/README.md](results/2026-12-20/efec0c2/README.md).
+
 | Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |
 |---|---|---|---|---|---|---|
 | w1 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 | 1/1 |

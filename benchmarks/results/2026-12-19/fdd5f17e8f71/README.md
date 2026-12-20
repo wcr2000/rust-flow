@@ -34,7 +34,7 @@ percentiles, n = runs.
 | 1 | kind: RF-K p95 ≤ 1/5 of AF-K and ≤ AF-M + 20 % (w4, w5); single host: RF-S not worse than AF-L/AF-C by >20 % | **Met for w4 on kind and for single host. w5 is not a valid result yet.** | kind w4 (3 repeats, all pass): RF-K p95 **200 ms** vs AF-K **56,931 ms** (1/285) and AF-M **1,800 ms** (RF-K 9.0× lower). p50: 115 vs 33,852 (294×) and 833 ms (7.2×). Single host w4: RF-S 209 ms vs AF-L 2,179 / AF-C 12,718 ms; RF-S p95 is lower on every workload both ran. w5 p95 (RF-K 235 ms vs AF-K 303,765 / AF-M 273,047 ms; single host RF-S 293 vs AF-L 272,718 / AF-C 213,363 ms) is dominated by pre-window catch-up runs on both engines (bug 4 below), and the AF-K w5 repeat fails the gate, so it is not counted. |
 | 2 | RustFlow median memory and CPU-s per 1,000 tasks ≥ 50 % lower than the Airflow setup whose p95 is within 20 % of RustFlow's | **Cannot be applied as written; needs a maintainer reading.** | No Airflow setup came within 20 % of RustFlow's p95, so the comparator the criterion names does not exist. Against every setup directly (same tasks completed per window, so per-1,000-task ratios equal these): single host w4 peak memory median 10.8 MiB vs AF-L 1,646 / AF-C 5,222 MiB, CPU 0.91 s vs 35.6 / 60.6 s; kind w4 RF-K 8 MiB vs AF-M 1,995 / AF-K 4,309 MiB, CPU 0.52 s vs 34.4 / 1,791 s. |
 | 3 | Every repeat passes the gate; w3 matches Airflow; no lost or duplicated runs | **Not met.** | 103 of 104 measured windows pass. The failure, `kind/.../w5_cron_fleet/airflow-k8s/repeat-00`, has all 40 Airflow runs still `running` at collection: the harness collects 30 s after the last tick, and a 3-task chain with one pod per task takes longer (bug 5). No bad hash, duplicate or lost run. It still counts as a failed repeat until w5 is rerun with a collection that waits. All 28 RustFlow windows pass (21 single host, 7 kind); w3 states match Airflow in every repeat. |
-| 4 | RustFlow idle core RSS < 50 MiB and start-to-ready < 1 s | **Idle met; cold start met; warm restart not met as measured.** | Single host B01 (600 × 1 s samples): RustFlow core RSS p50 **5.46 MiB**, whole deployment 8.23 MiB. B02 single host: RustFlow cold start p50 **864 ms** (852–886, 10/10); warm restart p50 **1,106 ms** (1,050–1,156, 10/10), over 1 s, but this time includes the graceful stop of the old container (`docker compose restart`), which cold start does not (bug 8). Airflow's single-host B01/B02 numbers are not comparable (bug 1). |
+| 4 | RustFlow idle core RSS < 50 MiB and start-to-ready < 1 s | **Idle met; cold start met; warm restart not met as measured.** | Single host B01 (600 × 1 s samples): RustFlow core RSS p50 **5.46 MiB**, whole deployment 8.23 MiB. B02 single host: RustFlow cold start p50 **864 ms** (852–886, 10/10); warm restart p50 **1,106 ms** (1,050–1,156, 10/10), over 1 s, but this time includes the graceful stop of the old container (`docker compose restart`), which cold start does not (bug 8). Airflow's single-host B01/B02 numbers are not comparable (bug 1). **Re-measured 2026-12-20** with the split harness and the interruptible serve sleep: cold p50 **710.69 ms**, warm p50 **957.25 ms** (stop 651.28 ms + start-to-ready 305.67 ms), 10/10 both — under 1 s; see [the 2026-12-20 results](../2026-12-20/efec0c2/README.md). |
 
 ## Harness bugs found after the runs
 
@@ -69,8 +69,12 @@ A review of the harness against the raw data found these. Fixed in this PR unles
 7. **AF-M warm restart targeted a Deployment that does not exist** (`idle_start.py`): with LocalExecutor
    in the list, the chart runs the scheduler as a StatefulSet, so all 3 AF-M warm restarts failed.
    **Fixed.**
-8. **Warm restart timing includes the stop** (open): measure start-to-ready after the old process has
-   stopped.
+8. **Warm restart timing includes the stop** (**Fixed**): `idle_start.py` now records the old
+   container's death from `docker events` and reports `stop_ms` and `start_to_ready_ms` beside the
+   total, polls readiness every 0.05 s on single-host, and the serve loop's sleep is interruptible so a
+   stop no longer waits out the 200 ms step interval. Re-measured on 2026-12-20 (`efec0c2`): warm p50
+   957 ms (stop 651 ms, start-to-ready 306 ms) — see
+   [the 2026-12-20 results](../2026-12-20/efec0c2/README.md).
 9. **Warm "state retained" check proves little** (open): no run exists before the restart, and RF-K
    state is an emptyDir. Needs a finished run before the restart and a check that it survives.
 10. **kind sink cleanup could abort a second repeat** (`run_suite.sh`): the payload writes `counters/`
