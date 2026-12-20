@@ -1,0 +1,182 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w2_fanout_static",
+    "pipelines": [
+      "w2_static_d1s_c16"
+    ],
+    "kind": "serial",
+    "repeat": 1,
+    "start_ms": 1797661275894,
+    "end_ms": 1797661331347
+  },
+  "runs_triggered": 2,
+  "runs_seen": 2,
+  "run_states": {
+    "success": 2
+  },
+  "attempts": 204,
+  "effects": 204,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 2,
+      "p50": 454,
+      "p95": 13748,
+      "p99": 13748,
+      "min": 454,
+      "max": 13748
+    },
+    "first_user_ms": {
+      "n": 2,
+      "p50": 653.586669921875,
+      "p95": 15319.79345703125,
+      "p99": 15319.79345703125,
+      "min": 653.586669921875,
+      "max": 15319.79345703125
+    },
+    "dispatch_ms": {
+      "n": 204,
+      "p50": 5276,
+      "p95": 11781,
+      "p99": 14279,
+      "min": 24,
+      "max": 14280
+    },
+    "handoff_ms": {
+      "n": 202,
+      "p50": 6296,
+      "p95": 12724,
+      "p99": 15225,
+      "min": 941,
+      "max": 15225
+    },
+    "handoff_user_ms": {
+      "n": 202,
+      "p50": 6731.37646484375,
+      "p95": 13302.4404296875,
+      "p99": 15479.930908203125,
+      "min": 1150.76953125,
+      "max": 15498.63720703125
+    },
+    "overhead_ms": {
+      "n": 2,
+      "p50": 17739.0,
+      "p95": 30074.0,
+      "p99": 30074.0,
+      "min": 17739.0,
+      "max": 30074.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 134.46484375,
+          "p95": 138.37109375,
+          "p99": 155.640625,
+          "min": 84.08203125,
+          "max": 155.640625
+        },
+        "cpu_seconds": 6.997751999999999
+      },
+      "redis": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 4.0234375,
+          "p95": 4.33203125,
+          "p99": 4.921875,
+          "min": 3.45703125,
+          "max": 4.921875
+        },
+        "cpu_seconds": 0.761725
+      },
+      "api-server": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 268.39453125,
+          "p95": 273.6640625,
+          "p99": 274.03125,
+          "min": 229.82421875,
+          "max": 274.03125
+        },
+        "cpu_seconds": 11.02953
+      },
+      "scheduler": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 207.65234375,
+          "p95": 252.49609375,
+          "p99": 317.953125,
+          "min": 46.6015625,
+          "max": 317.953125
+        },
+        "cpu_seconds": 13.222987999999999
+      },
+      "dag-processor": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 188.64453125,
+          "p95": 190.39453125,
+          "p99": 190.55859375,
+          "min": 188.62109375,
+          "max": 190.55859375
+        },
+        "cpu_seconds": 0.9739019999999989
+      },
+      "worker": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 4072.26171875,
+          "p95": 4533.9921875,
+          "p99": 4534.2578125,
+          "min": 45.21875,
+          "max": 4534.2578125
+        },
+        "cpu_seconds": 86.157427
+      }
+    },
+    "total_mem_mib": {
+      "n": 55,
+      "p50": 4888.05078125,
+      "p95": 5344.453125,
+      "p99": 5350.56640625,
+      "min": 597.82421875,
+      "max": 5350.56640625
+    },
+    "total_peak_mib": 5350.56640625,
+    "total_cpu_seconds": 119.14332399999999
+  }
+}

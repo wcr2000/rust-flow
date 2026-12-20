@@ -1,0 +1,182 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w2_fanout_static",
+    "pipelines": [
+      "w2_static_d1s_c16"
+    ],
+    "kind": "serial",
+    "repeat": 2,
+    "start_ms": 1797661382249,
+    "end_ms": 1797661433435
+  },
+  "runs_triggered": 2,
+  "runs_seen": 2,
+  "run_states": {
+    "success": 2
+  },
+  "attempts": 204,
+  "effects": 204,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 2,
+      "p50": 771,
+      "p95": 13795,
+      "p99": 13795,
+      "min": 771,
+      "max": 13795
+    },
+    "first_user_ms": {
+      "n": 2,
+      "p50": 968.344482421875,
+      "p95": 15332.71630859375,
+      "p99": 15332.71630859375,
+      "min": 968.344482421875,
+      "max": 15332.71630859375
+    },
+    "dispatch_ms": {
+      "n": 204,
+      "p50": 5474,
+      "p95": 11116,
+      "p99": 12471,
+      "min": 24,
+      "max": 12473
+    },
+    "handoff_ms": {
+      "n": 202,
+      "p50": 5613,
+      "p95": 11261,
+      "p99": 12617,
+      "min": 195,
+      "max": 12619
+    },
+    "handoff_user_ms": {
+      "n": 202,
+      "p50": 6208.934814453125,
+      "p95": 11870.885009765625,
+      "p99": 12936.88427734375,
+      "min": 419.841064453125,
+      "max": 12954.950439453125
+    },
+    "overhead_ms": {
+      "n": 2,
+      "p50": 15256.0,
+      "p95": 29545.0,
+      "p99": 29545.0,
+      "min": 15256.0,
+      "max": 29545.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 51,
+        "mem_mib": {
+          "n": 51,
+          "p50": 132.23046875,
+          "p95": 137.15625,
+          "p99": 141.09375,
+          "min": 84.046875,
+          "max": 141.09375
+        },
+        "cpu_seconds": 8.029349
+      },
+      "redis": {
+        "samples": 51,
+        "mem_mib": {
+          "n": 51,
+          "p50": 4.078125,
+          "p95": 4.39453125,
+          "p99": 4.89453125,
+          "min": 3.51171875,
+          "max": 4.89453125
+        },
+        "cpu_seconds": 0.8009900000000001
+      },
+      "api-server": {
+        "samples": 51,
+        "mem_mib": {
+          "n": 51,
+          "p50": 266.90234375,
+          "p95": 271.42578125,
+          "p99": 271.5859375,
+          "min": 229.84765625,
+          "max": 271.5859375
+        },
+        "cpu_seconds": 13.106432999999999
+      },
+      "scheduler": {
+        "samples": 51,
+        "mem_mib": {
+          "n": 51,
+          "p50": 207.6875,
+          "p95": 326.765625,
+          "p99": 367.93359375,
+          "min": 116.2265625,
+          "max": 367.93359375
+        },
+        "cpu_seconds": 15.815662
+      },
+      "dag-processor": {
+        "samples": 51,
+        "mem_mib": {
+          "n": 51,
+          "p50": 188.5234375,
+          "p95": 190.2734375,
+          "p99": 190.27734375,
+          "min": 188.50390625,
+          "max": 190.27734375
+        },
+        "cpu_seconds": 0.9538670000000007
+      },
+      "worker": {
+        "samples": 51,
+        "mem_mib": {
+          "n": 51,
+          "p50": 4087.73046875,
+          "p95": 4522.296875,
+          "p99": 4523.0859375,
+          "min": 116.08984375,
+          "max": 4523.0859375
+        },
+        "cpu_seconds": 97.779026
+      }
+    },
+    "total_mem_mib": {
+      "n": 51,
+      "p50": 4905.12890625,
+      "p95": 5332.6953125,
+      "p99": 5336.4140625,
+      "min": 738.7265625,
+      "max": 5336.4140625
+    },
+    "total_peak_mib": 5336.4140625,
+    "total_cpu_seconds": 136.48532699999998
+  }
+}

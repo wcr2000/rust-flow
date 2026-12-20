@@ -1,0 +1,11 @@
+{
+  "engine": "airflow",
+  "workload": "w6_notify_branches",
+  "pipelines": [
+    "w6_notify"
+  ],
+  "kind": "serial",
+  "repeat": 0,
+  "start_ms": 1797665877948,
+  "end_ms": 1797665957748
+}

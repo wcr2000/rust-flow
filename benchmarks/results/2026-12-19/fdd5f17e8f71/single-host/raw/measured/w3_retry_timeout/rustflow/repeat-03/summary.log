@@ -1,0 +1,19 @@
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 28,
+    "p95": 99,
+    "p99": 99,
+    "min": 28,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}

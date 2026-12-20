@@ -1,0 +1,3478 @@
+[05:44:51] repeat 0: rustflow w1_sequential (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Contairustflow w1_sequential: 4 runs[05:45:55] repeat 0: airflow-local w1_sequential (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scwaiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r00-1797659177841-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r00-1797659177841-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 378,
+    "p95": 976,
+    "p99": 976,
+    "min": 337,
+    "max": 976
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 752,
+    "p95": 884,
+    "p99": 892,
+    "min": 44,
+    "max": 892
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r00-1797659329922-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r00-1797659329922-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r00-1797659329922-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 1014,
+    "p95": 11959,
+    "p99": 11959,
+    "min": 655,
+    "max": 11959
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 775,
+    "p95": 918,
+    "p99": 1061,
+    "min": 69,
+    "max": 1061
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r01-1797659495842-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r01-1797659495842-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-local/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 539,
+    "p95": 1173,
+    "p99": 1173,
+    "min": 377,
+    "max": 1173
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 751,
+    "p95": 889,
+    "p99": 1007,
+    "min": 49,
+    "max": 1007
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r01-1797659652042-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r01-1797659652042-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r01-1797659652042-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-celery/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 408,
+    "p95": 11813,
+    "p99": 11813,
+    "min": 377,
+    "max": 11813
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 781,
+    "p95": 921,
+    "p99": 1092,
+    "min": 66,
+    "max": 1092
+  }
+}
+wrote 3 pipelines to /tmp/rfbench.WffNsH/pipelines-gen
+rustflow w1_sequential: 4 runs triggered, 0 not finished in time
+rustflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/rustflow/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 99,
+    "p95": 183,
+    "p99": 183,
+    "min": 7,
+    "max": 183
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r02-1797659883675-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r02-1797659883675-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r02-1797659883675-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-celery/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 289,
+    "p95": 11825,
+    "p99": 11825,
+    "min": 257,
+    "max": 11825
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 774,
+    "p95": 913,
+    "p99": 1043,
+    "min": 71,
+    "max": 1043
+  }
+}
+wrote 3 pipelines to /tmp/rfbench.WffNsH/pipelines-gen
+rustflow w1_sequential: 4 runs triggered, 0 not finished in time
+rustflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/rustflow/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 99,
+    "p95": 193,
+    "p99": 193,
+    "min": 22,
+    "max": 193
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r02-1797660112641-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r02-1797660112641-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-local/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 328,
+    "p95": 990,
+    "p99": 990,
+    "min": 305,
+    "max": 990
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 754,
+    "p95": 891,
+    "p99": 901,
+    "min": 42,
+    "max": 901
+  }
+}
+wrote 3 pipelines to /tmp/rfbench.WffNsH/pipelines-gen
+rustflow w1_sequential: 4 runs triggered, 0 not finished in time
+rustflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/rustflow/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 48,
+    "p95": 150,
+    "p99": 150,
+    "min": 6,
+    "max": 150
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r03-1797660327229-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r03-1797660327229-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-local/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 442,
+    "p95": 1088,
+    "p99": 1088,
+    "min": 85,
+    "max": 1088
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 755,
+    "p95": 894,
+    "p99": 1031,
+    "min": 84,
+    "max": 1031
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r03-1797660482187-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r03-1797660482187-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r03-1797660482187-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-celery/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 590,
+    "p95": 12936,
+    "p99": 12936,
+    "min": 216,
+    "max": 12936
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 779,
+    "p95": 925,
+    "p99": 1070,
+    "min": 70,
+    "max": 1070
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r04-1797660648816-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r04-1797660648816-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-local/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 476,
+    "p95": 1017,
+    "p99": 1017,
+    "min": 342,
+    "max": 1017
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 755,
+    "p95": 890,
+    "p99": 1099,
+    "min": 102,
+    "max": 1099
+  }
+}
+waiting for 1 runs, e.g. w1_seq_d100ms/bench-w1_sequential-r04-1797660802009-w1_seq_d100ms-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r04-1797660802009-w1_seq_d1s-00000
+waiting for 1 runs, e.g. w1_seq_d1s/bench-w1_sequential-r04-1797660802009-w1_seq_d1s-00001
+airflow w1_sequential: 4 runs triggered, 0 not finished in time
+airflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/airflow-celery/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 366,
+    "p95": 16370,
+    "p99": 16370,
+    "min": 335,
+    "max": 16370
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 777,
+    "p95": 920,
+    "p99": 1050,
+    "min": 82,
+    "max": 1050
+  }
+}
+wrote 3 pipelines to /tmp/rfbench.WffNsH/pipelines-gen
+rustflow w1_sequential: 4 runs triggered, 0 not finished in time
+rustflow: 80 attempts -> /opt/rfbench/results/measured/w1_sequential/rustflow/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 99,
+    "p95": 183,
+    "p99": 183,
+    "min": 14,
+    "max": 183
+  },
+  "handoff_ms": {
+    "n": 76,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w1_sequential --pipelines w1_seq_d100ms,w1_seq_d1s --runs 2 --repeats 5 --results /opt/rfbench/results/measured
+
+### 2026-12-19T06:16:53Z ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w2_fanout_static --pipelines w2_static_d1s_c16 --runs 2 --repeats 5 --results /opt/rfbench/results/measured
+wrote 2 pipelines to /tmp/rfbench.ZO0FXP/pipelines-gen
+rustflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+rustflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/rustflow/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 58,
+    "p95": 99,
+    "p99": 99,
+    "min": 58,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 3244,
+    "p95": 5638,
+    "p99": 6575,
+    "min": 0,
+    "max": 6575
+  }
+}
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 310,
+    "p95": 987,
+    "p99": 987,
+    "min": 310,
+    "max": 987
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 7322,
+    "p95": 12250,
+    "p99": 13372,
+    "min": 655,
+    "max": 13373
+  }
+}
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r00-1797661129783-w2_static_d1s_c16-00000
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 1047,
+    "p95": 12601,
+    "p99": 12601,
+    "min": 1047,
+    "max": 12601
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 6330,
+    "p95": 12204,
+    "p99": 13699,
+    "min": 715,
+    "max": 13700
+  }
+}
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-local/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 105,
+    "p95": 491,
+    "p99": 491,
+    "min": 105,
+    "max": 491
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 7328,
+    "p95": 12032,
+    "p99": 14147,
+    "min": 667,
+    "max": 14148
+  }
+}
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r01-1797661275885-w2_static_d1s_c16-00000
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-celery/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 454,
+    "p95": 13748,
+    "p99": 13748,
+    "min": 454,
+    "max": 13748
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 6296,
+    "p95": 12724,
+    "p99": 15225,
+    "min": 941,
+    "max": 15225
+  }
+}
+wrote 2 pipelines to /tmp/rfbench.ZO0FXP/pipelines-gen
+rustflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+rustflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/rustflow/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 85,
+    "p95": 99,
+    "p99": 99,
+    "min": 85,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 3245,
+    "p95": 5651,
+    "p99": 6600,
+    "min": 0,
+    "max": 6600
+  }
+}
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r02-1797661382239-w2_static_d1s_c16-00000
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-celery/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 771,
+    "p95": 13795,
+    "p99": 13795,
+    "min": 771,
+    "max": 13795
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 5613,
+    "p95": 11261,
+    "p99": 12617,
+    "min": 195,
+    "max": 12619
+  }
+}
+wrote 2 pipelines to /tmp/rfbench.ZO0FXP/pipelines-gen
+rustflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+rustflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/rustflow/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 78,
+    "p95": 99,
+    "p99": 99,
+    "min": 78,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 3253,
+    "p95": 5769,
+    "p99": 6594,
+    "min": 0,
+    "max": 6594
+  }
+}
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-local/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 158,
+    "p95": 1064,
+    "p99": 1064,
+    "min": 158,
+    "max": 1064
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 7275,
+    "p95": 12171,
+    "p99": 14345,
+    "min": 628,
+    "max": 14345
+  }
+}
+wrote 2 pipelines to /tmp/rfbench.ZO0FXP/pipelines-gen
+rustflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+rustflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/rustflow/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 70,
+    "p95": 100,
+    "p99": 100,
+    "min": 70,
+    "max": 100
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 3244,
+    "p95": 5647,
+    "p99": 6586,
+    "min": 0,
+    "max": 6586
+  }
+}
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-local/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 240,
+    "p95": 1057,
+    "p99": 1057,
+    "min": 240,
+    "max": 1057
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 6777,
+    "p95": 12307,
+    "p99": 13398,
+    "min": 699,
+    "max": 13398
+  }
+}
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r03-1797661643667-w2_static_d1s_c16-00000
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-celery/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 548,
+    "p95": 11871,
+    "p99": 11871,
+    "min": 548,
+    "max": 11871
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 6077,
+    "p95": 12183,
+    "p99": 13596,
+    "min": 62,
+    "max": 13597
+  }
+}
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-local/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 890,
+    "p95": 1029,
+    "p99": 1029,
+    "min": 890,
+    "max": 1029
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 6747,
+    "p95": 12304,
+    "p99": 13638,
+    "min": 443,
+    "max": 13638
+  }
+}
+waiting for 1 runs, e.g. w2_static_d1s_c16/bench-w2_fanout_static-r04-1797661793451-w2_static_d1s_c16-00000
+airflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/airflow-celery/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 147,
+    "p95": 12316,
+    "p99": 12316,
+    "min": 147,
+    "max": 12316
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 6238,
+    "p95": 12663,
+    "p99": 14923,
+    "min": 825,
+    "max": 14924
+  }
+}
+wrote 2 pipelines to /tmp/rfbench.ZO0FXP/pipelines-gen
+rustflow w2_fanout_static: 2 runs triggered, 0 not finished in time
+rustflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_static/rustflow/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 83,
+    "p95": 99,
+    "p99": 99,
+    "min": 83,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 202,
+    "p50": 3254,
+    "p95": 5523,
+    "p99": 6601,
+    "min": 0,
+    "max": 6601
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w2_fanout_static --pipelines w2_static_d1s_c16 --runs 2 --repeats 5 --results /opt/rfbench/results/measured
+
+### 2026-12-19T06:31:14Z ./run_suite.sh --no-build --profile single-host --engines airflow-local,airflow-celery --workload w2_fanout_mapped --pipelines w2_mapped_d1s_c16 --runs 2 --repeats 5 --results /opt/rfbench/results/measured
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 372,
+    "p95": 1338,
+    "p99": 1338,
+    "min": 372,
+    "max": 1338
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 817,
+    "p95": 1122,
+    "p99": 1122,
+    "min": 772,
+    "max": 1122
+  }
+}
+waiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r00-1797661966646-w2_mapped_d1s_c16-00000
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 685,
+    "p95": 12287,
+    "p99": 12287,
+    "min": 685,
+    "max": 12287
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 1114,
+    "p95": 1244,
+    "p99": 1244,
+    "min": 320,
+    "max": 1244
+  }
+}
+waiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r01-1797662056998-w2_mapped_d1s_c16-00000
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-celery/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 675,
+    "p95": 12341,
+    "p99": 12341,
+    "min": 675,
+    "max": 12341
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 934,
+    "p95": 1253,
+    "p99": 1253,
+    "min": 275,
+    "max": 1253
+  }
+}
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-local/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 155,
+    "p95": 670,
+    "p99": 670,
+    "min": 155,
+    "max": 670
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 818,
+    "p95": 1131,
+    "p99": 1131,
+    "min": 802,
+    "max": 1131
+  }
+}
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-local/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 149,
+    "p95": 518,
+    "p99": 518,
+    "min": 149,
+    "max": 518
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 820,
+    "p95": 1124,
+    "p99": 1124,
+    "min": 812,
+    "max": 1124
+  }
+}
+waiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r02-1797662270234-w2_mapped_d1s_c16-00000
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-celery/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 448,
+    "p95": 12380,
+    "p99": 12380,
+    "min": 448,
+    "max": 12380
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 943,
+    "p95": 1318,
+    "p99": 1318,
+    "min": 914,
+    "max": 1318
+  }
+}
+waiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r03-1797662353814-w2_mapped_d1s_c16-00000
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-celery/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 734,
+    "p95": 12248,
+    "p99": 12248,
+    "min": 734,
+    "max": 12248
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 894,
+    "p95": 1205,
+    "p99": 1205,
+    "min": 429,
+    "max": 1205
+  }
+}
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-local/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 503,
+    "p95": 1035,
+    "p99": 1035,
+    "min": 503,
+    "max": 1035
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 794,
+    "p95": 1121,
+    "p99": 1121,
+    "min": 757,
+    "max": 1121
+  }
+}
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-local/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 549,
+    "p95": 953,
+    "p99": 953,
+    "min": 549,
+    "max": 953
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 833,
+    "p95": 1121,
+    "p99": 1121,
+    "min": 800,
+    "max": 1121
+  }
+}
+waiting for 1 runs, e.g. w2_mapped_d1s_c16/bench-w2_fanout_mapped-r04-1797662570148-w2_mapped_d1s_c16-00000
+airflow w2_fanout_mapped: 2 runs triggered, 0 not finished in time
+airflow: 204 attempts -> /opt/rfbench/results/measured/w2_fanout_mapped/airflow-celery/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 599,
+    "p95": 11999,
+    "p99": 11999,
+    "min": 599,
+    "max": 11999
+  },
+  "handoff_ms": {
+    "n": 4,
+    "p50": 843,
+    "p95": 1388,
+    "p99": 1388,
+    "min": 337,
+    "max": 1388
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines airflow-local,airflow-celery --workload w2_fanout_mapped --pipelines w2_mapped_d1s_c16 --runs 2 --repeats 5 --results /opt/rfbench/results/measured
+
+### 2026-12-19T06:43:51Z ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w3_retry_timeout --runs 2 --repeats 5 --results /opt/rfbench/results/measured
+wrote 1 pipelines to /tmp/rfbench.3A9tLN/pipelines-gen
+rustflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+rustflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/rustflow/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 33,
+    "p95": 100,
+    "p99": 100,
+    "min": 33,
+    "max": 100
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 582,
+    "p95": 1330,
+    "p99": 1330,
+    "min": 582,
+    "max": 1330
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 502,
+    "p95": 747,
+    "p99": 747,
+    "min": 502,
+    "max": 747
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 506,
+    "p95": 13641,
+    "p99": 13641,
+    "min": 506,
+    "max": 13641
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 337,
+    "p95": 659,
+    "p99": 659,
+    "min": 337,
+    "max": 659
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-local/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 379,
+    "p95": 494,
+    "p99": 494,
+    "min": 379,
+    "max": 494
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 727,
+    "p95": 772,
+    "p99": 772,
+    "min": 727,
+    "max": 772
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-celery/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 1008,
+    "p95": 12454,
+    "p99": 12454,
+    "min": 1008,
+    "max": 12454
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 795,
+    "p95": 955,
+    "p99": 955,
+    "min": 795,
+    "max": 955
+  }
+}
+wrote 1 pipelines to /tmp/rfbench.3A9tLN/pipelines-gen
+rustflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+rustflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/rustflow/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 32,
+    "p95": 99,
+    "p99": 99,
+    "min": 32,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-celery/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 128,
+    "p95": 12257,
+    "p99": 12257,
+    "min": 128,
+    "max": 12257
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 318,
+    "p95": 698,
+    "p99": 698,
+    "min": 318,
+    "max": 698
+  }
+}
+wrote 1 pipelines to /tmp/rfbench.3A9tLN/pipelines-gen
+rustflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+rustflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/rustflow/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 80,
+    "p95": 149,
+    "p99": 149,
+    "min": 80,
+    "max": 149
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-local/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 548,
+    "p95": 1263,
+    "p99": 1263,
+    "min": 548,
+    "max": 1263
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 499,
+    "p95": 748,
+    "p99": 748,
+    "min": 499,
+    "max": 748
+  }
+}
+wrote 1 pipelines to /tmp/rfbench.3A9tLN/pipelines-gen
+rustflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+rustflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/rustflow/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 28,
+    "p95": 99,
+    "p99": 99,
+    "min": 28,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-local/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 584,
+    "p95": 1178,
+    "p99": 1178,
+    "min": 584,
+    "max": 1178
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 500,
+    "p95": 753,
+    "p99": 753,
+    "min": 500,
+    "max": 753
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-celery/repeat-03/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 163,
+    "p95": 11699,
+    "p99": 11699,
+    "min": 163,
+    "max": 11699
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 436,
+    "p95": 697,
+    "p99": 697,
+    "min": 436,
+    "max": 697
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-local/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 593,
+    "p95": 749,
+    "p99": 749,
+    "min": 593,
+    "max": 749
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 389,
+    "p95": 856,
+    "p99": 856,
+    "min": 389,
+    "max": 856
+  }
+}
+airflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+airflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/airflow-celery/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 453,
+    "p95": 13741,
+    "p99": 13741,
+    "min": 453,
+    "max": 13741
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 399,
+    "p95": 892,
+    "p99": 892,
+    "min": 399,
+    "max": 892
+  }
+}
+wrote 1 pipelines to /tmp/rfbench.3A9tLN/pipelines-gen
+rustflow w3_retry_timeout: 2 runs triggered, 0 not finished in time
+rustflow: 8 attempts -> /opt/rfbench/results/measured/w3_retry_timeout/rustflow/repeat-04/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 2,
+    "p50": 32,
+    "p95": 99,
+    "p99": 99,
+    "min": 32,
+    "max": 99
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w3_retry_timeout --runs 2 --repeats 5 --results /opt/rfbench/results/measured
+
+### 2026-12-19T06:55:25Z ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w4_short_tasks_load --rate 30 --minutes 1 --repeats 3 --results /opt/rfbench/results/measured
+wrote 20 pipelines to /tmp/rfbench.atWSOi/pipelines-gen
+rustflow w4_short_tasks_load: 29 runs triggered, 0 not finished in time
+rustflow: 87 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/rustflow/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 29,
+    "p50": 98,
+    "p95": 182,
+    "p99": 185,
+    "min": 10,
+    "max": 185
+  },
+  "handoff_ms": {
+    "n": 58,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w4_short_tasks_load: 29 runs triggered, 0 not finished in time
+airflow: 87 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 29,
+    "p50": 577,
+    "p95": 980,
+    "p99": 1148,
+    "min": 102,
+    "max": 1148
+  },
+  "handoff_ms": {
+    "n": 58,
+    "p50": 454,
+    "p95": 1137,
+    "p99": 1141,
+    "min": 43,
+    "max": 1141
+  }
+}
+airflow w4_short_tasks_load: 29 runs triggered, 0 not finished in time
+airflow: 87 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 29,
+    "p50": 779,
+    "p95": 11320,
+    "p99": 11617,
+    "min": 79,
+    "max": 11617
+  },
+  "handoff_ms": {
+    "n": 58,
+    "p50": 494,
+    "p95": 1116,
+    "p99": 1126,
+    "min": 58,
+    "max": 1126
+  }
+}
+airflow w4_short_tasks_load: 44 runs triggered, 0 not finished in time
+airflow: 132 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/airflow-local/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 44,
+    "p50": 581,
+    "p95": 1138,
+    "p99": 1293,
+    "min": 120,
+    "max": 1293
+  },
+  "handoff_ms": {
+    "n": 88,
+    "p50": 428,
+    "p95": 1065,
+    "p99": 1076,
+    "min": 77,
+    "max": 1076
+  }
+}
+airflow w4_short_tasks_load: 44 runs triggered, 0 not finished in time
+airflow: 132 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/airflow-celery/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 44,
+    "p50": 598,
+    "p95": 10674,
+    "p99": 10934,
+    "min": 141,
+    "max": 10934
+  },
+  "handoff_ms": {
+    "n": 88,
+    "p50": 572,
+    "p95": 1169,
+    "p99": 1216,
+    "min": 122,
+    "max": 1216
+  }
+}
+wrote 20 pipelines to /tmp/rfbench.atWSOi/pipelines-gen
+rustflow w4_short_tasks_load: 44 runs triggered, 0 not finished in time
+rustflow: 132 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/rustflow/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 44,
+    "p50": 115,
+    "p95": 199,
+    "p99": 205,
+    "min": 10,
+    "max": 205
+  },
+  "handoff_ms": {
+    "n": 88,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w4_short_tasks_load: 24 runs triggered, 0 not finished in time
+airflow: 72 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/airflow-celery/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 24,
+    "p50": 670,
+    "p95": 8879,
+    "p99": 11162,
+    "min": 77,
+    "max": 11162
+  },
+  "handoff_ms": {
+    "n": 48,
+    "p50": 317,
+    "p95": 1039,
+    "p99": 1057,
+    "min": 130,
+    "max": 1057
+  }
+}
+wrote 20 pipelines to /tmp/rfbench.atWSOi/pipelines-gen
+rustflow w4_short_tasks_load: 24 runs triggered, 0 not finished in time
+rustflow: 72 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/rustflow/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 24,
+    "p50": 99,
+    "p95": 198,
+    "p99": 199,
+    "min": 9,
+    "max": 199
+  },
+  "handoff_ms": {
+    "n": 48,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w4_short_tasks_load: 24 runs triggered, 0 not finished in time
+airflow: 72 attempts -> /opt/rfbench/results/measured/w4_short_tasks_load/airflow-local/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 24,
+    "p50": 468,
+    "p95": 1160,
+    "p99": 1168,
+    "min": 64,
+    "max": 1168
+  },
+  "handoff_ms": {
+    "n": 48,
+    "p50": 628,
+    "p95": 1101,
+    "p99": 1146,
+    "min": 72,
+    "max": 1146
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w4_short_tasks_load --rate 30 --minutes 1 --repeats 3 --results /opt/rfbench/results/measured
+
+### 2026-12-19T07:09:11Z ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w5_cron_fleet --minutes 2 --repeats 3 --results /opt/rfbench/results/measured
+wrote 20 pipelines to /tmp/rfbench.OQC62k/pipelines-gen
+rustflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+rustflow: 120 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/rustflow/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 40,
+    "p50": 136,
+    "p95": 167,
+    "p99": 167,
+    "min": 27,
+    "max": 167
+  },
+  "handoff_ms": {
+    "n": 80,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 150 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 1032,
+    "p95": 210658,
+    "p99": 210658,
+    "min": 847,
+    "max": 210658
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 168,
+    "p95": 987,
+    "p99": 987,
+    "min": -215,
+    "max": 987
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 120 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 1172,
+    "p95": 91373,
+    "p99": 91373,
+    "min": 294,
+    "max": 91373
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 219,
+    "p95": 720,
+    "p99": 720,
+    "min": 148,
+    "max": 720
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 150 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/airflow-local/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 842,
+    "p95": 270657,
+    "p99": 270657,
+    "min": 615,
+    "max": 270657
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 133,
+    "p95": 993,
+    "p99": 993,
+    "min": 51,
+    "max": 993
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 120 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/airflow-celery/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 398,
+    "p95": 151531,
+    "p99": 151531,
+    "min": 339,
+    "max": 151531
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 245,
+    "p95": 417,
+    "p99": 417,
+    "min": 127,
+    "max": 417
+  }
+}
+wrote 20 pipelines to /tmp/rfbench.OQC62k/pipelines-gen
+rustflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+rustflow: 120 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/rustflow/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 40,
+    "p50": 142,
+    "p95": 144,
+    "p99": 144,
+    "min": 35,
+    "max": 144
+  },
+  "handoff_ms": {
+    "n": 80,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 150 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/airflow-celery/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 4,
+    "p50": 1045,
+    "p95": 211177,
+    "p99": 211177,
+    "min": 900,
+    "max": 211177
+  },
+  "handoff_ms": {
+    "n": 8,
+    "p50": 243,
+    "p95": 462,
+    "p99": 462,
+    "min": 145,
+    "max": 462
+  }
+}
+wrote 20 pipelines to /tmp/rfbench.OQC62k/pipelines-gen
+rustflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+rustflow: 90 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/rustflow/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 30,
+    "p50": 88,
+    "p95": 191,
+    "p99": 191,
+    "min": 2,
+    "max": 191
+  },
+  "handoff_ms": {
+    "n": 60,
+    "p50": 0,
+    "p95": 0,
+    "p99": 0,
+    "min": 0,
+    "max": 0
+  }
+}
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 120 attempts -> /opt/rfbench/results/measured/w5_cron_fleet/airflow-local/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 3,
+    "p50": 1170,
+    "p95": 30851,
+    "p99": 30851,
+    "min": 974,
+    "max": 30851
+  },
+  "handoff_ms": {
+    "n": 6,
+    "p50": 555,
+    "p95": 968,
+    "p99": 968,
+    "min": 87,
+    "max": 968
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines rustflow,airflow-local,airflow-celery --workload w5_cron_fleet --minutes 2 --repeats 3 --results /opt/rfbench/results/measured
+
+### 2026-12-19T07:37:33Z ./run_suite.sh --no-build --profile single-host --engines airflow-local,airflow-celery --workload w6_notify_branches --runs 10 --repeats 3 --results /opt/rfbench/results/measured
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured/w6_notify_branches/airflow-local/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 296,
+    "p95": 872,
+    "p99": 872,
+    "min": 143,
+    "max": 872
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 858,
+    "p95": 876,
+    "p99": 1004,
+    "min": 360,
+    "max": 1004
+  }
+}
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured/w6_notify_branches/airflow-celery/repeat-00/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 542,
+    "p95": 12513,
+    "p99": 12513,
+    "min": 67,
+    "max": 12513
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 896,
+    "p95": 946,
+    "p99": 1020,
+    "min": 307,
+    "max": 1020
+  }
+}
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured/w6_notify_branches/airflow-celery/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 529,
+    "p95": 12505,
+    "p99": 12505,
+    "min": 82,
+    "max": 12505
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 900,
+    "p95": 948,
+    "p99": 983,
+    "min": 302,
+    "max": 983
+  }
+}
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured/w6_notify_branches/airflow-local/repeat-01/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 616,
+    "p95": 886,
+    "p99": 886,
+    "min": 145,
+    "max": 886
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 857,
+    "p95": 1065,
+    "p99": 1073,
+    "min": 84,
+    "max": 1073
+  }
+}
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured/w6_notify_branches/airflow-local/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 420,
+    "p95": 787,
+    "p99": 787,
+    "min": 124,
+    "max": 787
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 859,
+    "p95": 875,
+    "p99": 1016,
+    "min": 371,
+    "max": 1016
+  }
+}
+airflow w6_notify_branches: 10 runs triggered, 0 not finished in time
+airflow: 50 attempts -> /opt/rfbench/results/measured/w6_notify_branches/airflow-celery/repeat-02/attempts.csv
+{
+  "correctness": true,
+  "first_task_ms": {
+    "n": 10,
+    "p50": 592,
+    "p95": 12024,
+    "p99": 12024,
+    "min": 115,
+    "max": 12024
+  },
+  "handoff_ms": {
+    "n": 28,
+    "p50": 899,
+    "p95": 906,
+    "p99": 908,
+    "min": 381,
+    "max": 908
+  }
+}
+### RC=0 for: ./run_suite.sh --no-build --profile single-host --engines airflow-local,airflow-celery --workload w6_notify_branches --runs 10 --repeats 3 --results /opt/rfbench/results/measured
+=== measured suite done 2026-12-19T07:49:09Z ===
+s  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+[06:32:22] repeat 0: airflow-celery w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+[06:33:49] repeat 1: airflow-celery w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-dag-processor  Started
+[06:35:14] repeat 1: airflow-local w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+[06:36:21] repeat 2: airflow-local w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+[06:37:26] repeat 2: airflow-celery w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[06:38:48] repeat 3: airflow-celery w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-worker  Started
+[06:40:12] repeat 3: airflow-local w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+[06:41:19] repeat 4: airflow-local w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+[06:42:25] repeat 4: airflow-celery w2_fanout_mapped (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[06:43:51] results in /opt/rfbench/results/measured
+[06:43:52] repeat 0: rustflow w3_retry_timeout (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[06:44:14] repeat 0: airflow-local w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+[06:45:04] repeat 0: airflow-celery w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+[06:46:08] repeat 1: airflow-local w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+[06:47:02] repeat 1: airflow-celery w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-worker  Started
+[06:48:13] repeat 1: rustflow w3_retry_timeout (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[06:48:35] repeat 2: airflow-celery w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+[06:49:38] repeat 2: rustflow w3_retry_timeout (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[06:49:59] repeat 2: airflow-local w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+[06:50:49] repeat 3: rustflow w3_retry_timeout (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[06:51:11] repeat 3: airflow-local w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+[06:52:01] repeat 3: airflow-celery w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-worker  Started
+[06:53:05] repeat 4: airflow-local w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+[06:54:00] repeat 4: airflow-celery w3_retry_timeout (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-worker  Started
+[06:55:03] repeat 4: rustflow w3_retry_timeout (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[06:55:25] results in /opt/rfbench/results/measured
+[06:55:26] repeat 0: rustflow w4_short_tasks_load (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[06:56:39] repeat 0: airflow-local w4_short_tasks_load (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[06:58:18] repeat 0: airflow-celery w4_short_tasks_load (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+[07:00:01] repeat 1: airflow-local w4_short_tasks_load (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[07:01:39] repeat 1: airflow-celery w4_short_tasks_load (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-scheduler  Started
+[07:03:22] repeat 1: rustflow w4_short_tasks_load (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[07:04:36] repeat 2: airflow-celery w4_short_tasks_load (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-redis  Created
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-worker  Started
+[07:06:19] repeat 2: rustflow w4_short_tasks_load (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[07:07:31] repeat 2: airflow-local w4_short_tasks_load (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[07:09:11] results in /opt/rfbench/results/measured
+[07:09:13] repeat 0: rustflow w5_cron_fleet (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[07:12:34] repeat 0: airflow-local w5_cron_fleet (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-dag-processor  Started
+[07:15:34] repeat 0: airflow-celery w5_cron_fleet (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+[07:18:35] repeat 1: airflow-local w5_cron_fleet (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+[07:21:34] repeat 1: airflow-celery w5_cron_fleet (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-apiserver  Started
+[07:24:35] repeat 1: rustflow w5_cron_fleet (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[07:27:33] repeat 2: airflow-celery w5_cron_fleet (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-worker  Started
+[07:30:35] repeat 2: rustflow w5_cron_fleet (parallel 32)
+ Network rfbench-rustflow_default  Creating
+ Network rfbench-rustflow_default  Created
+ Volume rfbench-rustflow_rfstate  Creating
+ Volume rfbench-rustflow_rfstate  Created
+ Container rfbench-rustflow  Creating
+ Container rfbench-rustflow  Created
+ Container rfbench-rustflow  Starting
+ Container rfbench-rustflow  Started
+[07:33:34] repeat 2: airflow-local w5_cron_fleet (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+[07:37:33] results in /opt/rfbench/results/measured
+[07:37:35] repeat 0: airflow-local w6_notify_branches (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+[07:39:21] repeat 0: airflow-celery w6_notify_branches (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-redis  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-apiserver  Started
+[07:41:23] repeat 1: airflow-celery w6_notify_branches (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-redis  Creating
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[07:43:25] repeat 1: airflow-local w6_notify_branches (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+[07:45:18] repeat 2: airflow-local w6_notify_branches (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-postgres  Starting
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+ Container rfbench-airflow-apiserver  Started
+[07:47:07] repeat 2: airflow-celery w6_notify_branches (parallel 32)
+ Network rfbench-airflow_default  Creating
+ Network rfbench-airflow_default  Created
+ Container rfbench-postgres  Creating
+ Container rfbench-redis  Creating
+ Container rfbench-redis  Created
+ Container rfbench-postgres  Created
+ Container rfbench-airflow-init  Creating
+ Container rfbench-airflow-init  Created
+ Container rfbench-airflow-apiserver  Creating
+ Container rfbench-airflow-dag-processor  Creating
+ Container rfbench-airflow-worker  Creating
+ Container rfbench-airflow-scheduler  Creating
+ Container rfbench-airflow-dag-processor  Created
+ Container rfbench-airflow-apiserver  Created
+ Container rfbench-airflow-scheduler  Created
+ Container rfbench-airflow-worker  Created
+ Container rfbench-redis  Starting
+ Container rfbench-postgres  Starting
+ Container rfbench-redis  Started
+ Container rfbench-postgres  Started
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Starting
+ Container rfbench-airflow-init  Started
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Waiting
+ Container rfbench-postgres  Waiting
+ Container rfbench-airflow-init  Waiting
+ Container rfbench-redis  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-postgres  Healthy
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-scheduler  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-apiserver  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-worker  Starting
+ Container rfbench-airflow-init  Exited
+ Container rfbench-airflow-dag-processor  Starting
+ Container rfbench-airflow-worker  Started
+ Container rfbench-airflow-apiserver  Started
+ Container rfbench-airflow-scheduler  Started
+ Container rfbench-airflow-dag-processor  Started
+[07:49:09] results in /opt/rfbench/results/measured

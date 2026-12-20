@@ -1,0 +1,12 @@
+{"engine": "airflow-local", "item": null, "pid": 55, "pipeline": "w6_notify", "result_hash": "5996986f72c08198", "task_id": "t01", "user_end_ns": 1797657591854962948, "user_start_ns": 1797657590854869996}
+{"engine": "airflow-local", "item": null, "pid": 57, "pipeline": "w6_notify", "result_hash": "59a19a6f72ca8c83", "task_id": "t02", "user_end_ns": 1797657593588004137, "user_start_ns": 1797657592587897001}
+{"engine": "airflow-local", "item": null, "pid": 59, "pipeline": "w6_notify", "result_hash": "599d9c6f72c6a712", "task_id": "t03", "user_end_ns": 1797657595677617388, "user_start_ns": 1797657594675471028}
+{"engine": "airflow-local", "item": null, "pid": 61, "pipeline": "w6_notify", "result_hash": "70ba21cd4a942b54", "task_id": "notify_success", "user_end_ns": 1797657596851318272, "user_start_ns": 1797657596751217639}
+{"engine": "airflow-local", "item": null, "pid": 63, "pipeline": "w6_notify", "result_hash": "5996986f72c08198", "task_id": "t01", "user_end_ns": 1797657599412870543, "user_start_ns": 1797657598412743462}
+{"engine": "airflow-local", "item": null, "pid": 65, "pipeline": "w6_notify", "result_hash": "59a19a6f72ca8c83", "task_id": "t02", "user_end_ns": 1797657601492295965, "user_start_ns": 1797657600492175747}
+{"engine": "airflow-local", "item": null, "pid": 67, "pipeline": "w6_notify", "result_hash": "599d9c6f72c6a712", "task_id": "t03", "user_end_ns": 1797657603564529413, "user_start_ns": 1797657602562775553}
+{"engine": "airflow-local", "item": null, "pid": 69, "pipeline": "w6_notify", "result_hash": "70ba21cd4a942b54", "task_id": "notify_success", "user_end_ns": 1797657604542214387, "user_start_ns": 1797657604442118371}
+{"engine": "airflow-local", "item": null, "pid": 71, "pipeline": "w6_notify", "result_hash": "5996986f72c08198", "task_id": "t01", "user_end_ns": 1797657607522296076, "user_start_ns": 1797657606522192749}
+{"engine": "airflow-local", "item": null, "pid": 73, "pipeline": "w6_notify", "result_hash": "59a19a6f72ca8c83", "task_id": "t02", "user_end_ns": 1797657609445986818, "user_start_ns": 1797657608445874176}
+{"engine": "airflow-local", "item": null, "pid": 75, "pipeline": "w6_notify", "result_hash": "599d9c6f72c6a712", "task_id": "t03", "user_end_ns": 1797657611525518480, "user_start_ns": 1797657610523951022}
+{"engine": "airflow-local", "item": null, "pid": 77, "pipeline": "w6_notify", "result_hash": "70ba21cd4a942b54", "task_id": "notify_success", "user_end_ns": 1797657612708720521, "user_start_ns": 1797657612608609608}

@@ -1,0 +1,11 @@
+{
+  "engine": "airflow",
+  "workload": "w2_fanout_mapped",
+  "pipelines": [
+    "w2_mapped_d1s_c16"
+  ],
+  "kind": "serial",
+  "repeat": 0,
+  "start_ms": 1797661966662,
+  "end_ms": 1797662023523
+}

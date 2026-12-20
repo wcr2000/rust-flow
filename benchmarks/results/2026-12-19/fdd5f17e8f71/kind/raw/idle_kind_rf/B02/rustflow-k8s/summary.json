@@ -1,0 +1,115 @@
+{
+  "engine": "rustflow-k8s",
+  "profile": "kind",
+  "cold_requested": 3,
+  "warm_requested": 3,
+  "state_checks": {
+    "before": {
+      "workflows": []
+    },
+    "after": {
+      "workflows": []
+    }
+  },
+  "warm_rows": [
+    {
+      "repeat": 0,
+      "ok": true,
+      "ready": true,
+      "state_same": true,
+      "elapsed_ms": 752.03,
+      "detail": "ok",
+      "error": "",
+      "ts_ms": 1797704164304,
+      "state_before": {
+        "workflows": []
+      },
+      "state_after": {
+        "workflows": []
+      }
+    },
+    {
+      "repeat": 1,
+      "ok": true,
+      "ready": true,
+      "state_same": true,
+      "elapsed_ms": 751.64,
+      "detail": "ok",
+      "error": "",
+      "ts_ms": 1797704165106,
+      "state_before": {
+        "workflows": []
+      },
+      "state_after": {
+        "workflows": []
+      }
+    },
+    {
+      "repeat": 2,
+      "ok": true,
+      "ready": true,
+      "state_same": true,
+      "elapsed_ms": 751.83,
+      "detail": "ok",
+      "error": "",
+      "ts_ms": 1797704165908,
+      "state_before": {
+        "workflows": []
+      },
+      "state_after": {
+        "workflows": []
+      }
+    }
+  ],
+  "cold_rows": [
+    {
+      "repeat": 0,
+      "ok": true,
+      "elapsed_ms": 2705.72,
+      "ready_wait_ms": 570.9,
+      "detail": "ok",
+      "error": "",
+      "ts_ms": 1797704122386
+    },
+    {
+      "repeat": 1,
+      "ok": true,
+      "elapsed_ms": 2555.56,
+      "ready_wait_ms": 555.76,
+      "detail": "ok",
+      "error": "",
+      "ts_ms": 1797704135381
+    },
+    {
+      "repeat": 2,
+      "ok": true,
+      "elapsed_ms": 2580.06,
+      "ready_wait_ms": 574.86,
+      "detail": "ok",
+      "error": "",
+      "ts_ms": 1797704148428
+    }
+  ],
+  "cold_elapsed_ms": {
+    "n": 3,
+    "p50": 2580.06,
+    "p95": 2705.72,
+    "min": 2555.56,
+    "max": 2705.72
+  },
+  "cold_ok": 3,
+  "warm_elapsed_ms": {
+    "n": 3,
+    "p50": 751.83,
+    "p95": 752.03,
+    "min": 751.64,
+    "max": 752.03
+  },
+  "warm_ok": 3,
+  "correctness": {
+    "cold_all_ready": true,
+    "warm_configured": true,
+    "warm_all_ready_same_state": true,
+    "pass": true
+  }
+}

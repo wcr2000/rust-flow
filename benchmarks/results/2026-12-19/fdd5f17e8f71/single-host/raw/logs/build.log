@@ -1,0 +1,155 @@
+=== build rustflow 2026-12-19T04:43:32Z ===
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  50.54MB
+Step 1/13 : ARG RUST_IMAGE=rust:1.97-bookworm
+Step 2/13 : ARG RUNTIME_IMAGE=debian:bookworm-slim
+Step 3/13 : FROM ${RUST_IMAGE} AS build
+ ---> 0e2bcaef56d0
+Step 4/13 : WORKDIR /src
+ ---> Using cache
+ ---> fc9156e05081
+Step 5/13 : COPY . .
+ ---> Using cache
+ ---> 41ab3069cf2d
+Step 6/13 : RUN cargo build --release --locked -p rustflow-cli && strip target/release/rustflow  && cargo build --release --locked --manifest-path benchmarks/payload/Cargo.toml
+ ---> Running in 84d6655a6de1
+[91minfo: syncing channel updates for 1.97.0-x86_64-unknown-linux-gnu
+[0m[91minfo: latest update on 2026-07-09 for version 1.97.0 (2d8144b78 2026-07-07)
+info: downloading 5 components
+[0m[91m    Updating crates.io index
+[0m[91m Downloading crates ...
+[0m[91m  Downloaded cfg-if v1.0.5
+[0m[91m  Downloaded cfg_aliases v0.2.2
+[0m[91m  Downloaded arraydeque v0.5.1
+[0m[91m  Downloaded bitflags v2.13.2
+[0m[91m  Downloaded fallible-streaming-iterator v0.1.9
+[0m[91m  Downloaded fallible-iterator v0.3.0
+[0m[91m  Downloaded foldhash v0.2.0
+[0m[91m  Downloaded hashlink v0.12.3
+[0m[91m  Downloaded find-msvc-tools v0.1.18
+[0m[91m  Downloaded shlex v2.0.1
+[0m[91m  Downloaded pkg-config v0.3.34
+[0m[91m  Downloaded cc v1.15.0
+[0m[91m  Downloaded smallvec v1.16.6
+[0m[91m  Downloaded yaml-rust2 v0.13.2
+[0m[91m  Downloaded hashbrown v0.17.2
+[0m[91m  Downloaded rusqlite v0.44.0
+[0m[91m  Downloaded vcpkg v0.2.15
+[0m[91m  Downloaded nix v0.32.0
+[0m[91m  Downloaded libc v0.2.191
+[0m[91m  Downloaded libsqlite3-sys v0.41.0
+[0m[91m   Compiling find-msvc-tools v0.1.18
+   Compiling shlex v2.0.1
+[0m[91m   Compiling pkg-config v0.3.34
+[0m[91m   Compiling vcpkg v0.2.15
+[0m[91m   Compiling foldhash v0.2.0
+[0m[91m   Compiling libc v0.2.191
+[0m[91m   Compiling bitflags v2.13.2
+[0m[91m   Compiling cfg_aliases v0.2.2
+[0m[91m   Compiling fallible-streaming-iterator v0.1.9
+[0m[91m   Compiling cfg-if v1.0.5
+[0m[91m   Compiling smallvec v1.16.6
+[0m[91m   Compiling fallible-iterator v0.3.0
+[0m[91m   Compiling arraydeque v0.5.1
+[0m[91m   Compiling rustflow-core v0.0.0 (/src/crates/rustflow-core)
+[0m[91m   Compiling rustflow-observability v0.0.0 (/src/crates/rustflow-observability)
+[0m[91m   Compiling[0m[91m nix v0.32.0
+[0m[91m   Compiling hashbrown v0.17.2
+[0m[91m   Compiling[0m[91m cc v1.15.0
+[0m[91m   Compiling hashlink v0.12.3
+[0m[91m   Compiling yaml-rust2 v0.13.2
+[0m[91m   Compiling libsqlite3-sys v0.41.0
+[0m[91m   Compiling rustflow-dag v0.0.0 (/src/crates/rustflow-dag)
+[0m[91m   Compiling rustflow-executor v0.0.0 (/src/crates/rustflow-executor)
+[0m[91m   Compiling rusqlite v0.44.0
+[0m[91m   Compiling rustflow-storage v0.0.0 (/src/crates/rustflow-storage)
+[0m[91m   Compiling rustflow-scheduler v0.0.0 (/src/crates/rustflow-scheduler)
+[0m[91m   Compiling rustflow-api v0.0.0 (/src/crates/rustflow-api)
+[0m[91m   Compiling rustflow-cli v0.0.0 (/src/crates/rustflow-cli)
+[0m[91m    Finished `release` profile [optimized] target(s) in 42.76s
+[0m[91m   Compiling rf-bench-payload v0.1.0 (/src/benchmarks/payload)
+[0m[91m    Finished `release` profile [optimized] target(s) in 0.30s
+[0m ---> Removed intermediate container 84d6655a6de1
+ ---> 353a5a52bf2c
+Step 7/13 : FROM ${RUNTIME_IMAGE}
+ ---> 8fc23199a669
+Step 8/13 : COPY --from=build /src/target/release/rustflow /usr/local/bin/rustflow
+ ---> 5a06c0ab6889
+Step 9/13 : COPY --from=build /src/benchmarks/payload/target/release/rf-bench-payload /usr/local/bin/rf-bench-payload
+ ---> 744ec945c103
+Step 10/13 : RUN useradd --create-home --uid 50000 rustflow && mkdir -p /state /pipelines /bench/sink  && chown rustflow /state /pipelines /bench/sink
+ ---> Running in 0c04faf322de
+ ---> Removed intermediate container 0c04faf322de
+ ---> 642bccd03d91
+Step 11/13 : USER rustflow
+ ---> Running in cb4d89370834
+ ---> Removed intermediate container cb4d89370834
+ ---> dfb8c21b8b41
+Step 12/13 : ENV RUSTFLOW_HOME=/state
+ ---> Running in 407b4c47bdf3
+ ---> Removed intermediate container 407b4c47bdf3
+ ---> a33e3a361691
+Step 13/13 : ENTRYPOINT ["/usr/local/bin/rustflow"]
+ ---> Running in 7a3d25195a32
+ ---> Removed intermediate container 7a3d25195a32
+ ---> a179225e75d1
+Successfully built a179225e75d1
+Successfully tagged rustflow-bench/rustflow:dev
+RUSTFLOW_BUILD_RC=0
+=== build airflow 2026-12-19T04:45:00Z ===
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon  50.54MB
+Step 1/14 : ARG RUST_IMAGE=rust:1.97-bookworm
+Step 2/14 : ARG AIRFLOW_IMAGE=apache/airflow:3.1.7-python3.12
+Step 3/14 : FROM ${RUST_IMAGE} AS payload
+ ---> 0e2bcaef56d0
+Step 4/14 : WORKDIR /src
+ ---> Using cache
+ ---> fc9156e05081
+Step 5/14 : COPY benchmarks/payload/ /src/
+ ---> cd28d62ff4cb
+Step 6/14 : COPY rust-toolchain.toml /src/rust-toolchain.toml
+ ---> eca36ee41413
+Step 7/14 : RUN cargo build --release --locked
+ ---> Running in 0c1473e38e8d
+[91minfo: syncing channel updates for 1.97.0-x86_64-unknown-linux-gnu
+[0m[91minfo: latest update on 2026-07-09 for version 1.97.0 (2d8144b78 2026-07-07)
+info: downloading 5 components
+[0m[91m   Compiling rf-bench-payload v0.1.0 (/src)
+[0m[91m    Finished `release` profile [optimized] target(s) in 0.31s
+[0m ---> Removed intermediate container 0c1473e38e8d
+ ---> 9cc8ff2c3e11
+Step 8/14 : FROM ${AIRFLOW_IMAGE}
+ ---> 6f90d5884673
+Step 9/14 : COPY --from=payload /src/target/release/rf-bench-payload /opt/bench/bin/rf-bench-payload
+ ---> fc8f3a2003e1
+Step 10/14 : COPY --chown=airflow:root benchmarks/payload/bench_spec.py /opt/bench/harness/bench_spec.py
+ ---> e4166dd53441
+Step 11/14 : COPY --chown=airflow:root benchmarks/config/workloads.json /opt/bench/config/workloads.json
+ ---> d8048c0a6470
+Step 12/14 : COPY --chown=airflow:root benchmarks/fixtures/airflow/dags/ /opt/airflow/dags/
+ ---> fc4585319c89
+Step 13/14 : COPY --chown=airflow:root benchmarks/config/airflow/sam-passwords.json /opt/airflow/bench-sam-passwords.json
+ ---> 5cc163c8e7bb
+Step 14/14 : ENV PYTHONPATH=/opt/bench/harness     BENCH_WORKLOADS_FILE=/opt/bench/config/workloads.json     BENCH_PAYLOAD_BIN=/opt/bench/bin/rf-bench-payload     BENCH_SINK=/bench/sink     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS=admin:admin     AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE=/opt/airflow/bench-sam-passwords.json
+ ---> Running in 56b51aad5357
+ ---> Removed intermediate container 56b51aad5357
+ ---> 1470b3a3e8f2
+Successfully built 1470b3a3e8f2
+Successfully tagged rustflow-bench/airflow:3.1.7
+AIRFLOW_BUILD_RC=0
+=== done 2026-12-19T04:46:21Z ===
+rustflow-bench/airflow:3.1.7 1470b3a3e8f2 3.02GB
+rustflow-bench/rustflow:dev a179225e75d1 120MB
+debian:bookworm-slim 8fc23199a669 116MB
+postgres:17 6525076e7f52 706MB
+redis:7.4 6b645a37f49b 170MB
+rust:1.97-bookworm 0e2bcaef56d0 2.22GB
+hello-world:latest 8c1bdbe92e92 25.9kB
+apache/airflow:3.1.7-python3.12 6f90d5884673 3.02GB

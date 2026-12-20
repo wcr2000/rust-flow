@@ -1,0 +1,61 @@
+[17:21:06] workdir /tmp/rfbench-idle-r0mk0dv2
+[17:21:06] kind: creating cluster
+[17:21:43] kind: loading images
+[17:22:52] airflow-k8s: down
+[17:22:52] airflow-k8s: launch
+[17:24:26] B01 airflow-k8s: ready in 792 ms; warmup 30.0s
+[17:34:56] B01 airflow-k8s: done samples=40 core=1021.0 total=1073.0 pass=True
+[17:34:56] airflow-k8s: down
+[17:35:28] B02 airflow-k8s: cold starts x3
+[17:35:28] airflow-k8s: down
+[17:35:28] airflow-k8s: launch
+[17:36:43] B02 airflow-k8s: cold 1/3 ok=True 74554 ms (ok)
+[17:36:43] airflow-k8s: down
+[17:37:15] airflow-k8s: down
+[17:37:15] airflow-k8s: launch
+[17:38:30] B02 airflow-k8s: cold 2/3 ok=True 75094 ms (ok)
+[17:38:30] airflow-k8s: down
+[17:39:02] airflow-k8s: down
+[17:39:02] airflow-k8s: launch
+[17:40:16] B02 airflow-k8s: cold 3/3 ok=True 74086 ms (ok)
+[17:40:16] airflow-k8s: down
+[17:40:48] airflow-k8s: launch
+[17:42:06] B02 airflow-k8s: warm restarts x3
+[17:42:06] airflow-k8s: warm restart
+[17:42:06] B02 airflow-k8s: warm 1/3 ok=True same=True 722 ms
+[17:42:06] airflow-k8s: warm restart
+[17:42:06] B02 airflow-k8s: warm 2/3 ok=False same=False 156 ms
+[17:42:06] airflow-k8s: warm restart
+[17:42:07] B02 airflow-k8s: warm 3/3 ok=True same=True 735 ms
+[17:42:07] B02 airflow-k8s: cold ok=3/3 p50=74554.14 ms; warm ok=2/3 p50=722.12 ms
+[17:42:07] airflow-k8s: down
+[17:42:39] airflow-multi: down
+[17:42:40] airflow-multi: launch
+[17:43:55] B01 airflow-multi: ready in 806 ms; warmup 30.0s
+[17:54:25] B01 airflow-multi: done samples=40 core=1231.0 total=1282.0 pass=True
+[17:54:25] airflow-multi: down
+[17:54:57] B02 airflow-multi: cold starts x3
+[17:54:57] airflow-multi: down
+[17:54:58] airflow-multi: launch
+[17:56:12] B02 airflow-multi: cold 1/3 ok=True 74639 ms (ok)
+[17:56:12] airflow-multi: down
+[17:56:39] airflow-multi: down
+[17:56:40] airflow-multi: launch
+[17:57:55] B02 airflow-multi: cold 2/3 ok=True 75078 ms (ok)
+[17:57:55] airflow-multi: down
+[17:58:27] airflow-multi: down
+[17:58:27] airflow-multi: launch
+[17:59:44] B02 airflow-multi: cold 3/3 ok=True 77001 ms (ok)
+[17:59:44] airflow-multi: down
+[18:00:16] airflow-multi: launch
+[18:01:46] B02 airflow-multi: warm restarts x3
+[18:01:46] airflow-multi: warm restart
+[18:01:47] B02 airflow-multi: warm 1/3 ok=False same=False 178 ms
+[18:01:47] airflow-multi: warm restart
+[18:01:47] B02 airflow-multi: warm 2/3 ok=False same=False 161 ms
+[18:01:47] airflow-multi: warm restart
+[18:01:47] B02 airflow-multi: warm 3/3 ok=False same=False 154 ms
+[18:01:47] B02 airflow-multi: cold ok=3/3 p50=75078.04 ms; warm ok=0/3 p50=None ms
+[18:01:47] airflow-multi: down
+[18:02:19] kind: deleting cluster
+IDLE-KIND-AF-RC=0

@@ -1,0 +1,11 @@
+{
+  "engine": "rustflow",
+  "workload": "w1_sequential",
+  "pipelines": [
+    "w1_seq_d100ms"
+  ],
+  "kind": "serial",
+  "repeat": 0,
+  "start_ms": 1797688164933,
+  "end_ms": 1797688170294
+}

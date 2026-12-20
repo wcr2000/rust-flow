@@ -1,0 +1,182 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w2_fanout_static",
+    "pipelines": [
+      "w2_static_d1s_c16"
+    ],
+    "kind": "serial",
+    "repeat": 0,
+    "start_ms": 1797657709565,
+    "end_ms": 1797657739174
+  },
+  "runs_triggered": 1,
+  "runs_seen": 1,
+  "run_states": {
+    "success": 1
+  },
+  "attempts": 102,
+  "effects": 102,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 1,
+      "p50": 11862,
+      "p95": 11862,
+      "p99": 11862,
+      "min": 11862,
+      "max": 11862
+    },
+    "first_user_ms": {
+      "n": 1,
+      "p50": 13421.9794921875,
+      "p95": 13421.9794921875,
+      "p99": 13421.9794921875,
+      "min": 13421.9794921875,
+      "max": 13421.9794921875
+    },
+    "dispatch_ms": {
+      "n": 102,
+      "p50": 5295,
+      "p95": 10084,
+      "p99": 10403,
+      "min": 25,
+      "max": 10403
+    },
+    "handoff_ms": {
+      "n": 101,
+      "p50": 5409,
+      "p95": 10196,
+      "p99": 10520,
+      "min": 216,
+      "max": 10520
+    },
+    "handoff_user_ms": {
+      "n": 101,
+      "p50": 5703.955078125,
+      "p95": 10635.181396484375,
+      "p99": 10801.455810546875,
+      "min": 684.548828125,
+      "max": 10805.091064453125
+    },
+    "overhead_ms": {
+      "n": 1,
+      "p50": 26301.0,
+      "p95": 26301.0,
+      "p99": 26301.0,
+      "min": 26301.0,
+      "max": 26301.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 29,
+        "mem_mib": {
+          "n": 29,
+          "p50": 105.66015625,
+          "p95": 139.00390625,
+          "p99": 139.01953125,
+          "min": 84.140625,
+          "max": 139.01953125
+        },
+        "cpu_seconds": 3.935728
+      },
+      "redis": {
+        "samples": 29,
+        "mem_mib": {
+          "n": 29,
+          "p50": 4.09375,
+          "p95": 4.43359375,
+          "p99": 4.69140625,
+          "min": 3.4609375,
+          "max": 4.69140625
+        },
+        "cpu_seconds": 0.413483
+      },
+      "api-server": {
+        "samples": 29,
+        "mem_mib": {
+          "n": 29,
+          "p50": 257.3671875,
+          "p95": 269.69921875,
+          "p99": 269.8515625,
+          "min": 230.03515625,
+          "max": 269.8515625
+        },
+        "cpu_seconds": 6.476917
+      },
+      "scheduler": {
+        "samples": 29,
+        "mem_mib": {
+          "n": 29,
+          "p50": 206.58984375,
+          "p95": 289.75390625,
+          "p99": 333.484375,
+          "min": 161.10546875,
+          "max": 333.484375
+        },
+        "cpu_seconds": 7.206542999999998
+      },
+      "dag-processor": {
+        "samples": 29,
+        "mem_mib": {
+          "n": 29,
+          "p50": 188.6484375,
+          "p95": 190.2578125,
+          "p99": 190.26171875,
+          "min": 188.6328125,
+          "max": 190.26171875
+        },
+        "cpu_seconds": 0.7946139999999993
+      },
+      "worker": {
+        "samples": 29,
+        "mem_mib": {
+          "n": 29,
+          "p50": 3849.0078125,
+          "p95": 4540.8125,
+          "p99": 4547.8203125,
+          "min": 161.7578125,
+          "max": 4547.8203125
+        },
+        "cpu_seconds": 48.360394
+      }
+    },
+    "total_mem_mib": {
+      "n": 29,
+      "p50": 4738.6015625,
+      "p95": 5343.23046875,
+      "p99": 5353.3671875,
+      "min": 829.37890625,
+      "max": 5353.3671875
+    },
+    "total_peak_mib": 5353.3671875,
+    "total_cpu_seconds": 67.187679
+  }
+}

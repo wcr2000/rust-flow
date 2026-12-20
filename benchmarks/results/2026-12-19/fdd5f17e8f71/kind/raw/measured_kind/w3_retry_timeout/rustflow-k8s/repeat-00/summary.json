@@ -1,0 +1,109 @@
+{
+  "window": {
+    "engine": "rustflow",
+    "workload": "w3_retry_timeout",
+    "pipelines": [
+      "w3_retry_timeout"
+    ],
+    "kind": "serial",
+    "repeat": 0,
+    "start_ms": 1797690124999,
+    "end_ms": 1797690133520
+  },
+  "runs_triggered": 1,
+  "runs_seen": 1,
+  "run_states": {
+    "failed": 1
+  },
+  "attempts": 4,
+  "effects": 2,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 1,
+      "p50": 46,
+      "p95": 46,
+      "p99": 46,
+      "min": 46,
+      "max": 46
+    },
+    "first_user_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "dispatch_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "handoff_ms": {
+      "n": 1,
+      "p50": 0,
+      "p95": 0,
+      "p99": 0,
+      "min": 0,
+      "max": 0
+    },
+    "handoff_user_ms": {
+      "n": 1,
+      "p50": 208.223388671875,
+      "p95": 208.223388671875,
+      "p99": 208.223388671875,
+      "min": 208.223388671875,
+      "max": 208.223388671875
+    },
+    "overhead_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "retry_gap_ms": {
+      "n": 1,
+      "p50": 5417,
+      "p95": 5417,
+      "p99": 5417,
+      "min": 5417,
+      "max": 5417
+    },
+    "timeout_ms": {
+      "n": 1,
+      "p50": 2217,
+      "p95": 2217,
+      "p99": 2217,
+      "min": 2217,
+      "max": 2217
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 2,
+    "failures_expected_by_design": true
+  },
+  "resources": {
+    "components": {},
+    "total_mem_mib": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "total_peak_mib": null,
+    "total_cpu_seconds": null
+  }
+}

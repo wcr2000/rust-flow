@@ -1,0 +1,40 @@
+{
+  "engine": "airflow-k8s",
+  "profile": "kind",
+  "idle_seconds": 600.0,
+  "interval_s": 15.0,
+  "startup_ms": 93798.27,
+  "startup_ready_ms": 792.1,
+  "startup_detail": "ok",
+  "health_detail": "ok",
+  "samples": 40,
+  "core_rss_mib": {
+    "n": 40,
+    "p50": 1021.0,
+    "p95": 1231.0,
+    "min": 1016.0,
+    "max": 1232.0
+  },
+  "total_mem_mib": {
+    "n": 40,
+    "p50": 1073.0,
+    "p95": 1283.0,
+    "min": 1067.0,
+    "max": 1284.0
+  },
+  "health_checks": {
+    "checked": 9,
+    "ok": 9,
+    "last": "ok"
+  },
+  "last_components": {
+    "api-server": 296.0,
+    "dag-processor": 344.0,
+    "postgresql": 52.0,
+    "scheduler": 382.0
+  },
+  "correctness": {
+    "pass": true,
+    "reason": "healthy during idle"
+  }
+}

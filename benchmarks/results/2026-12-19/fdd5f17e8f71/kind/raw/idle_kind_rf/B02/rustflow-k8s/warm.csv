@@ -1,0 +1,4 @@
+repeat,ok,ready,state_same,elapsed_ms,detail,error,ts_ms
+0,True,True,True,752.03,ok,,1797704164304
+1,True,True,True,751.64,ok,,1797704165106
+2,True,True,True,751.83,ok,,1797704165908

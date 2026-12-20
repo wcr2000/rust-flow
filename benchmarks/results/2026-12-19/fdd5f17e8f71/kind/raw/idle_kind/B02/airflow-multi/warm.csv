@@ -1,0 +1,12 @@
+repeat,ok,ready,state_same,elapsed_ms,detail,error,ts_ms
+0,False,False,False,177.95,restart error,"cmd failed (1): kubectl -n airflow rollout restart deploy/airflow-api-server deploy/airflow-scheduler deploy/airflow-dag-processor
+Error from server (NotFound): deployments.apps ""airflow-scheduler"" not found
+",1797703307081
+1,False,False,False,160.9,restart error,"cmd failed (1): kubectl -n airflow rollout restart deploy/airflow-api-server deploy/airflow-scheduler deploy/airflow-dag-processor
+Error from server (NotFound): deployments.apps ""airflow-scheduler"" not found
+failed to create patch for airflow-api-server: if restart has already been triggered within the past second, please wait before attempting to trigger another
+failed to create patch for airflow-dag-processor: if restart has already been triggered within the past second, please wait before att",1797703307242
+2,False,False,False,154.17,restart error,"cmd failed (1): kubectl -n airflow rollout restart deploy/airflow-api-server deploy/airflow-scheduler deploy/airflow-dag-processor
+Error from server (NotFound): deployments.apps ""airflow-scheduler"" not found
+failed to create patch for airflow-api-server: if restart has already been triggered within the past second, please wait before attempting to trigger another
+failed to create patch for airflow-dag-processor: if restart has already been triggered within the past second, please wait before att",1797703307396

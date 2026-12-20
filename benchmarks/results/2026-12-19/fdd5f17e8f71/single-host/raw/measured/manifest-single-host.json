@@ -1,0 +1,35 @@
+{
+  "profile": "single-host",
+  "collected_utc": "2026-12-19T07:37:34Z",
+  "host": {
+    "kernel": "6.6.87.2-microsoft-standard-WSL2",
+    "os": "Ubuntu 24.04 LTS",
+    "cpu_model": "AMD Ryzen 7 5800X 8-Core Processor",
+    "cpus_online": 16,
+    "mem_total": "12247220 kB",
+    "cpu_governor": "cat: /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor: No such file or directory",
+    "cgroup": "cgroup2fs",
+    "fs_of_tmp": "Filesystem     Type  1K-blocks     Used Available Use% Mounted on\n/dev/sdf       ext4 1055762868 11474420 990584976   2% /"
+  },
+  "tools": {
+    "docker": "29.1.3",
+    "compose": "2.40.3+ds1-0ubuntu1~24.04.1",
+    "kind": "kind v0.30.0 go1.24.6 linux/amd64",
+    "kubectl": "Client Version: v1.34.1\nKustomize Version: v5.7.1",
+    "helm": "v3.19.0+g3d8990f",
+    "python3": "3.12.3"
+  },
+  "repo": {
+    "commit": "fdd5f17e8f712f89411e46abf2d4690328b99413",
+    "dirty": true,
+    "cargo_lock_sha256": "6bf7bc4cd4a7fbb16ccbc21557ef9c14d8fde42451ec483ef710ee4954cd09be  /opt/rfbench/rustflow/Cargo.lock",
+    "workloads_sha256": "5119c69e82c2f50b1dcb50a27f5764423e4c2d2b813648c62aee18cdf0978ce4  /opt/rfbench/rustflow/benchmarks/config/workloads.json"
+  },
+  "images": {
+    "rustflow": "sha256:a179225e75d1840ac439de6455513b2a15ce2ec134d8103d6d5420c50e4e5407",
+    "airflow": "sha256:1470b3a3e8f2a9dbe461b5f28e07d857bfe5721e2473d8301af7016a61049f70",
+    "postgres": "sha256:6525076e7f52379c00944325cbe0c01d649cc01a505e24d9873b2a5199cadb30",
+    "redis": "sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738"
+  },
+  "airflow_chart_version": null
+}

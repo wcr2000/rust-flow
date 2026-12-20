@@ -1,0 +1,33 @@
+[18:02:38] workdir /tmp/rfbench-idle-4qymcol4
+[18:02:38] kind: creating cluster
+[18:03:20] kind: loading images
+[18:04:36] rustflow-k8s: down
+[18:04:36] rustflow-k8s: launch
+[18:04:39] B01 rustflow-k8s: ready in 579 ms; warmup 30.0s
+[18:15:09] B01 rustflow-k8s: done samples=40 core=None total=1.0 pass=True
+[18:15:09] rustflow-k8s: down
+[18:15:19] B02 rustflow-k8s: cold starts x3
+[18:15:19] rustflow-k8s: down
+[18:15:19] rustflow-k8s: launch
+[18:15:22] B02 rustflow-k8s: cold 1/3 ok=True 2706 ms (ok)
+[18:15:22] rustflow-k8s: down
+[18:15:32] rustflow-k8s: down
+[18:15:32] rustflow-k8s: launch
+[18:15:35] B02 rustflow-k8s: cold 2/3 ok=True 2556 ms (ok)
+[18:15:35] rustflow-k8s: down
+[18:15:45] rustflow-k8s: down
+[18:15:45] rustflow-k8s: launch
+[18:15:48] B02 rustflow-k8s: cold 3/3 ok=True 2580 ms (ok)
+[18:15:48] rustflow-k8s: down
+[18:15:58] rustflow-k8s: launch
+[18:16:03] B02 rustflow-k8s: warm restarts x3
+[18:16:03] rustflow-k8s: warm restart
+[18:16:04] B02 rustflow-k8s: warm 1/3 ok=True same=True 752 ms
+[18:16:04] rustflow-k8s: warm restart
+[18:16:05] B02 rustflow-k8s: warm 2/3 ok=True same=True 752 ms
+[18:16:05] rustflow-k8s: warm restart
+[18:16:05] B02 rustflow-k8s: warm 3/3 ok=True same=True 752 ms
+[18:16:05] B02 rustflow-k8s: cold ok=3/3 p50=2580.06 ms; warm ok=3/3 p50=751.83 ms
+[18:16:05] rustflow-k8s: down
+[18:16:16] kind: deleting cluster
+IDLE-KIND-RF-RC=0
