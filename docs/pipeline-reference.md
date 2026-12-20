@@ -132,6 +132,8 @@ rejects dependency cycles and tasks that depend on themselves (RF-002).
 | `schedule` | string | no | none (manual runs only) | cron syntax below | when to start runs | RF-006 |
 | `timezone` | string | no | `UTC` | IANA name; only with `schedule` | zone the cron fields are read in | RF-006 |
 | `catchup` | boolean | no | `false` | only with `schedule` | run every missed interval, not only the latest | RF-006 |
+| `run_immediately` | boolean | no | `false` | only with `schedule` | also create the interval containing registration at once | RF-102 |
+| `start_date` | string | no | none (registration) | `YYYY-MM-DD` or an RFC 3339 timestamp with `Z` or an offset; only with `schedule` | earliest instant a data interval may start at | RF-102 |
 | `max_active_runs` | integer | no | no limit | 1–1000 | most runs of this pipeline `running` or `needs_review` at once | RF-115 |
 | `defaults` | mapping | no | none | keys below | task settings for every task that does not set them | RF-115 |
 | `params` | mapping | no | none | at most 64 entries | run parameters, by name | RF-119 (in RF-111 spec) |
