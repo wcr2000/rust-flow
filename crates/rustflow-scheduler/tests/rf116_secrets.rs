@@ -321,7 +321,7 @@ fn provider_failures_name_the_reference_and_never_a_value() {
 #[test]
 fn command_provider_runs_the_helper_with_the_name_as_its_only_argument() {
     let d = TempDir::new("rf116-helper");
-    let helper = d.script("helper.sh", "printf 'argc=%s arg=%s\\n\\n' \"$#\" \"$1\"");
+    let helper = d.script("helper.sh", "printf 'argc=%s arg=%s\n\n' \"$#\" \"$1\"");
     let cfg = SecretConfig {
         command: Some(helper),
         command_timeout: Duration::from_secs(10),
@@ -333,13 +333,14 @@ fn command_provider_runs_the_helper_with_the_name_as_its_only_argument() {
     assert_eq!(resolved.value, "argc=1 arg=prod/db.password-1_x");
     assert_eq!(resolved.redact, vec![resolved.value.clone()]);
 
-    // The helper reads a secret the env provider also knows; a field picks
-    // one member of what the helper printed.
-    d.script(
-        "json.sh",
-        "printf '{\"password\": \"cli-secret-value\"}\\n'",
-    );
-    let fielded = cfg
+    // A field picks one member of the JSON object the helper printed.
+    let json_helper = d.script("json.sh", "printf '{\"password\": \"cli-secret-value\"}\n'");
+    let json_cfg = SecretConfig {
+        command: Some(json_helper),
+        command_timeout: Duration::from_secs(10),
+        ..SecretConfig::default()
+    };
+    let fielded = json_cfg
         .resolve(&reference("command", "anything", Some("password")), lookup)
         .unwrap();
     assert_eq!(fielded.value, "cli-secret-value");
