@@ -153,6 +153,14 @@ p50 **710.69 ms**, warm p50 **957.25 ms** (stop 651.28 ms + start-to-ready 305.6
 criterion 4's start-to-ready is under 1 s on both readings. See
 [results/2026-12-20/efec0c2/README.md](results/2026-12-20/efec0c2/README.md).
 
+Closes bug 9 on 2026-12-20 (`17ed61a`): the harness finishes one seed run before the warm restarts
+and the warm gate fails unless a seeded run survives the restart, and RF-K state is now a PVC on kind.
+Single-host B02, 10 cold + 10 warm: rustflow cold p50 **731.06 ms**, warm p50 **907.94 ms** (stop
+607.57 ms + start-to-ready 289.80 ms), 10/10 both; airflow-local 25.62 s cold / 9.96 s warm;
+airflow-celery 25.98 s / 11.87 s — all 10/10, seeded run retained every time. RF-K on kind (2 cold +
+3 warm, reduced): 6.29 s cold, 1.89 s warm, seeded run retained across all 3 rollout restarts. See
+[results/2026-12-20/17ed61a/README.md](results/2026-12-20/17ed61a/README.md).
+
 | Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |
 |---|---|---|---|---|---|---|
 | w1 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 | 1/1 |

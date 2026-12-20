@@ -1,0 +1,11 @@
+repeat,ok,ready,state_same,elapsed_ms,stop_ms,start_to_ready_ms,detail,error,ts_ms
+0,True,True,True,13920.4,,,ok,,1797785576513
+1,True,True,True,12118.76,,,ok,,1797785588694
+2,True,True,True,11886.81,,,ok,,1797785600644
+3,True,True,True,11685.93,,,ok,,1797785612400
+4,True,True,True,11814.07,,,ok,,1797785624278
+5,True,True,True,11878.19,,,ok,,1797785636221
+6,True,True,True,11874.57,,,ok,,1797785648175
+7,True,True,True,11525.43,,,ok,,1797785659768
+8,True,True,True,12697.48,,,ok,,1797785672565
+9,True,True,True,11363.01,,,ok,,1797785684005
