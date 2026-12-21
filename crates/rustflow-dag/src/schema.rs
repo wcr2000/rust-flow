@@ -484,20 +484,9 @@ pub fn is_pool_name(s: &str) -> bool {
 pub const MAX_PRODUCES: usize = 16;
 /// Most datasets one pipeline may wait for (RF-121).
 pub const MAX_TRIGGER_DATASETS: usize = 32;
-/// Longest dataset name (RF-121).
-pub const MAX_DATASET_NAME_LEN: usize = 200;
-
-/// Whether `s` is a valid dataset name (RF-121): 1 to 200 characters of
-/// `[A-Za-z0-9_.:/-]`, starting with a letter, digit or `_`.
-pub fn is_dataset_name(s: &str) -> bool {
-    let mut chars = s.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    s.len() <= MAX_DATASET_NAME_LEN
-        && (first.is_ascii_alphanumeric() || first == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
-}
+// The dataset-name rule lives in `rustflow-core` so the store, the API and
+// the CLI share it with the schema (RF-121, ADR-017).
+pub use rustflow_core::{MAX_DATASET_NAME_LEN, is_dataset_name};
 
 /// When a dataset-triggered pipeline starts (RF-121).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

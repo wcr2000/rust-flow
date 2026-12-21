@@ -1,0 +1,52 @@
+id: RF-121
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-121-dataset-triggers.md
+    - specs/RF-007-cli-and-api.md
+    - docs/adr/ADR-017-external-dataset-events.md
+    - issue #33 (RustFlow dataset-triggered runs)
+    - issue #34 (RustFlow P1 pilot track)
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: specification_based
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements in issue #33
+derived_code: none
+destination_paths:
+  - specs/RF-121-dataset-triggers.md
+  - specs/RF-007-cli-and-api.md
+  - docs/adr/ADR-017-external-dataset-events.md
+  - docs/operations.md
+  - CHANGELOG.md
+  - README.md
+  - crates/rustflow-core/src/lib.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-storage/src/datasets.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/migrations.rs
+  - crates/rustflow-storage/src/pg_schema.rs
+  - crates/rustflow-storage/tests/rf121_dataset_events.rs
+  - crates/rustflow-scheduler/tests/rf121_datasets.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf121_api.rs
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/lib.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf121_cli.rs
+  - crates/rustflow-cli/tests/rf132_cli.rs
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

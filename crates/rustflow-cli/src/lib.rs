@@ -14,8 +14,8 @@ use std::process::ExitCode;
 pub use container::{Backend, CONTAINER_RUN, container_run};
 
 pub use args::{
-    Command, ContainerArgs, DEFAULT_BIND, DEFAULT_WORKER_DRAIN_SECONDS, Execution, HELP,
-    Invocation, MAX_DRAIN_SECONDS, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS, TokenAction,
+    Command, ContainerArgs, DEFAULT_BIND, DEFAULT_WORKER_DRAIN_SECONDS, DatasetAction, Execution,
+    HELP, Invocation, MAX_DRAIN_SECONDS, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS, TokenAction,
     UsageError, VariableAction, parse_args, parse_invocation, resolve_state_dir,
 };
 
@@ -145,6 +145,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Command::Variable { action, state_dir } => commands::variable(&action, state_dir),
         Command::Token { action, state_dir } => commands::token(&action, state_dir),
         Command::Workers { state_dir } => commands::workers(state_dir),
+        Command::Dataset { action, state_dir } => commands::dataset(&action, state_dir),
     };
     match outcome {
         Ok(code) => code,

@@ -172,6 +172,25 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `dataset update NAME` (RF-121, ADR-017): record that a dataset was
+    /// updated from outside RustFlow.
+    Dataset {
+        /// What to do with datasets.
+        action: DatasetAction,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
+}
+
+/// What `rustflow dataset` does (RF-121, ADR-017).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DatasetAction {
+    /// `dataset update NAME`: record one dataset event with no producing
+    /// pipeline, run or task.
+    Update {
+        /// Dataset name.
+        name: String,
+    },
 }
 
 /// What `rustflow token` does (RF-105 parts 1-3): list, create, revoke
@@ -308,6 +327,7 @@ Usage:
                   [--dry-run] [--state-dir DIR]
   rustflow export RUN_ID --out DIR [--state-dir DIR]
   rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
+  rustflow dataset update NAME [--state-dir DIR]
   rustflow token list|create NAME --role admin|operator|viewer
                   [--expires-at TIMESTAMP]|revoke NAME|audit [NAME] [--limit N]
                   [--state-dir DIR]
@@ -334,6 +354,8 @@ Commands:
   export    write a run's record and output to files under DIR
   variable  list, set or delete stored variables that pipelines read with
             {variable: NAME} when a task starts
+  dataset   record that a dataset was updated from outside RustFlow, for
+            pipelines with a dataset trigger (RF-121)
   token     list, create, revoke or audit named API tokens and their roles
             (the value is printed once at creation)
   db        show the store's schema version, or upgrade it and exit
@@ -926,6 +948,33 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 _ => return Err(usage("variable needs list, set NAME VALUE or delete NAME")),
             };
             Ok(Command::Variable {
+                action,
+                state_dir: p.path("--state-dir"),
+            })
+        }
+        "dataset" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            let words: Vec<&str> = p.positionals.iter().map(String::as_str).collect();
+            let action = match words.as_slice() {
+                ["update", name] => DatasetAction::Update {
+                    name: (*name).to_owned(),
+                },
+                ["update", ..] => return Err(usage("dataset update needs NAME")),
+                [other, ..] => {
+                    return Err(usage(format!(
+                        "dataset needs update NAME, not `{}`",
+                        other.escape_default()
+                    )));
+                }
+                _ => return Err(usage("dataset needs update NAME")),
+            };
+            Ok(Command::Dataset {
                 action,
                 state_dir: p.path("--state-dir"),
             })

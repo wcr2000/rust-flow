@@ -12,6 +12,22 @@ pub use json::{Json, JsonError};
 
 /// Largest output a task may report, in bytes (RF-111).
 pub const MAX_OUTPUT_BYTES: usize = 65_536;
+
+/// Longest dataset name (RF-121).
+pub const MAX_DATASET_NAME_LEN: usize = 200;
+
+/// Whether `s` is a valid dataset name (RF-121): 1 to 200 characters of
+/// `[A-Za-z0-9_.:/-]`, starting with a letter, digit or `_`. The pipeline
+/// schema, the store, the API and the CLI share this one definition.
+pub fn is_dataset_name(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    s.len() <= MAX_DATASET_NAME_LEN
+        && (first.is_ascii_alphanumeric() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
+}
 pub use state::{AttemptState, RunState, TaskState, aggregate_run};
 pub use time::{
     Clock, ManualClock, ParsedTimestamp, SystemClock, UnixMillis, civil_from_days, days_from_civil,

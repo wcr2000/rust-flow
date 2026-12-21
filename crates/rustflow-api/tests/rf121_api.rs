@@ -155,3 +155,129 @@ fn pause_covers_both_a_schedule_and_a_trigger() {
         assert!(!st.consumer("both").unwrap().unwrap().paused);
     });
 }
+
+fn post_event(token: &str, body: &str) -> Request {
+    Request {
+        method: "POST".to_owned(),
+        target: "/api/v1/datasets/events".to_owned(),
+        headers: vec![("Authorization".to_owned(), format!("Bearer {token}"))],
+        body: body.as_bytes().to_vec(),
+    }
+}
+
+#[test]
+fn an_external_dataset_event_is_recorded_and_listed_without_a_producer() {
+    let s = state();
+    let r = call(&s, &post_event(TOKEN, r#"{"dataset":"warehouse/orders"}"#));
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert!(
+        r.body.starts_with(
+            r#"{"event_id":1,"dataset":"warehouse/orders","workflow":null,"run_id":null,"task_id":null,"at":""#,
+        ),
+        "{}",
+        r.body
+    );
+    let r = call(&s, &req("GET", "/api/v1/datasets"));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body.contains(
+            r#"{"name":"warehouse/orders","events":1,"last":{"event_id":1,"workflow":null,"run_id":null,"task_id":null,"at":""#,
+        ),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains(r#""updated":["warehouse/orders"]"#),
+        "{}",
+        r.body
+    );
+
+    let r = call(&s, &post_event(TOKEN, r#"{"dataset":"warehouse/orders"}"#));
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert!(r.body.starts_with(r#"{"event_id":2,"#), "{}", r.body);
+    let r = call(&s, &req("GET", "/api/v1/datasets"));
+    assert!(
+        r.body
+            .contains(r#"{"name":"warehouse/orders","events":2,"last":{"event_id":2,"#),
+        "{}",
+        r.body
+    );
+}
+
+#[test]
+fn external_dataset_event_bodies_and_roles_are_checked() {
+    let s = state();
+    for body in [
+        "",
+        "not json",
+        "[]",
+        "{}",
+        r#"{"dataset":7}"#,
+        r#"{"dataset":"bad name"}"#,
+        r#"{"dataset":"ok","extra":1}"#,
+    ] {
+        let r = call(&s, &post_event(TOKEN, body));
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(r.body.contains("invalid_request"), "{body}: {}", r.body);
+    }
+    let r = call(&s, &req("GET", "/api/v1/datasets"));
+    assert!(
+        r.body.starts_with(r#"{"datasets":[]"#),
+        "nothing was recorded: {}",
+        r.body
+    );
+
+    let r = call(&s, &req("GET", "/api/v1/datasets/events"));
+    assert_eq!(r.status, 405, "{}", r.body);
+    assert!(
+        r.headers.contains(&("Allow".to_owned(), "POST".to_owned())),
+        "{:?}",
+        r.headers
+    );
+
+    let viewer = {
+        let r = call(
+            &s,
+            &Request {
+                method: "POST".to_owned(),
+                target: "/api/v1/tokens".to_owned(),
+                headers: vec![("Authorization".to_owned(), format!("Bearer {TOKEN}"))],
+                body: br#"{"name":"read-only","role":"viewer"}"#.to_vec(),
+            },
+        );
+        assert_eq!(r.status, 201, "{}", r.body);
+        field(&r.body, "token").unwrap()
+    };
+    let r = call(
+        &s,
+        &post_event(&viewer, r#"{"dataset":"warehouse/orders"}"#),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains("forbidden"), "{}", r.body);
+
+    let operator = {
+        let r = call(
+            &s,
+            &Request {
+                method: "POST".to_owned(),
+                target: "/api/v1/tokens".to_owned(),
+                headers: vec![("Authorization".to_owned(), format!("Bearer {TOKEN}"))],
+                body: br#"{"name":"ops","role":"operator"}"#.to_vec(),
+            },
+        );
+        assert_eq!(r.status, 201, "{}", r.body);
+        field(&r.body, "token").unwrap()
+    };
+    let r = call(
+        &s,
+        &post_event(&operator, r#"{"dataset":"warehouse/orders"}"#),
+    );
+    assert_eq!(r.status, 201, "{}", r.body);
+    let r = call(&s, &req("GET", "/api/v1/datasets"));
+    assert!(
+        r.body
+            .contains(r#"{"name":"warehouse/orders","events":1,"last":{"event_id":1,"#),
+        "only the operator's event was recorded: {}",
+        r.body
+    );
+}

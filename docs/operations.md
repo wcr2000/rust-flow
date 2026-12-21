@@ -125,7 +125,7 @@ Details: `specs/RF-130-scheduler-failover.md`.
   and tokens that existed before migration 14 get events from their next
   change on.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
-  `prune-history`, `backfill`, `variable`, `token`, `workers`, `db`) read and write the store
+  `prune-history`, `backfill`, `variable`, `dataset`, `token`, `workers`, `db`) read and write the store
   directly and need no token. Whoever can read the state directory, or holds the PostgreSQL
   credentials, has full access: protect those like the token (ADR-006).
 - TLS ends at a reverse proxy or ingress in front of RustFlow (ADR-008).
@@ -155,6 +155,18 @@ Details: `specs/RF-130-scheduler-failover.md`.
 rustflow variable set api_endpoint https://api.example.com
 rustflow variable list
 rustflow variable delete api_endpoint
+```
+
+- Datasets can also be updated from outside RustFlow (RF-121, ADR-017): a
+  system that is not a RustFlow task posts
+  `POST /api/v1/datasets/events` with `{"dataset": "warehouse/orders"}`
+  (operator or admin token) or runs `rustflow dataset update
+  warehouse/orders`. The event has no producing pipeline, run or task, and
+  `serve` starts any dataset-triggered pipeline that is waiting for it on
+  its next pass; nothing else has to exist for the dataset name.
+
+```sh
+rustflow dataset update warehouse/orders
 ```
 
 ```sh

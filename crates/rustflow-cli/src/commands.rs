@@ -22,7 +22,9 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
-use crate::args::{ContainerArgs, Execution, TokenAction, VariableAction, resolve_state_dir};
+use crate::args::{
+    ContainerArgs, DatasetAction, Execution, TokenAction, VariableAction, resolve_state_dir,
+};
 use crate::log::{notice, say};
 
 /// Exit code: the operation ran but did not succeed.
@@ -883,6 +885,26 @@ pub(crate) fn variable(action: &VariableAction, state_flag: Option<PathBuf>) -> 
             } else {
                 Err(failed(format!("variable {name} not found")))
             }
+        }
+    }
+}
+
+/// `dataset update NAME` (RF-121, ADR-017): record one dataset event with
+/// no producing pipeline, run or task. The consumers are started by `serve`
+/// on its next pass, never by this command.
+pub(crate) fn dataset(action: &DatasetAction, state_flag: Option<PathBuf>) -> Outcome {
+    match action {
+        DatasetAction::Update { name } => {
+            let (_, mut store) = open_store(state_flag, "cli")?;
+            let event = store
+                .record_external_dataset_event(name, now())
+                .map_err(|e| failed(format!("cannot update dataset {name}: {e}")))?;
+            say!(
+                "dataset {} updated (event {})",
+                event.dataset,
+                event.event_id
+            );
+            Ok(ExitCode::SUCCESS)
         }
     }
 }

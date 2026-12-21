@@ -347,6 +347,11 @@ fn dispatch(
             no_query(query)?;
             list_datasets(state)
         }
+        ["datasets", "events"] => {
+            only(req, "POST")?;
+            no_query(query)?;
+            record_dataset_event(state, req, now)
+        }
         ["workers"] => {
             only(req, "GET")?;
             no_query(query)?;
@@ -618,9 +623,9 @@ fn list_datasets(state: &ApiState) -> ApiResult {
                     "last",
                     &Obj::new()
                         .int("event_id", d.last.event_id)
-                        .str("workflow", &d.last.workflow)
-                        .str("run_id", &d.last.run_id)
-                        .str("task_id", &d.last.task_id)
+                        .opt_str("workflow", d.last.workflow.as_deref())
+                        .opt_str("run_id", d.last.run_id.as_deref())
+                        .opt_str("task_id", d.last.task_id.as_deref())
                         .time("at", d.last.created_at)
                         .finish(),
                 )
@@ -650,6 +655,40 @@ fn list_datasets(state: &ApiState) -> ApiResult {
             .finish())
     })?;
     Ok((200, body))
+}
+
+/// Record a dataset event from outside RustFlow (RF-121, ADR-017). The body
+/// is a JSON object whose only field is `dataset`; the event has no
+/// producing pipeline, run or task.
+fn record_dataset_event(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
+    let body = std::str::from_utf8(&req.body)
+        .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
+    let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
+    let Json::Object(members) = &doc else {
+        return Err(ApiError::bad("the request body must be a JSON object"));
+    };
+    if let Some((k, _)) = members.iter().find(|(k, _)| k.as_str() != "dataset") {
+        return Err(ApiError::bad(format!(
+            "unknown field `{k}` in the request body; expected `dataset`"
+        )));
+    }
+    let dataset = match doc.get("dataset") {
+        Some(Json::String(s)) => s.clone(),
+        Some(_) => return Err(ApiError::bad("`dataset` must be a string")),
+        None => return Err(ApiError::bad("`dataset` is required")),
+    };
+    let event = state.with_store(|st| st.record_external_dataset_event(&dataset, now))?;
+    Ok((
+        201,
+        Obj::new()
+            .int("event_id", event.event_id)
+            .str("dataset", &event.dataset)
+            .opt_str("workflow", event.workflow.as_deref())
+            .opt_str("run_id", event.run_id.as_deref())
+            .opt_str("task_id", event.task_id.as_deref())
+            .time("at", event.created_at)
+            .finish(),
+    ))
 }
 
 /// Every named API token (RF-105), by name; never a value or hash.
