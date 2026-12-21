@@ -195,7 +195,7 @@ impl Store {
         let mut stmt = self
             .conn
             .prepare(&format!("{TOKEN_SELECT} ORDER BY name"))?;
-        let rows = stmt.query_map([], token_from_row)?;
+        let rows = stmt.query_map((), token_from_row)?;
         let mut out = Vec::new();
         for row in rows {
             out.push(row?);
