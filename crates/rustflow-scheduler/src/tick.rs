@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rustflow_core::{RunState, TaskState, UnixMillis, aggregate_run};
+use rustflow_core::{Json, RunState, TaskState, UnixMillis, aggregate_run};
 use rustflow_dag::{PipelineSpec, TriggerRule, load_pipeline, plan};
 use rustflow_storage::{
     Admission, AttemptRecord, CreatedRun, Expansion, Finish, FinishOutcome, NewRun, NewTask,
-    RunRecord, Store, StoreError, TaskTransition, Trigger, WaitReason, base_task_id,
+    RunRecord, Store, StoreError, TaskTransition, Trigger, WaitReason, base_task_id, copy_index,
 };
 
 use crate::error::{Result, SchedulerError};
@@ -676,6 +676,47 @@ fn tick_run(
     Ok(())
 }
 
+/// The output value a task presents to the tasks that read it (RF-117): a
+/// normal task's stored output, or for a mapped task the list of its copies'
+/// outputs in index order, null where a copy reported none. This is the same
+/// list `${output.TASK}` gives a downstream task, so a mapped task can be
+/// mapped over like any listing task (ADR-018).
+pub(crate) enum OutputValue {
+    /// The task has no output and no copies.
+    Missing,
+    /// Its stored output is not readable JSON.
+    Unreadable,
+    /// The value downstream tasks see.
+    Value(Json),
+}
+
+pub(crate) fn effective_output(store: &Store, run_id: &str, task_id: &str) -> Result<OutputValue> {
+    if let Some(out) = store.output(run_id, task_id)? {
+        return Ok(match Json::parse(&out.value) {
+            Ok(value) => OutputValue::Value(value),
+            Err(_) => OutputValue::Unreadable,
+        });
+    }
+    let n = store
+        .tasks(run_id)?
+        .iter()
+        .filter(|t| base_task_id(&t.task_id) == task_id && copy_index(&t.task_id).is_some())
+        .count();
+    if n == 0 {
+        return Ok(OutputValue::Missing);
+    }
+    let mut list = vec![Json::Null; n];
+    for o in store.outputs(run_id)? {
+        if base_task_id(&o.task_id) == task_id
+            && let Some(i) = copy_index(&o.task_id)
+            && let Some(slot) = usize::try_from(i).ok().and_then(|i| list.get_mut(i))
+        {
+            *slot = Json::parse(&o.value).unwrap_or(Json::Null);
+        }
+    }
+    Ok(OutputValue::Value(Json::Array(list)))
+}
+
 /// The number of copies a mapped task gets: the length of the list in its
 /// upstream task's output, or why there is none.
 fn map_list(
@@ -684,11 +725,14 @@ fn map_list(
     map: &rustflow_dag::MapSpec,
 ) -> Result<std::result::Result<u32, String>> {
     let over = map.over.as_str();
-    let Some(out) = store.output(run_id, over)? else {
-        return Ok(Err(format!("`{over}` has no output to map over")));
-    };
-    let Ok(value) = rustflow_core::Json::parse(&out.value) else {
-        return Ok(Err(format!("the output of `{over}` is not readable")));
+    let value = match effective_output(store, run_id, over)? {
+        OutputValue::Missing => {
+            return Ok(Err(format!("`{over}` has no output to map over")));
+        }
+        OutputValue::Unreadable => {
+            return Ok(Err(format!("the output of `{over}` is not readable")));
+        }
+        OutputValue::Value(value) => value,
     };
     let at = if map.path.is_empty() {
         "the output".to_owned()
@@ -698,7 +742,7 @@ fn map_list(
     let Some(found) = value.at_path(&map.path) else {
         return Ok(Err(format!("{at} of `{over}` does not exist")));
     };
-    let rustflow_core::Json::Array(items) = found else {
+    let Json::Array(items) = found else {
         return Ok(Err(format!(
             "{at} of `{over}` is {}, not a list",
             found.type_name()
