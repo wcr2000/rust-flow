@@ -1,0 +1,184 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w6_notify_branches",
+    "pipelines": [
+      "w6_notify"
+    ],
+    "kind": "serial",
+    "repeat": 0,
+    "start_ms": 1797795888077,
+    "end_ms": 1797795981718
+  },
+  "runs_triggered": 10,
+  "runs_seen": 10,
+  "pre_window_runs": 0,
+  "run_states": {
+    "failed": 1,
+    "success": 9
+  },
+  "attempts": 50,
+  "effects": 39,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 10,
+      "p50": 575,
+      "p95": 12668,
+      "p99": 12668,
+      "min": 142,
+      "max": 12668
+    },
+    "first_user_ms": {
+      "n": 10,
+      "p50": 787.08349609375,
+      "p95": 14957.418212890625,
+      "p99": 14957.418212890625,
+      "min": 351.2236328125,
+      "max": 14957.418212890625
+    },
+    "dispatch_ms": {
+      "n": 40,
+      "p50": 25,
+      "p95": 29,
+      "p99": 10939,
+      "min": 22,
+      "max": 10939
+    },
+    "handoff_ms": {
+      "n": 28,
+      "p50": 895,
+      "p95": 903,
+      "p99": 908,
+      "min": 362,
+      "max": 908
+    },
+    "handoff_user_ms": {
+      "n": 28,
+      "p50": 1109.822265625,
+      "p95": 1129.69091796875,
+      "p99": 1134.753662109375,
+      "min": 574.262451171875,
+      "max": 1134.753662109375
+    },
+    "overhead_ms": {
+      "n": 9,
+      "p50": 4507.0,
+      "p95": 18528.0,
+      "p99": 18528.0,
+      "min": 3927.0,
+      "max": 18528.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 2,
+    "failures_expected_by_design": true
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 93,
+        "mem_mib": {
+          "n": 93,
+          "p50": 97.8359375,
+          "p95": 98.8828125,
+          "p99": 100.0546875,
+          "min": 83.71484375,
+          "max": 100.0546875
+        },
+        "cpu_seconds": 5.077262
+      },
+      "redis": {
+        "samples": 93,
+        "mem_mib": {
+          "n": 93,
+          "p50": 6.015625,
+          "p95": 6.26953125,
+          "p99": 6.30859375,
+          "min": 5.703125,
+          "max": 6.30859375
+        },
+        "cpu_seconds": 1.091767
+      },
+      "api-server": {
+        "samples": 93,
+        "mem_mib": {
+          "n": 93,
+          "p50": 255.50390625,
+          "p95": 255.68359375,
+          "p99": 255.953125,
+          "min": 228.94921875,
+          "max": 255.953125
+        },
+        "cpu_seconds": 4.276732999999998
+      },
+      "scheduler": {
+        "samples": 93,
+        "mem_mib": {
+          "n": 93,
+          "p50": 202.671875,
+          "p95": 203.11328125,
+          "p99": 203.28515625,
+          "min": 154.19921875,
+          "max": 203.28515625
+        },
+        "cpu_seconds": 4.586360999999998
+      },
+      "dag-processor": {
+        "samples": 93,
+        "mem_mib": {
+          "n": 93,
+          "p50": 189.42578125,
+          "p95": 191.0625,
+          "p99": 194.17578125,
+          "min": 187.9140625,
+          "max": 194.17578125
+        },
+        "cpu_seconds": 2.7041699999999995
+      },
+      "worker": {
+        "samples": 93,
+        "mem_mib": {
+          "n": 93,
+          "p50": 3844.01953125,
+          "p95": 3873.2265625,
+          "p99": 3873.3359375,
+          "min": 148.66015625,
+          "max": 3873.3359375
+        },
+        "cpu_seconds": 22.470911
+      }
+    },
+    "total_mem_mib": {
+      "n": 93,
+      "p50": 4597.546875,
+      "p95": 4626.73828125,
+      "p99": 4630.2578125,
+      "min": 809.1953125,
+      "max": 4630.2578125
+    },
+    "total_peak_mib": 4630.2578125,
+    "total_cpu_seconds": 40.207204
+  }
+}

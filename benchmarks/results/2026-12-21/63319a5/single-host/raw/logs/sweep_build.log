@@ -1,0 +1,22 @@
+=== tree: AGENTS.md CHANGELOG.md CODE_OF_CONDUCT.md CONTRIBUTING.md Cargo.lock Cargo.toml GOVERNANCE.md LICENSE NOTICE README.md SECURITY.md benchmarks crates deny.toml deploy docs examples legal policies research rust-toolchain.toml scripts specs tests 
+=== build rustflow image
+ ---> Removed intermediate container 22b1300335de
+ ---> 3a6d86574122
+Successfully built 3a6d86574122
+Successfully tagged rustflow-bench/rustflow:dev
+=== build airflow image
+ ---> Using cache
+ ---> aba1fa186116
+Successfully built aba1fa186116
+Successfully tagged rustflow-bench/airflow:3.1.7
+=== images
+rustflow-bench/rustflow:dev 3a6d86574122
+rustflow-bench/airflow:3.1.7 aba1fa186116
+rustflow-bench/rustflow:trial 016d3058ba38
+rustflow-bench/airflow:3.1.7-20261219 1470b3a3e8f2
+rustflow-bench/rustflow:dev-20261219 a179225e75d1
+=== dags in airflow image
+bench_dags.py bench_seed.py 
+=== rustflow binary check
+rustflow 0.1.0
+BUILD_DONE

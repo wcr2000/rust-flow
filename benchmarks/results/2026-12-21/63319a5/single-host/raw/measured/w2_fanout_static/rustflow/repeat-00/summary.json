@@ -1,0 +1,123 @@
+{
+  "window": {
+    "engine": "rustflow",
+    "workload": "w2_fanout_static",
+    "pipelines": [
+      "w2_static_d1s_c16"
+    ],
+    "kind": "serial",
+    "repeat": 0,
+    "start_ms": 1797790623295,
+    "end_ms": 1797790643538
+  },
+  "runs_triggered": 2,
+  "runs_seen": 2,
+  "pre_window_runs": 0,
+  "run_states": {
+    "succeeded": 2
+  },
+  "attempts": 204,
+  "effects": 204,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 2,
+      "p50": 122,
+      "p95": 151,
+      "p99": 151,
+      "min": 122,
+      "max": 151
+    },
+    "first_user_ms": {
+      "n": 2,
+      "p50": 131.4365234375,
+      "p95": 162.89111328125,
+      "p99": 162.89111328125,
+      "min": 131.4365234375,
+      "max": 162.89111328125
+    },
+    "dispatch_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "handoff_ms": {
+      "n": 202,
+      "p50": 3273,
+      "p95": 5690,
+      "p99": 6581,
+      "min": 0,
+      "max": 6581
+    },
+    "handoff_user_ms": {
+      "n": 202,
+      "p50": 3326.06591796875,
+      "p95": 5709.50341796875,
+      "p99": 6638.455078125,
+      "min": 28.5419921875,
+      "max": 6639.965576171875
+    },
+    "overhead_ms": {
+      "n": 2,
+      "p50": 6733.0,
+      "p95": 6837.0,
+      "p99": 6837.0,
+      "min": 6733.0,
+      "max": 6837.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "rustflow": {
+        "samples": 21,
+        "mem_mib": {
+          "n": 21,
+          "p50": 13.6328125,
+          "p95": 14.9765625,
+          "p99": 15.04296875,
+          "min": 2.94921875,
+          "max": 15.04296875
+        },
+        "cpu_seconds": 1.283421
+      }
+    },
+    "total_mem_mib": {
+      "n": 21,
+      "p50": 13.6328125,
+      "p95": 14.9765625,
+      "p99": 15.04296875,
+      "min": 2.94921875,
+      "max": 15.04296875
+    },
+    "total_peak_mib": 15.04296875,
+    "total_cpu_seconds": 1.283421
+  }
+}

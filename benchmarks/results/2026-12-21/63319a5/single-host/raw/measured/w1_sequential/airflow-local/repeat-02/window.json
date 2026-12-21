@@ -1,0 +1,12 @@
+{
+  "engine": "airflow",
+  "workload": "w1_sequential",
+  "pipelines": [
+    "w1_seq_d100ms",
+    "w1_seq_d1s"
+  ],
+  "kind": "serial",
+  "repeat": 2,
+  "start_ms": 1797789703311,
+  "end_ms": 1797789830251
+}

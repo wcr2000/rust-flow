@@ -1,0 +1,159 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w3_retry_timeout",
+    "pipelines": [
+      "w3_retry_timeout"
+    ],
+    "kind": "serial",
+    "repeat": 4,
+    "start_ms": 1797792931323,
+    "end_ms": 1797792955134
+  },
+  "runs_triggered": 2,
+  "runs_seen": 2,
+  "pre_window_runs": 0,
+  "run_states": {
+    "failed": 2
+  },
+  "attempts": 8,
+  "effects": 4,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 2,
+      "p50": 523,
+      "p95": 1178,
+      "p99": 1178,
+      "min": 523,
+      "max": 1178
+    },
+    "first_user_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "dispatch_ms": {
+      "n": 8,
+      "p50": 54,
+      "p95": 84,
+      "p99": 84,
+      "min": 52,
+      "max": 84
+    },
+    "handoff_ms": {
+      "n": 2,
+      "p50": 494,
+      "p95": 857,
+      "p99": 857,
+      "min": 494,
+      "max": 857
+    },
+    "handoff_user_ms": {
+      "n": 2,
+      "p50": 706.42138671875,
+      "p95": 1070.54833984375,
+      "p99": 1070.54833984375,
+      "min": 706.42138671875,
+      "max": 1070.54833984375
+    },
+    "overhead_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "retry_gap_ms": {
+      "n": 2,
+      "p50": 5548,
+      "p95": 5666,
+      "p99": 5666,
+      "min": 5548,
+      "max": 5666
+    },
+    "timeout_ms": {
+      "n": 2,
+      "p50": 2239,
+      "p95": 3639,
+      "p99": 3639,
+      "min": 2239,
+      "max": 3639
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 4,
+    "failures_expected_by_design": true
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 24,
+        "mem_mib": {
+          "n": 24,
+          "p50": 93.07421875,
+          "p95": 93.45703125,
+          "p99": 93.80078125,
+          "min": 86.9296875,
+          "max": 93.80078125
+        },
+        "cpu_seconds": 0.861607
+      },
+      "api-server": {
+        "samples": 24,
+        "mem_mib": {
+          "n": 24,
+          "p50": 255.2421875,
+          "p95": 255.6171875,
+          "p99": 255.6328125,
+          "min": 228.15234375,
+          "max": 255.6328125
+        },
+        "cpu_seconds": 1.8523899999999998
+      },
+      "scheduler": {
+        "samples": 24,
+        "mem_mib": {
+          "n": 24,
+          "p50": 469.45703125,
+          "p95": 526.640625,
+          "p99": 541.12109375,
+          "min": 387.33203125,
+          "max": 541.12109375
+        },
+        "cpu_seconds": 2.703721
+      },
+      "dag-processor": {
+        "samples": 24,
+        "mem_mib": {
+          "n": 24,
+          "p50": 187.875,
+          "p95": 187.875,
+          "p99": 187.875,
+          "min": 187.8671875,
+          "max": 187.875
+        },
+        "cpu_seconds": 0.1413069999999994
+      }
+    },
+    "total_mem_mib": {
+      "n": 24,
+      "p50": 1005.4296875,
+      "p95": 1063.26953125,
+      "p99": 1078.05078125,
+      "min": 890.2890625,
+      "max": 1078.05078125
+    },
+    "total_peak_mib": 1078.05078125,
+    "total_cpu_seconds": 5.559024999999999
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "engine": "rustflow",
+  "workload": "w4_short_tasks_load",
+  "pipelines": [
+    "w4_p01_d3s",
+    "w4_p02_d3s",
+    "w4_p03_d3s",
+    "w4_p04_d3s",
+    "w4_p05_d3s",
+    "w4_p06_d3s",
+    "w4_p07_d3s",
+    "w4_p08_d3s",
+    "w4_p09_d3s",
+    "w4_p10_d3s",
+    "w4_p11_d3s",
+    "w4_p12_d3s",
+    "w4_p13_d3s",
+    "w4_p14_d3s",
+    "w4_p15_d3s",
+    "w4_p16_d3s",
+    "w4_p17_d3s",
+    "w4_p18_d3s",
+    "w4_p19_d3s",
+    "w4_p20_d3s"
+  ],
+  "kind": "poisson",
+  "repeat": 1,
+  "start_ms": 1797793538764,
+  "rate_per_minute": 30.0,
+  "minutes": 1.0,
+  "end_ms": 1797793608722
+}

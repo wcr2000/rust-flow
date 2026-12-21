@@ -1,0 +1,184 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w6_notify_branches",
+    "pipelines": [
+      "w6_notify"
+    ],
+    "kind": "serial",
+    "repeat": 2,
+    "start_ms": 1797796347349,
+    "end_ms": 1797796442095
+  },
+  "runs_triggered": 10,
+  "runs_seen": 10,
+  "pre_window_runs": 0,
+  "run_states": {
+    "success": 9,
+    "failed": 1
+  },
+  "attempts": 50,
+  "effects": 39,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 10,
+      "p50": 599,
+      "p95": 12275,
+      "p99": 12275,
+      "min": 163,
+      "max": 12275
+    },
+    "first_user_ms": {
+      "n": 10,
+      "p50": 802.834716796875,
+      "p95": 13878.585205078125,
+      "p99": 13878.585205078125,
+      "min": 363.48779296875,
+      "max": 13878.585205078125
+    },
+    "dispatch_ms": {
+      "n": 40,
+      "p50": 25,
+      "p95": 31,
+      "p99": 10483,
+      "min": 23,
+      "max": 10483
+    },
+    "handoff_ms": {
+      "n": 28,
+      "p50": 896,
+      "p95": 929,
+      "p99": 930,
+      "min": 341,
+      "max": 930
+    },
+    "handoff_user_ms": {
+      "n": 28,
+      "p50": 1107.882080078125,
+      "p95": 1176.58154296875,
+      "p99": 1180.801513671875,
+      "min": 554.503173828125,
+      "max": 1180.801513671875
+    },
+    "overhead_ms": {
+      "n": 9,
+      "p50": 4751.0,
+      "p95": 17779.0,
+      "p99": 17779.0,
+      "min": 3924.0,
+      "max": 17779.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 2,
+    "failures_expected_by_design": true
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 95,
+        "mem_mib": {
+          "n": 95,
+          "p50": 98.01171875,
+          "p95": 98.71484375,
+          "p99": 98.8671875,
+          "min": 83.68359375,
+          "max": 98.8671875
+        },
+        "cpu_seconds": 5.173203
+      },
+      "redis": {
+        "samples": 95,
+        "mem_mib": {
+          "n": 95,
+          "p50": 3.76171875,
+          "p95": 4.015625,
+          "p99": 4.7890625,
+          "min": 3.45703125,
+          "max": 4.7890625
+        },
+        "cpu_seconds": 1.1376659999999998
+      },
+      "api-server": {
+        "samples": 95,
+        "mem_mib": {
+          "n": 95,
+          "p50": 255.60546875,
+          "p95": 255.73046875,
+          "p99": 255.7421875,
+          "min": 228.9375,
+          "max": 255.7421875
+        },
+        "cpu_seconds": 3.781949000000001
+      },
+      "scheduler": {
+        "samples": 95,
+        "mem_mib": {
+          "n": 95,
+          "p50": 201.34765625,
+          "p95": 201.7265625,
+          "p99": 201.91015625,
+          "min": 150.97265625,
+          "max": 201.91015625
+        },
+        "cpu_seconds": 4.778105
+      },
+      "dag-processor": {
+        "samples": 95,
+        "mem_mib": {
+          "n": 95,
+          "p50": 189.65234375,
+          "p95": 191.34765625,
+          "p99": 218.53125,
+          "min": 188.25,
+          "max": 218.53125
+        },
+        "cpu_seconds": 2.870096
+      },
+      "worker": {
+        "samples": 95,
+        "mem_mib": {
+          "n": 95,
+          "p50": 3820.50390625,
+          "p95": 3849.8515625,
+          "p99": 3850.15625,
+          "min": 149.4375,
+          "max": 3850.15625
+        },
+        "cpu_seconds": 22.708152
+      }
+    },
+    "total_mem_mib": {
+      "n": 95,
+      "p50": 4570.59765625,
+      "p95": 4600.28125,
+      "p99": 4627.703125,
+      "min": 804.73828125,
+      "max": 4627.703125
+    },
+    "total_peak_mib": 4627.703125,
+    "total_cpu_seconds": 40.449171
+  }
+}

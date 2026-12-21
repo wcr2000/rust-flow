@@ -1,0 +1,11 @@
+{
+  "engine": "rustflow",
+  "workload": "w2_fanout_static",
+  "pipelines": [
+    "w2_static_d1s_c16"
+  ],
+  "kind": "serial",
+  "repeat": 2,
+  "start_ms": 1797791075539,
+  "end_ms": 1797791095784
+}
