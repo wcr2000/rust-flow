@@ -856,10 +856,14 @@ pub(crate) fn variable(action: &VariableAction, state_flag: Option<PathBuf>) -> 
     }
 }
 
-/// `token list|create NAME --role ROLE [--expires-at TIMESTAMP]|revoke NAME`
-/// (RF-105 parts 1 and 2): named API tokens with roles and an optional
-/// expiry. Only the SHA-256 hash of a value is stored, so `create` prints
-/// the value once and `list` never shows it.
+/// Default number of token-management audit rows `rustflow token audit`
+/// prints when `--limit` is not given.
+const TOKEN_AUDIT_DEFAULT_LIMIT: u32 = 50;
+
+/// `token list|create NAME --role ROLE [--expires-at TIMESTAMP]|revoke NAME|audit [NAME]`
+/// (RF-105 parts 1-3): named API tokens with roles, an optional expiry and
+/// their audit trail. Only the SHA-256 hash of a value is stored, so
+/// `create` prints the value once and `list` and `audit` never show it.
 pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcome {
     match action {
         TokenAction::List => {
@@ -927,6 +931,27 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
                 }
                 None => Err(failed(format!("token {name} not found"))),
             }
+        }
+        TokenAction::Audit { name, limit } => {
+            let store = open_existing_store(state_flag)?;
+            let events = store
+                .token_audit(name.as_deref(), limit.unwrap_or(TOKEN_AUDIT_DEFAULT_LIMIT))
+                .map_err(|e| failed(format!("reading the store: {e}")))?;
+            for e in events {
+                let expires = e
+                    .expires_at
+                    .map_or_else(|| "no".to_owned(), |at| at.to_rfc3339());
+                say!(
+                    "{} {} {} role={} by={} expires={}",
+                    e.at.to_rfc3339(),
+                    e.action.as_str(),
+                    e.name,
+                    e.role.as_str(),
+                    e.actor,
+                    expires
+                );
+            }
+            Ok(ExitCode::SUCCESS)
         }
     }
 }

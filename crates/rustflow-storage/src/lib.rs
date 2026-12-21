@@ -36,8 +36,8 @@ pub use metrics::MetricsSnapshot;
 pub use migrations::LATEST_SCHEMA_VERSION;
 pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
 pub use tokens::{
-    MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, TokenRecord, hash_token, is_token_name,
-    is_token_value,
+    MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, TokenAuditAction, TokenAuditRecord, TokenRecord,
+    hash_token, is_token_name, is_token_value,
 };
 pub use variables::{
     MAX_VARIABLE_NAME_LEN, MAX_VARIABLE_VALUE_BYTES, VariableAuditRecord, VariableRecord,

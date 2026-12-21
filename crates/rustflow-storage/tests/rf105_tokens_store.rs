@@ -6,7 +6,7 @@
 use rustflow_core::UnixMillis;
 use rustflow_storage::{
     LATEST_SCHEMA_VERSION, MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, Store, StoreError,
-    hash_token, is_token_name, is_token_value,
+    TokenAuditAction, hash_token, is_token_name, is_token_value,
 };
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
@@ -276,4 +276,62 @@ fn an_expiry_must_be_in_the_future_when_the_token_is_created() {
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn creating_and_first_revoking_a_token_records_an_audit_row() {
+    let mut s = store();
+    s.set_actor("api");
+    assert!(s.token_audit(None, 10).unwrap().is_empty());
+
+    let expires = at(3600);
+    s.create_token_with_expiry("ci", Role::Operator, &value('a'), Some(expires), T0)
+        .unwrap();
+    s.create_token("plain", Role::Viewer, &value('b'), at(1))
+        .unwrap();
+    // A refused duplicate records nothing.
+    let e = s
+        .create_token("ci", Role::Admin, &value('c'), at(2))
+        .unwrap_err();
+    assert!(matches!(e, StoreError::Conflict(_)), "{e}");
+
+    let events = s.token_audit(None, 10).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].id, 1);
+    assert_eq!(events[0].name, "ci");
+    assert_eq!(events[0].action, TokenAuditAction::Created);
+    assert_eq!(events[0].at, T0);
+    assert_eq!(events[0].actor, "api");
+    assert_eq!(events[0].role, Role::Operator);
+    assert_eq!(events[0].expires_at, Some(expires));
+    assert_eq!(events[1].id, 2);
+    assert_eq!(events[1].name, "plain");
+    assert_eq!(events[1].action, TokenAuditAction::Created);
+    assert_eq!(events[1].at, at(1));
+    assert_eq!(events[1].role, Role::Viewer);
+    assert_eq!(events[1].expires_at, None);
+
+    // Revoking twice records one revocation, with the revoking actor.
+    s.set_actor("cli");
+    s.revoke_token("ci", at(5)).unwrap();
+    s.revoke_token("ci", at(6)).unwrap();
+    let ci = s.token_audit(Some("ci"), 10).unwrap();
+    assert_eq!(ci.len(), 2);
+    assert_eq!(ci[1].id, 3);
+    assert_eq!(ci[1].action, TokenAuditAction::Revoked);
+    assert_eq!(ci[1].at, at(5));
+    assert_eq!(ci[1].actor, "cli");
+    assert_eq!(ci[1].role, Role::Operator);
+    assert_eq!(ci[1].expires_at, Some(expires));
+
+    // Unknown names are empty, limit bounds the rows, bad names are refused.
+    assert!(s.token_audit(Some("nope"), 10).unwrap().is_empty());
+    assert!(s.revoke_token("nope", at(7)).unwrap().is_none());
+    assert_eq!(s.token_audit(None, 10).unwrap().len(), 3);
+    assert_eq!(s.token_audit(None, 1).unwrap().len(), 1);
+    assert_eq!(s.token_audit(None, 0).unwrap().len(), 0);
+    let e = s.token_audit(Some("bad name"), 10).unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+    let e = s.token_audit(Some(""), 10).unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
 }

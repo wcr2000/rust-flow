@@ -561,3 +561,106 @@ fn expiry_is_validated_when_a_token_is_created() {
         r.body
     );
 }
+#[test]
+fn admin_reads_the_token_audit_trail_and_other_roles_cannot() {
+    let s = state();
+    let r = call(&s, &req_with("GET", "/api/v1/audit/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"events":[]}"#);
+
+    let _ci = create_token(&s, BOOT, "ci", "operator");
+    let viewer = create_token(&s, BOOT, "viewer-one", "viewer");
+    let operator = create_token(&s, BOOT, "operator-one", "operator");
+    let r = call(&s, &req_with("DELETE", "/api/v1/tokens/ci", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    // Revoking again keeps the first revocation time and adds no event.
+    let r = call_at(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/ci", Some(BOOT), ""),
+        UnixMillis(T0.0 + 5000),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    let r = call(&s, &req_with("GET", "/api/v1/audit/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body.matches(r#""action":"created""#).count(),
+        3,
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        r.body.matches(r#""action":"revoked""#).count(),
+        1,
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body
+            .contains(r#"{"id":1,"name":"ci","action":"created","at":"#,),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains(r#""actor":"api""#), "{}", r.body);
+    assert!(r.body.contains(r#""role":"operator""#), "{}", r.body);
+    assert!(r.body.contains(r#""expires_at":null"#), "{}", r.body);
+    assert!(
+        r.body.contains(r#""id":4,"name":"ci","action":"revoked""#),
+        "{}",
+        r.body
+    );
+
+    // Filtering by name and bounding the rows.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/audit/tokens?name=ci", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body.matches(r#""name":"ci""#).count(), 2, "{}", r.body);
+    assert!(!r.body.contains("viewer-one"), "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/audit/tokens?limit=2", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body.matches(r#""id":"#).count(), 2, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            "/api/v1/audit/tokens?name=nope&limit=10",
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"events":[]}"#);
+
+    // Only admin reads the audit trail; bad queries and methods are refused.
+    for token in [&viewer, &operator] {
+        let r = call(
+            &s,
+            &req_with("GET", "/api/v1/audit/tokens", Some(token), ""),
+        );
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains("forbidden"), "{}", r.body);
+    }
+    for target in [
+        "/api/v1/audit/tokens?limit=0",
+        "/api/v1/audit/tokens?limit=1001",
+        "/api/v1/audit/tokens?limit=x",
+        "/api/v1/audit/tokens?name=bad.name",
+        "/api/v1/audit/tokens?other=1",
+    ] {
+        let r = call(&s, &req_with("GET", target, Some(BOOT), ""));
+        assert_eq!(r.status, 400, "{target}: {}", r.body);
+        assert!(r.body.contains("invalid_request"), "{target}: {}", r.body);
+    }
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/audit/tokens", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 405, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/audit/other", Some(BOOT), ""));
+    assert_eq!(r.status, 404, "{}", r.body);
+}

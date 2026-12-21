@@ -116,6 +116,14 @@ Details: `specs/RF-130-scheduler-failover.md`.
   `GET /api/v1/tokens` and `rustflow token list` show `expires_at` /
   `expires=`, including after it has passed, and an expired token can
   still be revoked.
+- Token creations and first revocations are recorded in an append-only
+  audit trail (RF-105 part 3, ADR-015): `GET /api/v1/audit/tokens` (admin
+  only, optional `name` and `limit`) or `rustflow token audit [NAME]
+  [--limit N]`. Each event carries the name, `created` or `revoked`, the
+  time, the role, the expiry at that time and the actor (`api` or `cli`);
+  never the value or its hash. Revoking a token twice records one event,
+  and tokens that existed before migration 14 get events from their next
+  change on.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
   `prune-history`, `backfill`, `variable`, `token`, `db`) read and write the store
   directly and need no token. Whoever can read the state directory, or holds the PostgreSQL
@@ -153,6 +161,7 @@ rustflow variable delete api_endpoint
 rustflow token create ci-deploy --role operator   # prints the value once
 rustflow token create ci-nightly --role operator --expires-at 2027-01-01T00:00:00Z
 rustflow token list
+rustflow token audit ci-deploy --limit 10
 rustflow token revoke ci-deploy
 ```
 

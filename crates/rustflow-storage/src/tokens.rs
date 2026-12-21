@@ -1,10 +1,12 @@
-//! Named API tokens, their roles, expiry and revocation (RF-105 parts 1
-//! and 2). See `specs/RF-105-auth-and-roles.md`.
+//! Named API tokens, their roles, expiry, revocation and change history
+//! (RF-105 parts 1-3). See `specs/RF-105-auth-and-roles.md`.
 //!
 //! The bootstrap token (`serve --token-file` / `RUSTFLOW_API_TOKEN`) keeps
 //! working and acts as `admin`. Additional tokens live in the `api_token`
 //! table: only the SHA-256 hash of a token value is stored, each token has a
 //! role, and revoking it takes effect on the next request without a restart.
+//! Every creation and every first revocation is recorded in `token_audit`
+//! with its actor (ADR-015); the value and its hash never are.
 
 use rustflow_core::UnixMillis;
 
@@ -77,6 +79,55 @@ pub struct TokenRecord {
     pub revoked_at: Option<UnixMillis>,
 }
 
+/// What a token audit row records (RF-105 part 3, ADR-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TokenAuditAction {
+    /// A named token was created.
+    Created,
+    /// A named token was revoked for the first time.
+    Revoked,
+}
+
+impl TokenAuditAction {
+    /// Stable name as stored and written in API responses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Revoked => "revoked",
+        }
+    }
+
+    /// Parse a stored action name.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "created" => Some(Self::Created),
+            "revoked" => Some(Self::Revoked),
+            _ => None,
+        }
+    }
+}
+
+/// One recorded token-management event: a creation or the first revocation
+/// of a named token, who did it and the role and expiry it had then. The
+/// token value and its hash are never part of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenAuditRecord {
+    /// Row ID, ascending in event order.
+    pub id: i64,
+    /// Name of the token.
+    pub name: String,
+    /// What happened.
+    pub action: TokenAuditAction,
+    /// When it happened.
+    pub at: UnixMillis,
+    /// Who made the change (`api`, `cli`, ...).
+    pub actor: String,
+    /// The token's role at that moment.
+    pub role: Role,
+    /// The token's expiry at that moment; `None` when it did not expire.
+    pub expires_at: Option<UnixMillis>,
+}
+
 /// Whether `name` is a valid token name: 1-64 characters of `A-Z`, `a-z`,
 /// `0-9`, `_` or `-`.
 pub fn is_token_name(name: &str) -> bool {
@@ -136,6 +187,30 @@ fn token_from_row(r: &Row<'_>) -> crate::db::Result<TokenRecord> {
 }
 
 const TOKEN_SELECT: &str = "SELECT name, role, created_at, expires_at, revoked_at FROM api_token";
+
+fn audit_from_row(r: &Row<'_>) -> crate::db::Result<TokenAuditRecord> {
+    let id: i64 = r.get(0)?;
+    let name: String = r.get(1)?;
+    let action_text: String = r.get(2)?;
+    let action = TokenAuditAction::parse(&action_text).ok_or_else(|| {
+        DbError::Conversion(format!("unknown token audit action `{action_text}`"))
+    })?;
+    let at: i64 = r.get(3)?;
+    let actor: String = r.get(4)?;
+    let role_text: String = r.get(5)?;
+    let role = Role::parse(&role_text)
+        .ok_or_else(|| DbError::Conversion(format!("unknown token role `{role_text}`")))?;
+    let expires_at: Option<i64> = r.get(6)?;
+    Ok(TokenAuditRecord {
+        id,
+        name,
+        action,
+        at: UnixMillis(at),
+        actor,
+        role,
+        expires_at: expires_at.map(UnixMillis),
+    })
+}
 
 impl Store {
     /// Store a new named token for `role` with no expiry. Only the SHA-256
@@ -206,6 +281,17 @@ impl Store {
             "INSERT INTO api_token (name, role, token_hash, created_at, expires_at, revoked_at)
              VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
             params![name, role.as_str(), hash, now.0, expires_at.map(|at| at.0)],
+        )?;
+        tx.execute(
+            "INSERT INTO token_audit (name, action, at, actor, role, expires_at)
+             VALUES (?1, 'created', ?2, ?3, ?4, ?5)",
+            params![
+                name,
+                now.0,
+                self.actor.as_str(),
+                role.as_str(),
+                expires_at.map(|at| at.0)
+            ],
         )?;
         tx.commit()?;
         Ok(TokenRecord {
@@ -285,9 +371,48 @@ impl Store {
                 "UPDATE api_token SET revoked_at = ?1 WHERE name = ?2",
                 params![now.0, name],
             )?;
+            tx.execute(
+                "INSERT INTO token_audit (name, action, at, actor, role, expires_at)
+                 VALUES (?1, 'revoked', ?2, ?3, ?4, ?5)",
+                params![
+                    name,
+                    now.0,
+                    self.actor.as_str(),
+                    record.role.as_str(),
+                    record.expires_at.map(|at| at.0)
+                ],
+            )?;
             record.revoked_at = Some(now);
         }
         tx.commit()?;
         Ok(Some(record))
+    }
+
+    /// Token-management events recorded for `name`, or for every token when
+    /// `name` is `None`, oldest first, at most `limit` rows (RF-105 part 3,
+    /// ADR-015). Never carries a token value or hash.
+    pub fn token_audit(&self, name: Option<&str>, limit: u32) -> Result<Vec<TokenAuditRecord>> {
+        const SELECT: &str =
+            "SELECT id, name, action, at, actor, role, expires_at FROM token_audit";
+        if let Some(name) = name {
+            check_name(name)?;
+        }
+        let rows = match name {
+            Some(name) => {
+                let mut stmt = self
+                    .conn
+                    .prepare(&format!("{SELECT} WHERE name = ?1 ORDER BY id LIMIT ?2"))?;
+                let rows = stmt.query_map(params![name, limit], audit_from_row)?;
+                rows.collect::<crate::db::Result<Vec<_>>>()?
+            }
+            None => {
+                let mut stmt = self
+                    .conn
+                    .prepare(&format!("{SELECT} ORDER BY id LIMIT ?1"))?;
+                let rows = stmt.query_map(params![limit], audit_from_row)?;
+                rows.collect::<crate::db::Result<Vec<_>>>()?
+            }
+        };
+        Ok(rows)
     }
 }

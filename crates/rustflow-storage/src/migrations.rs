@@ -390,10 +390,29 @@ ALTER TABLE api_token ADD COLUMN expires_at INTEGER;
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 14,
+        name: "token management audit trail",
+        sql: r#"
+-- RF-105 part 3: one row per named token creation and per first revocation
+-- (ADR-015). The token value and its hash are never recorded.
+CREATE TABLE token_audit (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    action     TEXT NOT NULL CHECK (action IN ('created', 'revoked')),
+    at         INTEGER NOT NULL,
+    actor      TEXT NOT NULL,
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+    expires_at INTEGER
+);
+CREATE INDEX token_audit_by_name ON token_audit (name, id);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 13;
+pub const LATEST_SCHEMA_VERSION: u32 = 14;
 
 #[cfg(test)]
 mod tests {

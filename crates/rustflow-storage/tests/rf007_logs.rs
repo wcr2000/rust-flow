@@ -194,7 +194,7 @@ fn migration_3_adds_log_storage_to_an_existing_database() {
         let conn = rusqlite::Connection::open(dir.db()).unwrap();
         conn.execute_batch(
             "DROP INDEX attempt_by_end; DROP INDEX task_instance_by_state_time; DROP TABLE leader; DROP TABLE dataset_consumer; DROP TABLE dataset_event; DROP TABLE task_output; DROP TABLE log_chunk;
-             DROP TABLE variable_audit; DROP TABLE variable; DROP TABLE api_token;
+             DROP TABLE token_audit; DROP TABLE variable_audit; DROP TABLE variable; DROP TABLE api_token;
              DELETE FROM schema_migrations WHERE version >= 3;",
         )
         .unwrap();
