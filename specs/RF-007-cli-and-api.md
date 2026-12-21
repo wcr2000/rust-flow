@@ -161,6 +161,13 @@ characters, or one with characters outside printable ASCII, is refused and
 the server does not start. The server prints where the token came from,
 never the token.
 
+This bootstrap token acts as an `admin` for the named API tokens added by
+RF-105 part 1 (`GET|POST /api/v1/tokens`, `DELETE /api/v1/tokens/<name>`,
+`rustflow token`); those tokens carry a role and can be revoked while the
+server runs. See `specs/RF-105-auth-and-roles.md` and
+`docs/adr/ADR-013-auth-roles-and-tokens.md`. The bootstrap token itself is
+not stored in the token table and cannot be listed or revoked.
+
 ### Binding
 
 `--bind` takes `IP:PORT` (no host names); the default is `127.0.0.1:8080`.
@@ -233,6 +240,8 @@ for `retry` the attempt count is checked in the same transaction.
 
 ## Not in scope
 
-TLS, users and roles (RF-105), token rotation without restart, CORS,
-pagination cursors beyond `after` for logs, uploading pipelines over the API,
-log redaction, retention and the dashboard (RF-008), metrics (RF-106).
+TLS, users and per-project permissions (RF-105 part 2; named tokens with
+coarse roles are specified in `specs/RF-105-auth-and-roles.md`), token
+rotation without restart, CORS, pagination cursors beyond `after` for logs,
+uploading pipelines over the API, log redaction, retention and the
+dashboard (RF-008), metrics (RF-106).

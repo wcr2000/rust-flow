@@ -136,11 +136,10 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-116's variable tables).
+        // Undo the newest migration (RF-105's named token table).
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "DROP TABLE variable_audit;
-             DROP TABLE variable;
+            "DROP TABLE api_token;
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

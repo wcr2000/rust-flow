@@ -1,0 +1,52 @@
+id: RF-105
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-105-auth-and-roles.md
+    - docs/adr/ADR-013-auth-roles-and-tokens.md
+    - docs/adr/ADR-006-api-and-auth.md
+    - specs/RF-007-cli-and-api.md
+    - specs/RF-101-postgres-store.md
+    - specs/RF-116-secrets-and-variables.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own PRD row RF-105 and P1 pilot track issue #34
+derived_code: none
+destination_paths:
+  - crates/rustflow-storage/src/tokens.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/migrations.rs
+  - crates/rustflow-storage/src/pg_schema.rs
+  - crates/rustflow-storage/tests/rf006_schedule_store.rs
+  - crates/rustflow-storage/tests/rf007_logs.rs
+  - crates/rustflow-storage/tests/rf105_tokens_store.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf105_tokens_api.rs
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/lib.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf132_cli.rs
+  - crates/rustflow-cli/tests/rf105_cli.rs
+  - specs/RF-105-auth-and-roles.md
+  - specs/RF-007-cli-and-api.md
+  - docs/adr/ADR-013-auth-roles-and-tokens.md
+  - docs/operations.md
+  - README.md
+  - CHANGELOG.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

@@ -257,7 +257,7 @@ fn migration_2_adds_schedules_to_an_existing_database() {
         conn.execute_batch(
             "DROP INDEX attempt_by_end; DROP INDEX task_instance_by_state_time; DROP TABLE leader; DROP TABLE dataset_consumer; DROP TABLE dataset_event;
              DROP TABLE task_output; DROP TABLE log_chunk; DROP TABLE schedule;
-             DROP TABLE variable_audit; DROP TABLE variable;
+             DROP TABLE variable_audit; DROP TABLE variable; DROP TABLE api_token;
              DROP INDEX workflow_version_owner;
              DELETE FROM schema_migrations WHERE version >= 2;",
         )

@@ -15,6 +15,7 @@ mod metrics;
 mod migrations;
 mod pg_schema;
 mod schedule;
+mod tokens;
 mod variables;
 
 use std::path::Path;
@@ -34,6 +35,10 @@ pub use logs::{
 pub use metrics::MetricsSnapshot;
 pub use migrations::LATEST_SCHEMA_VERSION;
 pub use schedule::{MissedBatch, MissedReason, ScheduleDef, ScheduleRecord};
+pub use tokens::{
+    MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, TokenRecord, hash_token, is_token_name,
+    is_token_value,
+};
 pub use variables::{
     MAX_VARIABLE_NAME_LEN, MAX_VARIABLE_VALUE_BYTES, VariableAuditRecord, VariableRecord,
     is_variable_name, is_variable_value,

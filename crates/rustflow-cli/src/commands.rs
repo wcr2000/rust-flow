@@ -22,7 +22,7 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
 
-use crate::args::{ContainerArgs, Execution, VariableAction, resolve_state_dir};
+use crate::args::{ContainerArgs, Execution, TokenAction, VariableAction, resolve_state_dir};
 use crate::log::{notice, say};
 
 /// Exit code: the operation ran but did not succeed.
@@ -851,6 +851,63 @@ pub(crate) fn variable(action: &VariableAction, state_flag: Option<PathBuf>) -> 
                 Ok(ExitCode::SUCCESS)
             } else {
                 Err(failed(format!("variable {name} not found")))
+            }
+        }
+    }
+}
+
+/// `token list|create NAME --role ROLE|revoke NAME` (RF-105 part 1): named
+/// API tokens with roles. Only the SHA-256 hash of a value is stored, so
+/// `create` prints the value once and `list` never shows it.
+pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcome {
+    match action {
+        TokenAction::List => {
+            let store = open_existing_store(state_flag)?;
+            let tokens = store
+                .tokens()
+                .map_err(|e| failed(format!("reading the store: {e}")))?;
+            for t in tokens {
+                match t.revoked_at {
+                    Some(at) => say!(
+                        "{} role={} created={} revoked={}",
+                        t.name,
+                        t.role.as_str(),
+                        t.created_at.to_rfc3339(),
+                        at.to_rfc3339()
+                    ),
+                    None => say!(
+                        "{} role={} created={} revoked=no",
+                        t.name,
+                        t.role.as_str(),
+                        t.created_at.to_rfc3339()
+                    ),
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        TokenAction::Create { name, role } => {
+            let (_, mut store) = open_store(state_flag, "cli")?;
+            let value =
+                Token::generate().map_err(|e| failed(format!("cannot generate a token: {e}")))?;
+            let t = store
+                .create_token(name, *role, value.expose(), now())
+                .map_err(|e| failed(format!("cannot create token {name}: {e}")))?;
+            say!("token {} created (role {})", t.name, t.role.as_str());
+            say!("{}", value.expose());
+            Ok(ExitCode::SUCCESS)
+        }
+        TokenAction::Revoke { name } => {
+            let (_, mut store) = open_store(state_flag, "cli")?;
+            let revoked = store
+                .revoke_token(name, now())
+                .map_err(|e| failed(format!("cannot revoke token {name}: {e}")))?;
+            match revoked {
+                Some(t) => {
+                    let at = t.revoked_at.unwrap_or(t.created_at);
+                    say!("token {} revoked (revoked at {})", t.name, at.to_rfc3339());
+                    Ok(ExitCode::SUCCESS)
+                }
+                None => Err(failed(format!("token {name} not found"))),
             }
         }
     }

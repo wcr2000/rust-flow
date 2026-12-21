@@ -91,10 +91,23 @@ Details: `specs/RF-130-scheduler-failover.md`.
 - The token comes from `--token-file FILE`, else `RUSTFLOW_API_TOKEN`, else
   `STATE_DIR/api-token`, which `serve` creates (mode 0600) on first start.
   It must be at least 32 characters.
-- There is one token with full access; there are no users or roles yet
-  (ADR-006). Put the API behind your SSO proxy if you need more.
+- Named API tokens carry one coarse role (RF-105 part 1, ADR-013):
+  `viewer` reads API resources and `/metrics`; `operator` also creates and
+  changes runs, schedules, variables and datasets; `admin` also manages
+  tokens. The bootstrap token above always acts as `admin`, is not stored
+  in the `api_token` table and cannot be listed or revoked. There are no
+  user accounts or per-project permissions yet; put the API behind your
+  SSO proxy if you need more.
+- Manage named tokens with `rustflow token` or the admin endpoints
+  `GET /api/v1/tokens`, `POST /api/v1/tokens` and
+  `DELETE /api/v1/tokens/<name>`. Only the SHA-256 hash of a token value
+  is stored: the value is shown once when it is created and cannot be read
+  back. Revocation takes effect on the next request without a restart, and
+  a revoked token's name and value cannot be reused. A valid token whose
+  role is too low gets `403 forbidden`; a missing, malformed or revoked
+  token gets `401 unauthorized`.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
-  `prune-history`, `backfill`, `variable`, `db`) read and write the store
+  `prune-history`, `backfill`, `variable`, `token`, `db`) read and write the store
   directly and need no token. Whoever can read the state directory, or holds the PostgreSQL
   credentials, has full access: protect those like the token (ADR-006).
 - TLS ends at a reverse proxy or ingress in front of RustFlow (ADR-008).
@@ -124,6 +137,12 @@ Details: `specs/RF-130-scheduler-failover.md`.
 rustflow variable set api_endpoint https://api.example.com
 rustflow variable list
 rustflow variable delete api_endpoint
+```
+
+```sh
+rustflow token create ci-deploy --role operator   # prints the value once
+rustflow token list
+rustflow token revoke ci-deploy
 ```
 
 ## Monitoring

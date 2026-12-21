@@ -1,0 +1,370 @@
+//! RF-105 part 1: named API tokens with roles, role boundaries and revocation
+//! over the HTTP handler.
+//! See specs/RF-105-auth-and-roles.md.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use rustflow_api::{ApiState, Request, Response, Token, handle};
+use rustflow_core::{Json, UnixMillis};
+use rustflow_storage::Store;
+
+const T0: UnixMillis = UnixMillis(1_766_000_000_000);
+const BOOT: &str = "bootstrap-token-0123456789abcdef0123";
+
+fn state() -> ApiState {
+    ApiState::new(Store::open_for_tests().unwrap(), Token::new(BOOT).unwrap())
+}
+
+fn req_with(method: &str, target: &str, token: Option<&str>, body: &str) -> Request {
+    let mut headers = Vec::new();
+    if let Some(token) = token {
+        headers.push(("Authorization".to_owned(), format!("Bearer {token}")));
+    }
+    Request {
+        method: method.to_owned(),
+        target: target.to_owned(),
+        headers,
+        body: body.as_bytes().to_vec(),
+    }
+}
+
+fn call(s: &ApiState, r: &Request) -> Response {
+    handle(s, r, T0)
+}
+
+fn call_at(s: &ApiState, r: &Request, t: UnixMillis) -> Response {
+    handle(s, r, t)
+}
+
+fn json_field(body: &str, field: &str) -> String {
+    let doc = Json::parse(body).unwrap();
+    match doc.get(field) {
+        Some(Json::String(v)) => v.clone(),
+        other => panic!("field {field} is not a string in {body}: {other:?}"),
+    }
+}
+
+/// Create a token as the bootstrap admin and return its one-time value.
+fn create_token(s: &ApiState, admin: &str, name: &str, role: &str) -> String {
+    let body = format!(r#"{{"name":"{name}","role":"{role}"}}"#);
+    let r = call(s, &req_with("POST", "/api/v1/tokens", Some(admin), &body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert!(
+        r.body.contains(&format!(r#""name":"{name}""#)),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains(&format!(r#""role":"{role}""#)),
+        "{}",
+        r.body
+    );
+    let value = json_field(&r.body, "token");
+    assert_eq!(value.len(), 64, "{}", r.body);
+    assert!(
+        value
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "{value}"
+    );
+    value
+}
+
+#[test]
+fn admin_creates_lists_and_revokes_named_tokens() {
+    let s = state();
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"tokens":[]}"#);
+
+    let body = r#"{"name":"viewer-one","role":"viewer"}"#;
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let value = json_field(&r.body, "token");
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"viewer-one","role":"viewer","token":"{value}","created_at":"{}"}}"#,
+            T0.to_rfc3339()
+        )
+    );
+
+    // The list shows the record but never the value.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"tokens":[{{"name":"viewer-one","role":"viewer","created_at":"{}","revoked_at":null}}]}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    assert!(!r.body.contains(&value));
+    assert!(!r.body.contains(&rustflow_storage::hash_token(&value)));
+
+    // The value authenticates as its role.
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&value), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/viewer-one", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"viewer-one","revoked":true,"revoked_at":"{}"}}"#,
+            T0.to_rfc3339()
+        )
+    );
+
+    // Revoked means 401 on the next request.
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&value), ""));
+    assert_eq!(r.status, 401, "{}", r.body);
+    assert!(r.body.contains(r#""code":"unauthorized""#), "{}", r.body);
+    assert!(
+        r.body
+            .contains(r#""message":"a valid bearer token is required""#),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("www-authenticate") && v == "Bearer")
+    );
+
+    // The record stays listed as revoked; revoking again keeps the first time.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body
+            .contains(&format!(r#""revoked_at":"{}""#, T0.to_rfc3339())),
+        "{}",
+        r.body
+    );
+    let later = UnixMillis(T0.0 + 60_000);
+    let r = call_at(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/viewer-one", Some(BOOT), ""),
+        later,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"viewer-one","revoked":true,"revoked_at":"{}"}}"#,
+            T0.to_rfc3339()
+        )
+    );
+
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/missing", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(r.body.contains(r#""code":"not_found""#), "{}", r.body);
+}
+
+#[test]
+fn role_boundaries_are_enforced_for_every_route_class() {
+    let s = state();
+    let viewer = create_token(&s, BOOT, "viewer-one", "viewer");
+    let operator = create_token(&s, BOOT, "operator-one", "operator");
+    let admin = create_token(&s, BOOT, "admin-one", "admin");
+
+    // viewer: reads yes, mutations no, token management no.
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&viewer), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/metrics", Some(&viewer), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PUT",
+            "/api/v1/variables/api_endpoint",
+            Some(&viewer),
+            r#"{"value":"https://v.example"}"#,
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains(r#""code":"forbidden""#), "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(&viewer), ""));
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/tokens",
+            Some(&viewer),
+            r#"{"name":"nope","role":"viewer"}"#,
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/operator-one", Some(&viewer), ""),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&viewer), ""));
+    assert_eq!(
+        r.status, 200,
+        "the viewer was not changed by rejected calls: {}",
+        r.body
+    );
+
+    // operator: reads and ordinary mutations yes, token management no.
+    let r = call(
+        &s,
+        &req_with(
+            "PUT",
+            "/api/v1/variables/api_endpoint",
+            Some(&operator),
+            r#"{"value":"https://v.example"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/variables", Some(&operator), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(&operator), ""));
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/tokens",
+            Some(&operator),
+            r#"{"name":"nope","role":"viewer"}"#,
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/viewer-one", Some(&operator), ""),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+
+    // admin: everything, including token management; the bootstrap token too.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(&admin), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/operator-one", Some(&admin), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let _ = create_token(&s, &admin, "second-admin", "viewer");
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // A revoked named token is unauthorized, not forbidden.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/variables", Some(&operator), ""),
+    );
+    assert_eq!(r.status, 401, "{}", r.body);
+}
+
+#[test]
+fn token_requests_are_validated_and_bad_credentials_are_unauthorized() {
+    let s = state();
+
+    // No or wrong credentials, on API routes and /metrics.
+    for (method, target) in [
+        ("GET", "/api/v1/variables"),
+        ("GET", "/api/v1/tokens"),
+        ("GET", "/metrics"),
+        ("POST", "/api/v1/tokens"),
+    ] {
+        let r = call(&s, &req_with(method, target, None, ""));
+        assert_eq!(r.status, 401, "{method} {target}: {}", r.body);
+        let r = call(&s, &req_with(method, target, Some("wrong-token"), ""));
+        assert_eq!(r.status, 401, "{method} {target}: {}", r.body);
+    }
+    let r = call(&s, &req_with("GET", "/api/v1/variables", None, ""));
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("www-authenticate") && v == "Bearer")
+    );
+
+    for auth in [
+        "Basic abcdef",
+        "Bearer",
+        "Bearer ",
+        "Token abcdef",
+        "Bearer abc def",
+    ] {
+        let mut r = req_with("GET", "/api/v1/variables", None, "");
+        r.headers = vec![("Authorization".to_owned(), auth.to_owned())];
+        let resp = call(&s, &r);
+        assert_eq!(resp.status, 401, "{auth}: {}", resp.body);
+    }
+    let mut r = req_with("GET", "/api/v1/variables", None, "");
+    r.headers = vec![
+        ("Authorization".to_owned(), format!("Bearer {BOOT}")),
+        ("Authorization".to_owned(), "Bearer wrong".to_owned()),
+    ];
+    assert_eq!(call(&s, &r).status, 401);
+
+    // Admin token endpoints validate the body and the method.
+    for (body, code) in [
+        ("", "invalid_request"),
+        ("[]", "invalid_request"),
+        ("not json", "invalid_request"),
+        ("{}", "invalid_request"),
+        (r#"{"name":"deploy"}"#, "invalid_request"),
+        (r#"{"role":"viewer"}"#, "invalid_request"),
+        (r#"{"name":7,"role":"viewer"}"#, "invalid_request"),
+        (r#"{"name":"deploy","role":7}"#, "invalid_request"),
+        (r#"{"name":"deploy","role":"root"}"#, "invalid_request"),
+        (r#"{"name":"bad name","role":"viewer"}"#, "invalid_request"),
+        (
+            r#"{"name":"deploy","role":"viewer","extra":true}"#,
+            "invalid_request",
+        ),
+    ] {
+        let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(r.body.contains(code), "{body}: {}", r.body);
+    }
+    assert!(
+        call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""))
+            .body
+            .contains(r#"{"tokens":[]}"#)
+    );
+
+    let _ = create_token(&s, BOOT, "deploy", "operator");
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/tokens",
+            Some(BOOT),
+            r#"{"name":"deploy","role":"viewer"}"#,
+        ),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains(r#""code":"conflict""#), "{}", r.body);
+
+    let r = call(&s, &req_with("PUT", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 405, "{}", r.body);
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("allow") && v == "GET, POST")
+    );
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/tokens/deploy", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 405, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/deploy?force=1", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+}

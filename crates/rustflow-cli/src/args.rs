@@ -4,6 +4,8 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use rustflow_storage::Role;
+
 /// Default `serve --bind` address.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 /// Largest `--parallel`.
@@ -156,6 +158,33 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `token list|create NAME --role ROLE|revoke NAME` (RF-105).
+    Token {
+        /// What to do with the named API tokens.
+        action: TokenAction,
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
+}
+
+/// What `rustflow token` does (RF-105 part 1): list, create or revoke.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenAction {
+    /// `token list`: print every named token without its value or hash.
+    List,
+    /// `token create NAME --role ROLE`: create a token and print its value
+    /// once.
+    Create {
+        /// Token name.
+        name: String,
+        /// What the token may do.
+        role: Role,
+    },
+    /// `token revoke NAME`: stop a token from authenticating.
+    Revoke {
+        /// Token name.
+        name: String,
+    },
 }
 
 /// What `rustflow variable` does (RF-116 part 3): list, set or delete.
@@ -260,6 +289,8 @@ Usage:
                   [--dry-run] [--state-dir DIR]
   rustflow export RUN_ID --out DIR [--state-dir DIR]
   rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
+  rustflow token list|create NAME --role admin|operator|viewer|revoke NAME
+                  [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
 
@@ -281,6 +312,8 @@ Commands:
   export    write a run's record and output to files under DIR
   variable  list, set or delete stored variables that pipelines read with
             {variable: NAME} when a task starts
+  token     list, create or revoke named API tokens and their roles (the
+            value is printed once at creation)
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -856,6 +889,55 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 _ => return Err(usage("variable needs list, set NAME VALUE or delete NAME")),
             };
             Ok(Command::Variable {
+                action,
+                state_dir: p.path("--state-dir"),
+            })
+        }
+        "token" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--role", "--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            let words: Vec<&str> = p.positionals.iter().map(String::as_str).collect();
+            let action = match words.as_slice() {
+                ["list"] => TokenAction::List,
+                ["create", name] => {
+                    let role = p
+                        .value("--role")
+                        .ok_or_else(|| usage("token create needs --role admin|operator|viewer"))?;
+                    let role = Role::parse(role).ok_or_else(|| {
+                        usage(format!(
+                            "--role must be admin, operator or viewer, not `{}`",
+                            role.escape_default()
+                        ))
+                    })?;
+                    TokenAction::Create {
+                        name: (*name).to_owned(),
+                        role,
+                    }
+                }
+                ["revoke", name] => TokenAction::Revoke {
+                    name: (*name).to_owned(),
+                },
+                ["create", ..] => return Err(usage("token create needs NAME")),
+                ["revoke", ..] => return Err(usage("token revoke needs NAME")),
+                ["list", ..] => return Err(usage("token list takes no other arguments")),
+                [other, ..] => {
+                    return Err(usage(format!(
+                        "token needs list, create NAME --role ROLE or revoke NAME, not `{}`",
+                        other.escape_default()
+                    )));
+                }
+                _ => {
+                    return Err(usage(
+                        "token needs list, create NAME --role ROLE or revoke NAME",
+                    ));
+                }
+            };
+            Ok(Command::Token {
                 action,
                 state_dir: p.path("--state-dir"),
             })

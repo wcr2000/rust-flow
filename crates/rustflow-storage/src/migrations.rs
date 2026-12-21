@@ -364,10 +364,26 @@ CREATE INDEX variable_audit_by_name ON variable_audit (name, id);
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 12,
+        name: "named API tokens and their roles",
+        sql: r#"
+-- RF-105 part 1: named API tokens. Only the SHA-256 hash of a token value is
+-- stored; the value is shown once when the token is created.
+CREATE TABLE api_token (
+    name       TEXT PRIMARY KEY,
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 11;
+pub const LATEST_SCHEMA_VERSION: u32 = 12;
 
 #[cfg(test)]
 mod tests {
