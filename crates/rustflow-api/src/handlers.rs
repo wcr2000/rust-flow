@@ -642,7 +642,7 @@ fn list_datasets(state: &ApiState) -> ApiResult {
 /// Every named API token (RF-105), by name; never a value or hash.
 fn list_tokens(state: &ApiState) -> ApiResult {
     let tokens = state.with_store(|st| st.tokens())?;
-    let items = tokens.iter().map(|t| token_json(t));
+    let items = tokens.iter().map(token_json);
     Ok((200, Obj::new().raw("tokens", &array(items)).finish()))
 }
 
