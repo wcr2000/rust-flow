@@ -32,6 +32,11 @@ use crate::{
     record_result_with_output, tick_scoped,
 };
 
+/// How often a runner refreshes its row in the worker registry (RF-113,
+/// ADR-016). A row whose `last_seen_at` is older than three of these is
+/// stale (`WORKER_STALE_AFTER_MS` in the store).
+pub const WORKER_HEARTBEAT_MS: i64 = 5_000;
+
 /// How a [`Runner`] works.
 #[derive(Debug, Clone)]
 pub struct RunnerConfig {
@@ -453,6 +458,11 @@ pub struct Runner {
     /// Draining (RF-113): no new tasks start; running ones are supervised
     /// and recorded as usual.
     draining: bool,
+    /// When this runner last wrote its row in the worker registry; `None`
+    /// until the first step that registered it.
+    last_heartbeat: Option<UnixMillis>,
+    /// Whether this runner has a row in the worker registry.
+    registered: bool,
 }
 
 impl std::fmt::Debug for Runner {
@@ -487,6 +497,8 @@ impl Runner {
             limited: BTreeSet::new(),
             map_lists: HashMap::new(),
             draining: false,
+            last_heartbeat: None,
+            registered: false,
         }
     }
 
@@ -507,6 +519,34 @@ impl Runner {
     /// Whether [`Runner::drain`] was called.
     pub fn is_draining(&self) -> bool {
         self.draining
+    }
+
+    /// Write this runner's row in the worker registry (RF-113, ADR-016) at
+    /// its first step, then at most every [`WORKER_HEARTBEAT_MS`]. A runner
+    /// with `only_run` (`rustflow run`) and one that was draining from its
+    /// first step (`serve --no-execute`) never registers; one that has
+    /// registered keeps its row fresh while it drains, until
+    /// [`Runner::shutdown`] removes it. A write that fails is tried again on
+    /// the next step and never fails the step: the registry is a diagnostic
+    /// view, not task state.
+    fn heartbeat(&mut self, store: &mut Store, now: UnixMillis) {
+        let due = match self.last_heartbeat {
+            None => true,
+            Some(last) => now.0.saturating_sub(last.0) >= WORKER_HEARTBEAT_MS,
+        };
+        if !due {
+            return;
+        }
+        let registered = store.register_worker(
+            &self.config.worker_id,
+            &self.config.pools,
+            self.config.parallel,
+            now,
+        );
+        if registered.is_ok() {
+            self.registered = true;
+            self.last_heartbeat = Some(now);
+        }
     }
 
     /// Write output and results that earlier steps or [`Runner::shutdown`]
@@ -556,6 +596,9 @@ impl Runner {
     /// renewed, fenced out) even when writing output failed.
     pub fn step(&mut self, store: &mut Store, now: UnixMillis) -> Result<StepReport> {
         let mut report = StepReport::default();
+        if self.config.only_run.is_none() && (self.registered || !self.draining) {
+            self.heartbeat(store, now);
+        }
         let mut first_error = None;
         let mut keep = |r: Result<()>| {
             if let Err(e) = r {
@@ -640,6 +683,11 @@ impl Runner {
         }
         if let Err(e) = self.record_pending(store, now, None) {
             first_error.get_or_insert(e);
+        }
+        if self.registered {
+            let _ = store.remove_worker(&self.config.worker_id);
+            self.registered = false;
+            self.last_heartbeat = None;
         }
         match first_error {
             Some(e) => Err(e),

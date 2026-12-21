@@ -254,6 +254,19 @@ CREATE TABLE token_audit (
 CREATE INDEX token_audit_by_name ON token_audit (name, id);
 "#,
     },
+    PgMigration {
+        version: 15,
+        sql: r#"
+CREATE TABLE worker (
+    worker_id    TEXT COLLATE "C" PRIMARY KEY,
+    pools        TEXT COLLATE "C" NOT NULL,
+    slots        BIGINT NOT NULL CHECK (slots >= 1),
+    started_at   BIGINT NOT NULL,
+    last_seen_at BIGINT NOT NULL
+);
+CREATE INDEX worker_by_seen ON worker (last_seen_at);
+"#,
+    },
 ];
 
 #[cfg(test)]

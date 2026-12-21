@@ -434,3 +434,93 @@ fn a_fixture_run_has_the_same_states_and_outputs_locally_and_with_a_worker() {
         "{worker_status}"
     );
 }
+fn workers_cmd(d: &TempDir) -> (Option<i32>, String, String) {
+    let o = Command::new(BIN)
+        .args(["workers", "--state-dir", &d.state()])
+        .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
+        .output()
+        .unwrap();
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn workers_parses_a_state_dir_and_refuses_positionals() {
+    let inv = parse_invocation(&args(&["workers", "--state-dir", "s"])).unwrap();
+    assert_eq!(
+        inv.command,
+        Parsed::Workers {
+            state_dir: Some(PathBuf::from("s")),
+        }
+    );
+    assert!(parse_invocation(&args(&["workers", "extra"])).is_err());
+}
+
+#[test]
+fn workers_lists_a_running_worker_until_it_stops() {
+    let d = TempDir::new("rf113-registry");
+    d.write(
+        "dags/p.yaml",
+        "version: 1\nname: p\ntasks:\n  t:\n    command: [\"true\"]\n",
+    );
+    let (mut serve, _addr) = scheduler(&d);
+    // `serve --no-execute` runs no tasks, so it never registers.
+    let (code, out, err) = workers_cmd(&d);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out.trim(), "no workers registered");
+
+    let (mut worker, rx) = spawn(&[
+        "worker",
+        "--pool",
+        "big",
+        "--parallel",
+        "2",
+        "--state-dir",
+        &d.state(),
+    ]);
+    let ready = wait_line(&rx, "worker ");
+    let id = ready.split_whitespace().nth(1).unwrap().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let line = loop {
+        let (code, out, err) = workers_cmd(&d);
+        assert_eq!(code, Some(0), "{err}");
+        if let Some(line) = out.lines().find(|l| l.starts_with(&id)).map(str::to_owned) {
+            break line;
+        }
+        assert!(Instant::now() < deadline, "{id} not listed: {out}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(line.contains("pools big slots=2 started="), "{line}");
+    assert!(line.contains(" last_seen="), "{line}");
+    assert!(!line.contains(" stale"), "{line}");
+
+    // A normal stop removes the row.
+    assert_eq!(stop(&mut worker), 0);
+    let (code, out, err) = workers_cmd(&d);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out.trim(), "no workers registered");
+    assert_eq!(stop(&mut serve), 0);
+
+    let missing = Command::new(BIN)
+        .args([
+            "workers",
+            "--state-dir",
+            &d.path("nowhere").display().to_string(),
+        ])
+        .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1), "{missing:?}");
+    let bad = Command::new(BIN)
+        .args(["workers", "extra", "--state-dir", &d.state()])
+        .env_remove("RUSTFLOW_HOME")
+        .env_remove("RUSTFLOW_LOG_FORMAT")
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+}
