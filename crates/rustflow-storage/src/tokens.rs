@@ -167,12 +167,12 @@ impl Store {
     ) -> Result<TokenRecord> {
         check_name(name)?;
         check_value(value)?;
-        if let Some(at) = expires_at {
-            if at.0 <= now.0 {
-                return Err(StoreError::Invalid(
-                    "token expiry must be in the future".to_owned(),
-                ));
-            }
+        if let Some(at) = expires_at
+            && at.0 <= now.0
+        {
+            return Err(StoreError::Invalid(
+                "token expiry must be in the future".to_owned(),
+            ));
         }
         let hash = hash_token(value);
         let tx = self
