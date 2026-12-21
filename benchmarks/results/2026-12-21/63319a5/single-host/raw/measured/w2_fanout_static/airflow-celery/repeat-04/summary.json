@@ -1,0 +1,183 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w2_fanout_static",
+    "pipelines": [
+      "w2_static_d1s_c16"
+    ],
+    "kind": "serial",
+    "repeat": 4,
+    "start_ms": 1797791456134,
+    "end_ms": 1797791511719
+  },
+  "runs_triggered": 2,
+  "runs_seen": 2,
+  "pre_window_runs": 0,
+  "run_states": {
+    "success": 2
+  },
+  "attempts": 204,
+  "effects": 204,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 2,
+      "p50": 596,
+      "p95": 13361,
+      "p99": 13361,
+      "min": 596,
+      "max": 13361
+    },
+    "first_user_ms": {
+      "n": 2,
+      "p50": 811.50390625,
+      "p95": 15505.380615234375,
+      "p99": 15505.380615234375,
+      "min": 811.50390625,
+      "max": 15505.380615234375
+    },
+    "dispatch_ms": {
+      "n": 204,
+      "p50": 6251,
+      "p95": 12948,
+      "p99": 15317,
+      "min": 25,
+      "max": 15320
+    },
+    "handoff_ms": {
+      "n": 202,
+      "p50": 6557,
+      "p95": 13893,
+      "p99": 16264,
+      "min": 71,
+      "max": 16267
+    },
+    "handoff_user_ms": {
+      "n": 202,
+      "p50": 7107.90966796875,
+      "p95": 14469.911865234375,
+      "p99": 16529.220703125,
+      "min": 294.435302734375,
+      "max": 16536.114501953125
+    },
+    "overhead_ms": {
+      "n": 2,
+      "p50": 18568.0,
+      "p95": 30289.0,
+      "p99": 30289.0,
+      "min": 18568.0,
+      "max": 30289.0
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": true,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "postgres": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 134.93359375,
+          "p95": 139.6484375,
+          "p99": 152.76953125,
+          "min": 84.09375,
+          "max": 152.76953125
+        },
+        "cpu_seconds": 8.221782000000001
+      },
+      "redis": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 6.58984375,
+          "p95": 6.8984375,
+          "p99": 6.93359375,
+          "min": 3.96875,
+          "max": 6.93359375
+        },
+        "cpu_seconds": 0.833255
+      },
+      "api-server": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 268.83203125,
+          "p95": 271.66015625,
+          "p99": 272.15625,
+          "min": 229.81640625,
+          "max": 272.15625
+        },
+        "cpu_seconds": 13.292508999999999
+      },
+      "scheduler": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 208.08203125,
+          "p95": 246.0078125,
+          "p99": 340.42578125,
+          "min": 143.21875,
+          "max": 340.42578125
+        },
+        "cpu_seconds": 13.600675
+      },
+      "dag-processor": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 187.79296875,
+          "p95": 187.9375,
+          "p99": 187.94140625,
+          "min": 186.2578125,
+          "max": 187.94140625
+        },
+        "cpu_seconds": 1.1941310000000005
+      },
+      "worker": {
+        "samples": 55,
+        "mem_mib": {
+          "n": 55,
+          "p50": 4060.90625,
+          "p95": 4501.7578125,
+          "p99": 4502.54296875,
+          "min": 136.765625,
+          "max": 4502.54296875
+        },
+        "cpu_seconds": 95.176302
+      }
+    },
+    "total_mem_mib": {
+      "n": 55,
+      "p50": 4873.12890625,
+      "p95": 5313.54296875,
+      "p99": 5315.5625,
+      "min": 785.8046875,
+      "max": 5315.5625
+    },
+    "total_peak_mib": 5315.5625,
+    "total_cpu_seconds": 132.318654
+  }
+}
