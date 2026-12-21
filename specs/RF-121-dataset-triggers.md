@@ -5,6 +5,8 @@ Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #33); no Airflow code was consulted.
 Builds on: RF-003 (store), RF-005 (results), RF-006 (schedules and pause),
 RF-118 (retention).
+Design record: `docs/adr/ADR-017-external-dataset-events.md` (external
+dataset events).
 
 ## Why
 
@@ -71,6 +73,25 @@ who wants the consumers to run can start them by hand.
 Producing runs started by `rustflow run`, `serve`, a schedule or the API all
 record events. Consumers are only started by `serve`.
 
+### Events from outside RustFlow
+
+A dataset can also be updated by something that is not a RustFlow task:
+
+- `POST /api/v1/datasets/events` (operator or admin) with body
+  `{"dataset": "warehouse/orders"}` records one event and answers `201`
+  `{"event_id": 12, "dataset": "warehouse/orders", "workflow": null, "run_id": null, "task_id": null, "at": "2026-12-21T14:00:00Z"}`.
+- `rustflow dataset update warehouse/orders` records one from the state
+  directory (or the PostgreSQL store) and prints
+  `dataset warehouse/orders updated (event 12)`.
+
+An external event is an ordinary event otherwise: `serve` uses it on its
+next pass, it counts for `all` and `any`, it appears in
+`GET /api/v1/datasets` with `workflow`, `run_id` and `task_id` null, and
+retention holds it like a task event. The name must be a valid dataset name
+(see above): an invalid name is `400` from the API and exit `1` from the
+CLI, and records nothing. Nothing records which client sent the event, and
+no pipeline has to exist for the dataset.
+
 ## Triggering
 
 `serve` registers the trigger of every pipeline it loads, next to its
@@ -121,8 +142,10 @@ evaluation starts one run for all of them if they meet the condition.
 `GET /api/v1/datasets` lists every dataset that has events, with its event
 count and latest event, and every trigger with its datasets, mode, paused
 flag, cursor and `updated`: the listed datasets that have events the trigger
-has not used yet. `GET /api/v1/workflows` and `/workflows/{name}` show
-`trigger` (`{datasets, mode}` or null). See the RF-007 API table.
+has not used yet. `POST /api/v1/datasets/events` records an external event
+(see Events from outside RustFlow). `GET /api/v1/workflows` and
+`/workflows/{name}` show `trigger` (`{datasets, mode}` or null). See the
+RF-007 API table.
 
 ## Retention
 
@@ -137,10 +160,13 @@ printed as `dataset events`.
 
 Migration 7 adds `dataset_event` (no foreign key to `run`, so a run can be
 deleted by retention while its events are still needed) and
-`dataset_consumer` (one row per pipeline with a trigger).
+`dataset_consumer` (one row per pipeline with a trigger). Migration 16 makes
+`dataset_event.workflow`, `run_id` and `task_id` nullable with a constraint
+that all three are null or all three are set, so an event with no producer
+(migration 16, ADR-017) fits beside task events.
 
 ## Not in this change
 
 - No dashboard view of datasets yet; use the API.
-- Events cannot be created by hand or from outside RustFlow yet.
+- No event payload: a dataset event is a name and a time only.
 - A run does not record which events started it beyond its run key.

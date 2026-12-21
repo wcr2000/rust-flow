@@ -80,8 +80,8 @@ fn a_successful_producer_records_an_event_and_starts_the_consumer() {
     assert_eq!(ds.len(), 1);
     assert_eq!(ds[0].name, "orders");
     assert_eq!(ds[0].events, 1);
-    assert_eq!(ds[0].last.workflow, "load");
-    assert_eq!(ds[0].last.task_id, "write");
+    assert_eq!(ds[0].last.workflow.as_deref(), Some("load"));
+    assert_eq!(ds[0].last.task_id.as_deref(), Some("write"));
 
     let report = evaluate_datasets(&mut store, now()).unwrap();
     assert_eq!(report.created.len(), 1, "{report:?}");
@@ -382,5 +382,53 @@ fn evaluation_can_be_limited_to_loaded_pipelines() {
     assert_eq!(
         evaluate_datasets(&mut store, now()).unwrap().created.len(),
         1
+    );
+}
+
+#[test]
+fn an_external_event_starts_a_consumer_like_a_task_event() {
+    let mut store = Store::open_for_tests().unwrap();
+    register_dataset_trigger(&mut store, &consumer("orders, customers", "all"), now()).unwrap();
+    let orders = store
+        .record_external_dataset_event("orders", now())
+        .unwrap();
+    assert_eq!(orders.workflow, None);
+    assert_eq!(orders.run_id, None);
+    assert_eq!(orders.task_id, None);
+    // One of two datasets is not enough for `all`.
+    assert!(
+        evaluate_datasets(&mut store, now())
+            .unwrap()
+            .created
+            .is_empty()
+    );
+    let customers = store
+        .record_external_dataset_event("customers", now())
+        .unwrap();
+    assert!(customers.event_id > orders.event_id);
+    let ds = store.datasets().unwrap();
+    assert_eq!(ds.len(), 2);
+    assert!(
+        ds.iter()
+            .all(|d| d.last.workflow.is_none() && d.last.run_id.is_none()),
+        "{ds:?}"
+    );
+    let report = evaluate_datasets(&mut store, now()).unwrap();
+    assert_eq!(report.created.len(), 1, "{report:?}");
+    let created = &report.created[0];
+    assert_eq!(created.workflow, "report");
+    assert_eq!(
+        store.run(&created.run_id).unwrap().unwrap().run_key,
+        dataset_run_key(customers.event_id)
+    );
+    assert_eq!(
+        store.consumer("report").unwrap().unwrap().cursor,
+        customers.event_id
+    );
+    assert!(
+        evaluate_datasets(&mut store, now())
+            .unwrap()
+            .created
+            .is_empty()
     );
 }

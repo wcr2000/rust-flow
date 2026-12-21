@@ -427,10 +427,37 @@ CREATE INDEX worker_by_seen ON worker (last_seen_at);
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 16,
+        name: "external dataset events",
+        sql: r#"
+-- RF-121 (ADR-017): an event recorded from outside RustFlow has no
+-- producing pipeline, run or task. SQLite cannot drop NOT NULL, so rebuild
+-- the table keeping every row and event_id; the three origin columns are
+-- either all null or all set.
+CREATE TABLE dataset_event_new (
+    event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset    TEXT NOT NULL CHECK (length(dataset) BETWEEN 1 AND 200),
+    workflow   TEXT,
+    run_id     TEXT,
+    task_id    TEXT,
+    created_at INTEGER NOT NULL,
+    CHECK ((workflow IS NULL) = (run_id IS NULL)
+       AND (workflow IS NULL) = (task_id IS NULL))
+);
+INSERT INTO dataset_event_new (event_id, dataset, workflow, run_id, task_id, created_at)
+    SELECT event_id, dataset, workflow, run_id, task_id, created_at
+    FROM dataset_event ORDER BY event_id;
+DROP TABLE dataset_event;
+ALTER TABLE dataset_event_new RENAME TO dataset_event;
+CREATE INDEX dataset_event_by_name ON dataset_event (dataset, event_id);
+"#,
+        rebuilds_tables: true,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 15;
+pub const LATEST_SCHEMA_VERSION: u32 = 16;
 
 #[cfg(test)]
 mod tests {

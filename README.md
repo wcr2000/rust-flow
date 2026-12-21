@@ -28,7 +28,7 @@ upstream material is attributed under its applicable license.
 | Local process executor: no shell, clean environment, timeouts, cancel, process-group kill, output cap | RF-004 |
 | Cron schedules with IANA time zones, DST policy, catchup, pause and resume; manual runs with idempotency keys | RF-006 |
 | Start dates, logical intervals and explicit backfill of past fire times (`rustflow backfill`, `POST /api/v1/workflows/{name}/backfill`) | RF-102 |
-| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `variable`, `token`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
+| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `variable`, `dataset`, `token`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
 | Stored task logs with best-effort redaction and retention, run export, graph endpoints, dashboard at `/ui/` | RF-008 |
 | PostgreSQL store for many hosts, next to the SQLite default | RF-101 |
 | Task outputs passed between tasks as JSON; typed run parameters | RF-111, RF-119 |
@@ -40,15 +40,14 @@ upstream material is attributed under its applicable license.
 | Dynamic task mapping | RF-117 |
 | Run history retention | RF-118 |
 | Tasks in containers (Docker, Podman) or Kubernetes pods | RF-120 |
-| Runs started when another pipeline updates a dataset | RF-121 |
+| Runs started when another pipeline updates a dataset, or when an external system does (`rustflow dataset update`, `/api/v1/datasets/events`) | RF-121 |
 | Scheduler failover between `serve` processes | RF-130 |
 | Prometheus `/metrics`, health checks, JSON logs | RF-131 |
 | `rustflow db status` and `db upgrade` | RF-132 |
 | Deployment files (Kubernetes, single host) and a side-by-side trial kit | RF-140 |
 | Benchmark suite against Airflow (`benchmarks/`) | tooling in place; **no results yet** |
 
-Not done yet: dataset events from
-outside RustFlow, mapping over a mapped task, secret references for
+Not done yet: mapping over a mapped task, secret references for
 container tasks (RF-116), TLS in RustFlow itself (it ends at a proxy,
 ADR-008), TLS to PostgreSQL, and users, SSO or per-project permissions
 for API tokens (coarse roles ship in RF-105 part 1, ADR-013).

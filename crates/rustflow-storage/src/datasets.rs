@@ -7,7 +7,7 @@
 //! already used, so every event is used at most once per consumer.
 
 use crate::db::{Conn, OptionalExtension, Row, TransactionBehavior, params};
-use rustflow_core::UnixMillis;
+use rustflow_core::{MAX_DATASET_NAME_LEN, UnixMillis, is_dataset_name};
 
 use crate::{CreatedRun, NewRun, Result, Store, StoreError, Trigger, create_run_in, version_for};
 
@@ -98,13 +98,14 @@ pub struct DatasetEvent {
     pub event_id: i64,
     /// Dataset name.
     pub dataset: String,
-    /// Producing pipeline.
-    pub workflow: String,
-    /// Producing run.
-    pub run_id: String,
-    /// Producing task.
-    pub task_id: String,
-    /// When the task succeeded.
+    /// Producing pipeline; `None` for an event recorded from outside
+    /// RustFlow (ADR-017).
+    pub workflow: Option<String>,
+    /// Producing run; `None` for an event recorded from outside.
+    pub run_id: Option<String>,
+    /// Producing task; `None` for an event recorded from outside.
+    pub task_id: Option<String>,
+    /// When the task succeeded, or when the external event was recorded.
     pub created_at: UnixMillis,
 }
 
@@ -371,6 +372,41 @@ impl Store {
             })
         })?;
         Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
+    }
+
+    /// Record that something outside RustFlow updated `dataset` (RF-121,
+    /// ADR-017): the event has no producing pipeline, run or task. The name
+    /// must be a valid dataset name; nothing else is checked because a
+    /// dataset name is only a label.
+    pub fn record_external_dataset_event(
+        &mut self,
+        dataset: &str,
+        now: UnixMillis,
+    ) -> Result<DatasetEvent> {
+        if !is_dataset_name(dataset) {
+            return Err(StoreError::Invalid(format!(
+                "`{}` is not a valid dataset name ([A-Za-z0-9_.:/-], 1-{MAX_DATASET_NAME_LEN} characters, starting with a letter, digit or `_`)",
+                dataset.escape_default()
+            )));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let event_id: i64 = tx.query_row(
+            "INSERT INTO dataset_event (dataset, workflow, run_id, task_id, created_at)
+             VALUES (?1, NULL, NULL, NULL, ?2) RETURNING event_id",
+            params![dataset, now.0],
+            |r| r.get(0),
+        )?;
+        tx.commit()?;
+        Ok(DatasetEvent {
+            event_id,
+            dataset: dataset.to_owned(),
+            workflow: None,
+            run_id: None,
+            task_id: None,
+            created_at: now,
+        })
     }
 
     /// The newest `limit` events of one dataset, newest first.

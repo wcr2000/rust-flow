@@ -267,6 +267,17 @@ CREATE TABLE worker (
 CREATE INDEX worker_by_seen ON worker (last_seen_at);
 "#,
     },
+    PgMigration {
+        version: 16,
+        sql: r#"
+ALTER TABLE dataset_event ALTER COLUMN workflow DROP NOT NULL;
+ALTER TABLE dataset_event ALTER COLUMN run_id DROP NOT NULL;
+ALTER TABLE dataset_event ALTER COLUMN task_id DROP NOT NULL;
+ALTER TABLE dataset_event ADD CONSTRAINT dataset_event_origin_all_or_none
+    CHECK ((workflow IS NULL) = (run_id IS NULL)
+       AND (workflow IS NULL) = (task_id IS NULL));
+"#,
+    },
 ];
 
 #[cfg(test)]

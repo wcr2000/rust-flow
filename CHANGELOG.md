@@ -26,6 +26,12 @@ a minor version may change the pipeline format, the API or the store.
   read oldest first through the admin-only `GET /api/v1/audit/tokens`
   endpoint or `rustflow token audit [NAME] [--limit N]`; schema
   migration 14 adds the `token_audit` table on SQLite and PostgreSQL.
+- Dataset events from outside RustFlow (RF-121, ADR-017):
+  `POST /api/v1/datasets/events` (operator or admin) and `rustflow dataset
+  update NAME` record an event with no producing pipeline, run or task, so
+  an external loader can feed a `trigger: { datasets: [...] }` pipeline
+  without a wrapper pipeline; schema migration 16 makes the producer
+  columns of `dataset_event` nullable on SQLite and PostgreSQL.
 
 ## [0.1.0] - 2026-12-20
 

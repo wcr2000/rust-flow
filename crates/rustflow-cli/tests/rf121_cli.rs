@@ -138,3 +138,104 @@ fn a_producer_run_starts_the_consumer_under_serve() {
         text(&rustflow(&["status", "--workflow", "report", "--state-dir", &d.state()]).stdout);
     assert_eq!(all.lines().count(), 1, "{all}");
 }
+
+#[test]
+fn dataset_update_records_events_that_serve_then_uses() {
+    let d = TempDir::new("rf121-dataset");
+    d.write("dags/report.yaml", REPORT);
+
+    let mut child = cmd(&[
+        "serve",
+        "--pipelines",
+        d.path("dags").to_str().unwrap(),
+        "--bind",
+        "127.0.0.1:0",
+        "--state-dir",
+        &d.state(),
+    ])
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+    let out = child.stdout.take().unwrap();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(l) if l.starts_with("listening on ") => break,
+            Ok(_) => {}
+            Err(e) => panic!("serve did not start: {e}"),
+        }
+    }
+
+    // The trigger is registered now, so these two events are the ones it waits for.
+    for n in 1..=2 {
+        let o = rustflow(&["dataset", "update", "orders", "--state-dir", &d.state()]);
+        assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+        assert_eq!(
+            text(&o.stdout).trim(),
+            format!("dataset orders updated (event {n})")
+        );
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let line = loop {
+        let o = rustflow(&["status", "--workflow", "report", "--state-dir", &d.state()]);
+        let s = text(&o.stdout);
+        if let Some(l) = s.lines().find(|l| l.contains(" report succeeded ")) {
+            break l.to_owned();
+        }
+        assert!(Instant::now() < deadline, "no succeeded report run: {s}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let run_id = line.split(' ').next().unwrap();
+    let detail = text(&rustflow(&["status", run_id, "--state-dir", &d.state()]).stdout);
+    assert!(detail.contains(" key=dataset:2 "), "{detail}");
+
+    let st = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(0));
+            break;
+        }
+        assert!(Instant::now() < deadline, "serve did not stop");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let all =
+        text(&rustflow(&["status", "--workflow", "report", "--state-dir", &d.state()]).stdout);
+    assert_eq!(all.lines().count(), 1, "one run for both events: {all}");
+}
+
+#[test]
+fn dataset_update_refuses_bad_names_and_misuse() {
+    let d = TempDir::new("rf121-dataset-bad");
+    let o = rustflow(&["dataset", "update", "bad name", "--state-dir", &d.state()]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stdout));
+    assert!(
+        text(&o.stderr).contains("not a valid dataset name"),
+        "{}",
+        text(&o.stderr)
+    );
+    for args in [
+        &["dataset"][..],
+        &["dataset", "update"][..],
+        &["dataset", "nope", "x"][..],
+    ] {
+        let o = rustflow(args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+        assert!(o.stdout.is_empty(), "{args:?}");
+    }
+}
