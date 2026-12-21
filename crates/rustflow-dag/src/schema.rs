@@ -74,6 +74,9 @@ pub enum EnvValue {
     /// A reference to a stored variable the worker reads when the task starts
     /// (RF-116).
     Variable(String),
+    /// A Kubernetes Secret key a pod reads directly (RF-120, ADR-019). The
+    /// value never passes through the worker.
+    K8sSecret(K8sSecretRef),
 }
 
 /// A parsed secret reference `provider:name#field` (RF-116). The worker, not
@@ -96,6 +99,21 @@ pub const MAX_SECRET_NAME_LEN: usize = 256;
 pub const MAX_SECRET_FIELD_LEN: usize = 64;
 /// Upper bound for a variable name (RF-116).
 pub const MAX_VARIABLE_NAME_LEN: usize = 64;
+
+/// A parsed Kubernetes Secret reference `name#key` (RF-120, ADR-019). The pod
+/// spec names the Secret and key; no worker ever holds the value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct K8sSecretRef {
+    /// Secret name: a DNS subdomain of `a-z`, `0-9`, `-` and `.`.
+    pub name: String,
+    /// Key inside the Secret.
+    pub key: String,
+}
+
+/// Upper bound for a Kubernetes Secret name (RF-120).
+pub const MAX_K8S_SECRET_NAME_LEN: usize = 253;
+/// Upper bound for a Kubernetes Secret key (RF-120).
+pub const MAX_K8S_SECRET_KEY_LEN: usize = 253;
 
 /// Environment variable prefix reserved for values RustFlow sets (RF-111).
 pub const RESERVED_ENV_PREFIX: &str = "RUSTFLOW_";
@@ -639,7 +657,7 @@ const CONTAINER_FIELDS: &[&str] = &[
 ];
 const MAP_FIELDS: &[&str] = &["over", "path", "max_copies"];
 const SENSOR_FIELDS: &[&str] = &["poke_interval_seconds", "timeout_seconds"];
-const ENV_REF_FIELDS: &[&str] = &["from_env", "secret", "variable"];
+const ENV_REF_FIELDS: &[&str] = &["from_env", "secret", "variable", "k8s_secret"];
 
 fn is_identifier(s: &str) -> bool {
     let mut chars = s.chars();
@@ -690,6 +708,45 @@ fn is_variable_name(s: &str) -> bool {
         && s.len() <= MAX_VARIABLE_NAME_LEN
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
+fn is_k8s_secret_name(s: &str) -> bool {
+    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    !s.is_empty()
+        && s.len() <= MAX_K8S_SECRET_NAME_LEN
+        && s.bytes().all(|b| alnum(b) || matches!(b, b'-' | b'.'))
+        && s.as_bytes().first().is_some_and(|b| alnum(*b))
+        && s.as_bytes().last().is_some_and(|b| alnum(*b))
+}
+
+fn is_k8s_secret_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_K8S_SECRET_KEY_LEN
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+/// Parse a Kubernetes Secret reference `name#key` (RF-120). The schema checks
+/// the grammar only; whether the task can use the reference is decided when
+/// it starts.
+fn parse_k8s_secret_ref(s: &str) -> Result<K8sSecretRef, String> {
+    let Some((name, key)) = s.split_once('#') else {
+        return Err("write it as `secret-name#key`".into());
+    };
+    if !is_k8s_secret_name(name) {
+        return Err(format!(
+            "the Secret name must be 1-{MAX_K8S_SECRET_NAME_LEN} characters of a-z, 0-9, `-` or `.`, starting and ending with a letter or digit"
+        ));
+    }
+    if !is_k8s_secret_key(key) {
+        return Err(format!(
+            "the key after `#` must be 1-{MAX_K8S_SECRET_KEY_LEN} characters of A-Z, a-z, 0-9, `_`, `-` or `.`"
+        ));
+    }
+    Ok(K8sSecretRef {
+        name: name.to_owned(),
+        key: key.to_owned(),
+    })
 }
 
 /// Parse a secret reference `provider:name` or `provider:name#field`
@@ -2015,7 +2072,7 @@ impl Decoder {
                 other => {
                     self.wrong_type(
                         &p,
-                        "a string or a reference mapping (`from_env`, `secret` or `variable`)",
+                        "a string or a reference mapping (`from_env`, `secret`, `variable` or `k8s_secret`)",
                         other,
                     );
                     None
@@ -2045,7 +2102,7 @@ impl Decoder {
                 self.push(
                     K::MissingField,
                     path,
-                    "expected exactly one of `from_env`, `secret`, `variable`".into(),
+                    "expected exactly one of `from_env`, `secret`, `variable`, `k8s_secret`".into(),
                 );
                 return None;
             }
@@ -2054,7 +2111,7 @@ impl Decoder {
                     K::InvalidValue,
                     path,
                     format!(
-                        "`from_env`, `secret` and `variable` cannot be combined (found {})",
+                        "`from_env`, `secret`, `variable` and `k8s_secret` cannot be combined (found {})",
                         many.join(", ")
                     ),
                 );
@@ -2100,7 +2157,7 @@ impl Decoder {
                     None
                 }
             },
-            _ => match value {
+            "variable" => match value {
                 Value::Str(s) if is_variable_name(s) => Some(EnvValue::Variable(s.clone())),
                 Value::Str(s) => {
                     self.push(
@@ -2114,6 +2171,23 @@ impl Decoder {
                 }
                 other => {
                     self.wrong_type(&p, "a string", other);
+                    None
+                }
+            },
+            _ => match value {
+                Value::Str(s) => match parse_k8s_secret_ref(s) {
+                    Ok(r) => Some(EnvValue::K8sSecret(r)),
+                    Err(why) => {
+                        self.push(
+                            K::InvalidValue,
+                            p,
+                            format!("`{s}` is not a valid Kubernetes Secret reference: {why}"),
+                        );
+                        None
+                    }
+                },
+                other => {
+                    self.wrong_type(&p, "a string (`secret-name#key`)", other);
                     None
                 }
             },

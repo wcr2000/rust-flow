@@ -434,3 +434,101 @@ fn a_pod_deleted_while_running_fails_the_task() {
     assert!(logs.contains("was deleted before it finished"), "{logs}");
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
 }
+
+const K8S_SECRET_TASK: &str = r#"
+version: 1
+name: s
+tasks:
+  load:
+    runtime: container
+    image: registry.example.com/etl:1.4
+    env:
+      DB_PASSWORD: { k8s_secret: "db-creds#password" }
+      MODE: fast
+    command: [sh, -c, 'echo "mode=$MODE"']
+"#;
+
+#[test]
+fn a_kubernetes_secret_reference_becomes_a_secret_key_ref() {
+    let d = TempDir::new("rf120-k8s-secret");
+    let kubectl = d.engine("fake-kubectl");
+    let (o, logs) = run(
+        &d,
+        K8S_SECRET_TASK,
+        &[
+            "--container-backend",
+            "kubernetes",
+            "--container-cli",
+            &kubectl,
+        ],
+        "",
+    );
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}\n{logs}\n{}",
+        text(&o.stderr),
+        d.log()
+    );
+    assert!(logs.contains("mode=fast"), "{logs}");
+    let log = d.log();
+    let pod = log
+        .lines()
+        .find_map(|l| l.strip_prefix("pod:"))
+        .expect("pod created");
+    // The pod spec names the Secret and key; no value for the variable and
+    // no value from any provider every travels through the worker.
+    assert!(
+        pod.contains(
+            r#""name": "DB_PASSWORD", "valueFrom": {"secretKeyRef": {"key": "password", "name": "db-creds"}}"#
+        ),
+        "{pod}"
+    );
+    assert!(pod.contains(r#""name": "MODE", "value": "fast""#), "{pod}");
+    // The reference reaches the engine on standard input, never as an
+    // argument.
+    assert!(
+        !log.lines()
+            .any(|l| !l.starts_with("pod:") && l.contains("db-creds")),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_kubernetes_secret_reference_on_a_docker_backend_fails_the_task() {
+    let d = TempDir::new("rf120-k8s-secret-docker");
+    let docker = d.engine("fake-docker");
+    let (o, logs) = run(
+        &d,
+        K8S_SECRET_TASK,
+        &["--container-backend", "docker", "--container-cli", &docker],
+        "",
+    );
+    assert_eq!(o.status.code(), Some(1), "{}\n{logs}", text(&o.stderr));
+    assert!(
+        logs.contains(
+            "task variable DB_PASSWORD refers to Kubernetes Secret db-creds#password, \
+             which the container backend `docker` cannot supply"
+        ),
+        "{logs}"
+    );
+    assert_eq!(d.log(), "", "the engine is never called");
+}
+
+#[test]
+fn a_kubernetes_secret_reference_on_a_process_task_fails_the_task() {
+    let d = TempDir::new("rf120-k8s-secret-process");
+    let pipeline = "version: 1\nname: s\ntasks:\n  t:\n    env:\n      \
+                    DB_PASSWORD: { k8s_secret: \"db-creds#password\" }\n    \
+                    command: [sh, -c, 'echo ran']\n";
+    let (o, logs) = run(&d, pipeline, &[], "");
+    assert_eq!(o.status.code(), Some(1), "{}\n{logs}", text(&o.stderr));
+    assert!(
+        logs.contains(
+            "task variable DB_PASSWORD refers to a Kubernetes Secret, which only \
+             `runtime: container` tasks on the Kubernetes backend can use"
+        ),
+        "{logs}"
+    );
+    assert!(!logs.contains("ran"), "the task never started: {logs}");
+}

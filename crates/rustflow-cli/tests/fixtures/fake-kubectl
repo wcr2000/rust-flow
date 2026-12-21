@@ -38,7 +38,7 @@ if cmd == "create":
     d = pod_dir(name)
     os.makedirs(d, exist_ok=True)
     c = pod["spec"]["containers"][0]
-    env = {e["name"]: e["value"] for e in c.get("env", [])}
+    env = {e["name"]: e["value"] for e in c.get("env", []) if "value" in e}
     env.setdefault("PATH", os.environ.get("PATH", "/usr/bin:/bin"))
     env["FAKE_POD_DIR"] = d
     term = os.path.join(d, "termination-log")

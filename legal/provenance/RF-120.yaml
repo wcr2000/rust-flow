@@ -1,0 +1,44 @@
+id: RF-120
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-120-container-tasks.md
+    - specs/RF-116-secrets-and-variables.md
+    - docs/adr/ADR-012-secrets-and-variables.md
+    - docs/adr/ADR-019-kubernetes-secret-references.md
+    - docs/pipeline-reference.md
+    - issue #32 (RustFlow container and Kubernetes pod tasks)
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: specification_based
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements in issue #32 and Kubernetes' documented Pod env secretKeyRef shape
+derived_code: none
+destination_paths:
+  - specs/RF-120-container-tasks.md
+  - specs/RF-116-secrets-and-variables.md
+  - docs/pipeline-reference.md
+  - docs/adr/ADR-019-kubernetes-secret-references.md
+  - CHANGELOG.md
+  - crates/rustflow-dag/src/lib.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/tests/rf116_schema.rs
+  - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-cli/src/container.rs
+  - crates/rustflow-cli/tests/rf120_cli.rs
+  - crates/rustflow-cli/tests/fixtures/fake-kubectl
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

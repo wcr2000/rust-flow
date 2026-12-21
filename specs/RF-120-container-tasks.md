@@ -1,6 +1,7 @@
 # RF-120 — Container and Kubernetes pod tasks
 
-Status: implemented
+Status: implemented — including `{k8s_secret: ...}` references for
+Kubernetes pods (ADR-019)
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #32); no Airflow code was consulted.
 Builds on: RF-004 (executor: timeout, cancel, output capture), RF-005
@@ -130,8 +131,36 @@ into the container; the worker's `PATH`, `HOME` and the like do not.
   break cannot be passed this way and fails the attempt.
 - On Kubernetes, values are written into the pod spec, sent to `kubectl` on
   standard input. Anyone who can read pods in the namespace can read them;
-  use a namespace only RustFlow and its operators can read, or keep secrets
-  in Kubernetes and have the task read them (RF-116 will add references).
+  use a namespace only RustFlow and its operators can read, or refer to a
+  Kubernetes Secret with `{k8s_secret: "name#key"}` (below).
+
+### Kubernetes Secret references (ADR-019)
+
+`env` accepts a fourth reference form, `{k8s_secret: "secret-name#key"}`
+(ADR-019): the pod spec names the Secret and the key under
+`valueFrom.secretKeyRef`, and the kubelet injects the value. The value never
+passes through the worker, the pod spec or `kubectl`.
+
+- `secret-name`: 1–253 characters of `a-z`, `0-9`, `-`, `.`, starting and
+  ending with a letter or digit. `key`: 1–253 characters of `A-Z`, `a-z`,
+  `0-9`, `_`, `-`, `.`. A malformed reference is a schema diagnostic at
+  `tasks.<id>.env.<VAR>.k8s_secret`; whether the Secret and key exist is
+  decided by the cluster at pod start.
+- Only a `runtime: container` task on the `kubernetes` backend can use it.
+  On a process task the attempt fails before start with `task variable
+  <VAR> refers to a Kubernetes Secret, which only \`runtime: container\`
+  tasks on the Kubernetes backend can use; the task was not started`. On a
+  container task whose backend is `docker` or `podman` it fails with `task
+  variable <VAR> refers to Kubernetes Secret <name>#<key>, which the
+  container backend \`<backend>\` cannot supply; the task was not started`
+  and the engine is never called. The container runner itself refuses the
+  reference on any other backend with exit code 125.
+- The reference reaches the container runner as `--secret-env
+  VAR=name#key` (a reference, not a value): the variable is not forwarded
+  as a plain value and is not added to the attempt's redaction list.
+- A missing Secret or key fails the pod (`CreateContainerConfigError`,
+  exit code 125, reason in the log). The Secret must already exist in the
+  runner's namespace; RustFlow neither creates nor reads it.
 
 ## Output (RF-111)
 
