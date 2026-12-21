@@ -380,10 +380,20 @@ CREATE TABLE api_token (
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 13,
+        name: "optional token expiry",
+        sql: r#"
+-- RF-105 part 2: an optional expiry per named API token, in Unix
+-- milliseconds. NULL means the token does not expire (ADR-014).
+ALTER TABLE api_token ADD COLUMN expires_at INTEGER;
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 12;
+pub const LATEST_SCHEMA_VERSION: u32 = 13;
 
 #[cfg(test)]
 mod tests {

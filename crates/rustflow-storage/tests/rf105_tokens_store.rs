@@ -1,5 +1,5 @@
-//! RF-105 part 1: named API tokens with roles and revocation in the store.
-//! See specs/RF-105-auth-and-roles.md.
+//! RF-105 parts 1 and 2: named API tokens with roles, revocation and an
+//! optional expiry in the store. See specs/RF-105-auth-and-roles.md.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -98,15 +98,16 @@ fn a_created_token_is_stored_hashed_and_looked_up_by_name_and_bearer() {
     assert_eq!(deploy.name, "deploy");
     assert_eq!(deploy.role, Role::Operator);
     assert_eq!(deploy.created_at, T0);
+    assert_eq!(deploy.expires_at, None);
     assert_eq!(deploy.revoked_at, None);
     assert_eq!(s.token("deploy").unwrap(), Some(deploy.clone()));
     assert!(s.token("missing").unwrap().is_none());
     assert_eq!(
-        s.token_for_bearer(&value('a')).unwrap(),
+        s.token_for_bearer(&value('a'), T0).unwrap(),
         Some(deploy.clone())
     );
-    assert!(s.token_for_bearer(&value('b')).unwrap().is_none());
-    assert!(s.token_for_bearer("").unwrap().is_none());
+    assert!(s.token_for_bearer(&value('b'), T0).unwrap().is_none());
+    assert!(s.token_for_bearer("", T0).unwrap().is_none());
 
     let audit = s
         .create_token("audit", Role::Viewer, &value('b'), at(1))
@@ -116,11 +117,11 @@ fn a_created_token_is_stored_hashed_and_looked_up_by_name_and_bearer() {
         .unwrap();
     assert_eq!(s.tokens().unwrap(), vec![audit, deploy, admin]);
     assert_eq!(
-        s.token_for_bearer(&value('c')).unwrap().unwrap().role,
+        s.token_for_bearer(&value('c'), T0).unwrap().unwrap().role,
         Role::Admin
     );
     assert!(
-        s.token_for_bearer(&hash_token(&value('a')))
+        s.token_for_bearer(&hash_token(&value('a')), T0)
             .unwrap()
             .is_none()
     );
@@ -203,15 +204,76 @@ fn revoking_is_idempotent_and_stops_the_token_immediately() {
 
     let first = s.revoke_token("deploy", at(2)).unwrap().unwrap();
     assert_eq!(first.revoked_at, Some(at(2)));
-    assert!(s.token_for_bearer(&value('a')).unwrap().is_none());
+    assert!(s.token_for_bearer(&value('a'), at(2)).unwrap().is_none());
 
     let second = s.revoke_token("deploy", at(5)).unwrap().unwrap();
     assert_eq!(second.revoked_at, Some(at(2)));
     assert_eq!(s.token("deploy").unwrap().unwrap().revoked_at, Some(at(2)));
-    assert!(s.token_for_bearer(&value('a')).unwrap().is_none());
+    assert!(s.token_for_bearer(&value('a'), at(5)).unwrap().is_none());
     // Other tokens are unaffected.
     assert_eq!(
-        s.token_for_bearer(&value('b')).unwrap().unwrap().name,
+        s.token_for_bearer(&value('b'), at(5))
+            .unwrap()
+            .unwrap()
+            .name,
         "other"
+    );
+}
+
+#[test]
+fn an_expiring_token_stops_authenticating_at_its_expiry() {
+    let mut s = store();
+    let expires = at(60);
+    let t = s
+        .create_token_with_expiry("ci", Role::Operator, &value('a'), Some(expires), T0)
+        .unwrap();
+    assert_eq!(t.expires_at, Some(expires));
+    assert_eq!(t.created_at, T0);
+    assert_eq!(s.token("ci").unwrap().unwrap(), t);
+    assert_eq!(s.tokens().unwrap(), vec![t.clone()]);
+
+    // Valid before the expiry instant, expired at it and after it.
+    assert_eq!(
+        s.token_for_bearer(&value('a'), T0).unwrap(),
+        Some(t.clone())
+    );
+    assert!(s.token_for_bearer(&value('a'), at(59)).unwrap().is_some());
+    assert!(s.token_for_bearer(&value('a'), expires).unwrap().is_none());
+    assert!(s.token_for_bearer(&value('a'), at(61)).unwrap().is_none());
+
+    // The row keeps its expiry; an expired token can still be revoked once.
+    let revoked = s.revoke_token("ci", at(120)).unwrap().unwrap();
+    assert_eq!(revoked.revoked_at, Some(at(120)));
+    assert_eq!(revoked.expires_at, Some(expires));
+    assert_eq!(s.tokens().unwrap().len(), 1);
+}
+
+#[test]
+fn an_expiry_must_be_in_the_future_when_the_token_is_created() {
+    let mut s = store();
+    for bad in [T0, at(-1)] {
+        let e = s
+            .create_token_with_expiry("ci", Role::Viewer, &value('a'), Some(bad), T0)
+            .unwrap_err();
+        assert!(matches!(e, StoreError::Invalid(_)), "{bad:?}: {e}");
+    }
+    assert!(s.tokens().unwrap().is_empty());
+
+    // No expiry, and the smallest allowed one.
+    let plain = s
+        .create_token("plain", Role::Viewer, &value('b'), T0)
+        .unwrap();
+    assert_eq!(plain.expires_at, None);
+    let soon = s
+        .create_token_with_expiry("soon", Role::Viewer, &value('c'), Some(at(1)), T0)
+        .unwrap();
+    assert_eq!(soon.expires_at, Some(at(1)));
+    assert!(s.token_for_bearer(&value('c'), T0).unwrap().is_some());
+    assert!(s.token_for_bearer(&value('c'), at(1)).unwrap().is_none());
+    // A token without an expiry keeps working far in the future.
+    assert!(
+        s.token_for_bearer(&value('b'), at(10_000_000))
+            .unwrap()
+            .is_some()
     );
 }

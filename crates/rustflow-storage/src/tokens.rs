@@ -1,5 +1,5 @@
-//! Named API tokens, their roles and revocation (RF-105 part 1). See
-//! `specs/RF-105-auth-and-roles.md`.
+//! Named API tokens, their roles, expiry and revocation (RF-105 parts 1
+//! and 2). See `specs/RF-105-auth-and-roles.md`.
 //!
 //! The bootstrap token (`serve --token-file` / `RUSTFLOW_API_TOKEN`) keeps
 //! working and acts as `admin`. Additional tokens live in the `api_token`
@@ -71,6 +71,8 @@ pub struct TokenRecord {
     pub role: Role,
     /// When it was created.
     pub created_at: UnixMillis,
+    /// When it stops authenticating; `None` means it does not expire.
+    pub expires_at: Option<UnixMillis>,
     /// When it was revoked; `None` while it still works.
     pub revoked_at: Option<UnixMillis>,
 }
@@ -122,22 +124,25 @@ fn token_from_row(r: &Row<'_>) -> crate::db::Result<TokenRecord> {
     let role = Role::parse(&role_text)
         .ok_or_else(|| DbError::Conversion(format!("unknown token role `{role_text}`")))?;
     let created_at: i64 = r.get(2)?;
-    let revoked_at: Option<i64> = r.get(3)?;
+    let expires_at: Option<i64> = r.get(3)?;
+    let revoked_at: Option<i64> = r.get(4)?;
     Ok(TokenRecord {
         name,
         role,
         created_at: UnixMillis(created_at),
+        expires_at: expires_at.map(UnixMillis),
         revoked_at: revoked_at.map(UnixMillis),
     })
 }
 
-const TOKEN_SELECT: &str = "SELECT name, role, created_at, revoked_at FROM api_token";
+const TOKEN_SELECT: &str = "SELECT name, role, created_at, expires_at, revoked_at FROM api_token";
 
 impl Store {
-    /// Store a new named token for `role`. Only the SHA-256 hash of `value`
-    /// is kept; the value itself must be shown to the caller once and then
-    /// forgotten. Fails with `Conflict` when the name or the value is
-    /// already in use (a revoked token keeps its name and value).
+    /// Store a new named token for `role` with no expiry. Only the SHA-256
+    /// hash of `value` is kept; the value itself must be shown to the
+    /// caller once and then forgotten. Fails with `Conflict` when the name
+    /// or the value is already in use (a revoked token keeps its name and
+    /// value).
     pub fn create_token(
         &mut self,
         name: &str,
@@ -145,8 +150,30 @@ impl Store {
         value: &str,
         now: UnixMillis,
     ) -> Result<TokenRecord> {
+        self.create_token_with_expiry(name, role, value, None, now)
+    }
+
+    /// Store a new named token for `role` that stops authenticating at
+    /// `expires_at` (RF-105 part 2, ADR-014). `None` means it does not
+    /// expire; an expiry at or before `now` is refused as invalid. The
+    /// other rules are those of [`Store::create_token`].
+    pub fn create_token_with_expiry(
+        &mut self,
+        name: &str,
+        role: Role,
+        value: &str,
+        expires_at: Option<UnixMillis>,
+        now: UnixMillis,
+    ) -> Result<TokenRecord> {
         check_name(name)?;
         check_value(value)?;
+        if let Some(at) = expires_at
+            && at.0 <= now.0
+        {
+            return Err(StoreError::Invalid(
+                "token expiry must be in the future".to_owned(),
+            ));
+        }
         let hash = hash_token(value);
         let tx = self
             .conn
@@ -176,15 +203,16 @@ impl Store {
             ));
         }
         tx.execute(
-            "INSERT INTO api_token (name, role, token_hash, created_at, revoked_at)
-             VALUES (?1, ?2, ?3, ?4, NULL)",
-            params![name, role.as_str(), hash, now.0],
+            "INSERT INTO api_token (name, role, token_hash, created_at, expires_at, revoked_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+            params![name, role.as_str(), hash, now.0, expires_at.map(|at| at.0)],
         )?;
         tx.commit()?;
         Ok(TokenRecord {
             name: name.to_owned(),
             role,
             created_at: now,
+            expires_at,
             revoked_at: None,
         })
     }
@@ -216,14 +244,19 @@ impl Store {
             .optional()?)
     }
 
-    /// The token a bearer value belongs to, if it exists and is not revoked.
-    pub fn token_for_bearer(&self, value: &str) -> Result<Option<TokenRecord>> {
+    /// The token a bearer value belongs to, if it exists, is not revoked
+    /// and has not expired at `now` (a token is valid while
+    /// `now < expires_at`; one without an expiry never expires).
+    pub fn token_for_bearer(&self, value: &str, now: UnixMillis) -> Result<Option<TokenRecord>> {
         let hash = hash_token(value);
         Ok(self
             .conn
             .query_row(
-                &format!("{TOKEN_SELECT} WHERE token_hash = ?1 AND revoked_at IS NULL"),
-                params![hash],
+                &format!(
+                    "{TOKEN_SELECT} WHERE token_hash = ?1 AND revoked_at IS NULL \
+                     AND (expires_at IS NULL OR expires_at > ?2)"
+                ),
+                params![hash, now.0],
                 token_from_row,
             )
             .optional()?)

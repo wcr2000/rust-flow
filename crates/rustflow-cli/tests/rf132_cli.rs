@@ -136,10 +136,10 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-105's named token table).
+        // Undo the newest migration (RF-105's optional token expiry column).
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "DROP TABLE api_token;
+            "ALTER TABLE api_token DROP COLUMN expires_at;
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

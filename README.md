@@ -36,7 +36,7 @@ upstream material is attributed under its applicable license.
 | Standing workers with pools and draining; a crate for tasks written in Rust | RF-113 |
 | Run and task concurrency limits, pipeline-level defaults | RF-115 |
 | Secrets and variables resolved at task start: `env`, `file` and `command` secret providers; stored variables (`rustflow variable`, `/api/v1/variables`) | RF-116 |
-| Named API tokens with roles (`viewer`, `operator`, `admin`) and immediate revocation (`rustflow token`, `/api/v1/tokens`) | RF-105 (part 1) |
+| Named API tokens with roles (`viewer`, `operator`, `admin`), an optional expiry and immediate revocation (`rustflow token`, `/api/v1/tokens`) | RF-105 (part 1, expiry in part 2) |
 | Dynamic task mapping | RF-117 |
 | Run history retention | RF-118 |
 | Tasks in containers (Docker, Podman) or Kubernetes pods | RF-120 |

@@ -856,9 +856,10 @@ pub(crate) fn variable(action: &VariableAction, state_flag: Option<PathBuf>) -> 
     }
 }
 
-/// `token list|create NAME --role ROLE|revoke NAME` (RF-105 part 1): named
-/// API tokens with roles. Only the SHA-256 hash of a value is stored, so
-/// `create` prints the value once and `list` never shows it.
+/// `token list|create NAME --role ROLE [--expires-at TIMESTAMP]|revoke NAME`
+/// (RF-105 parts 1 and 2): named API tokens with roles and an optional
+/// expiry. Only the SHA-256 hash of a value is stored, so `create` prints
+/// the value once and `list` never shows it.
 pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcome {
     match action {
         TokenAction::List => {
@@ -867,32 +868,49 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
                 .tokens()
                 .map_err(|e| failed(format!("reading the store: {e}")))?;
             for t in tokens {
+                let expires = t
+                    .expires_at
+                    .map_or_else(|| "no".to_owned(), |at| at.to_rfc3339());
                 match t.revoked_at {
                     Some(at) => say!(
-                        "{} role={} created={} revoked={}",
+                        "{} role={} created={} expires={} revoked={}",
                         t.name,
                         t.role.as_str(),
                         t.created_at.to_rfc3339(),
+                        expires,
                         at.to_rfc3339()
                     ),
                     None => say!(
-                        "{} role={} created={} revoked=no",
+                        "{} role={} created={} expires={} revoked=no",
                         t.name,
                         t.role.as_str(),
-                        t.created_at.to_rfc3339()
+                        t.created_at.to_rfc3339(),
+                        expires
                     ),
                 }
             }
             Ok(ExitCode::SUCCESS)
         }
-        TokenAction::Create { name, role } => {
+        TokenAction::Create {
+            name,
+            role,
+            expires_at,
+        } => {
             let (_, mut store) = open_store(state_flag, "cli")?;
             let value =
                 Token::generate().map_err(|e| failed(format!("cannot generate a token: {e}")))?;
             let t = store
-                .create_token(name, *role, value.expose(), now())
+                .create_token_with_expiry(name, *role, value.expose(), *expires_at, now())
                 .map_err(|e| failed(format!("cannot create token {name}: {e}")))?;
-            say!("token {} created (role {})", t.name, t.role.as_str());
+            match t.expires_at {
+                Some(at) => say!(
+                    "token {} created (role {}, expires {})",
+                    t.name,
+                    t.role.as_str(),
+                    at.to_rfc3339()
+                ),
+                None => say!("token {} created (role {})", t.name, t.role.as_str()),
+            }
             say!("{}", value.expose());
             Ok(ExitCode::SUCCESS)
         }
