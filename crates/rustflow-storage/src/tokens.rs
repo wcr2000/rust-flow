@@ -1,0 +1,260 @@
+//! Named API tokens, their roles and revocation (RF-105 part 1). See
+//! `specs/RF-105-auth-and-roles.md`.
+//!
+//! The bootstrap token (`serve --token-file` / `RUSTFLOW_API_TOKEN`) keeps
+//! working and acts as `admin`. Additional tokens live in the `api_token`
+//! table: only the SHA-256 hash of a token value is stored, each token has a
+//! role, and revoking it takes effect on the next request without a restart.
+
+use rustflow_core::UnixMillis;
+
+use crate::db::{DbError, OptionalExtension, Row, TransactionBehavior, params};
+use crate::{Result, Store, StoreError};
+
+/// Most characters of a token name: `A-Z`, `a-z`, `0-9`, `_` or `-`.
+pub const MAX_TOKEN_NAME_LEN: usize = 64;
+/// Fewest characters of a token value (32 printable ASCII characters).
+pub const MIN_TOKEN_VALUE_LEN: usize = 32;
+
+/// What a token may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// Everything, including managing tokens.
+    Admin,
+    /// Read, and change runs, schedules, variables and datasets.
+    Operator,
+    /// Read only.
+    Viewer,
+}
+
+impl Role {
+    /// Stable name as stored and written in requests.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Operator => "operator",
+            Self::Viewer => "viewer",
+        }
+    }
+
+    /// Parse a stored or requested role name.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "admin" => Some(Self::Admin),
+            "operator" => Some(Self::Operator),
+            "viewer" => Some(Self::Viewer),
+            _ => None,
+        }
+    }
+
+    /// Whether this role may do what `required` describes: admin does
+    /// everything, operator everything except token management, viewer only
+    /// reads.
+    pub fn allows(self, required: Self) -> bool {
+        fn rank(role: Role) -> u8 {
+            match role {
+                Role::Admin => 2,
+                Role::Operator => 1,
+                Role::Viewer => 0,
+            }
+        }
+        rank(self) >= rank(required)
+    }
+}
+
+/// A stored API token, without its value or hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenRecord {
+    /// Name given when it was created.
+    pub name: String,
+    /// What it may do.
+    pub role: Role,
+    /// When it was created.
+    pub created_at: UnixMillis,
+    /// When it was revoked; `None` while it still works.
+    pub revoked_at: Option<UnixMillis>,
+}
+
+/// Whether `name` is a valid token name: 1-64 characters of `A-Z`, `a-z`,
+/// `0-9`, `_` or `-`.
+pub fn is_token_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_TOKEN_NAME_LEN
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Whether `value` can be a token value: at least 32 printable ASCII
+/// characters without spaces.
+pub fn is_token_value(value: &str) -> bool {
+    value.len() >= MIN_TOKEN_VALUE_LEN && value.bytes().all(|b| (0x21..=0x7e).contains(&b))
+}
+
+/// The lowercase hex SHA-256 of a token value (64 characters).
+pub fn hash_token(value: &str) -> String {
+    rustflow_pg::crypto::hex(&rustflow_pg::crypto::sha256(value.as_bytes()))
+}
+
+fn check_name(name: &str) -> Result<()> {
+    if is_token_name(name) {
+        Ok(())
+    } else {
+        Err(StoreError::Invalid(format!(
+            "token name must be 1-{MAX_TOKEN_NAME_LEN} characters of [A-Za-z0-9_-]"
+        )))
+    }
+}
+
+fn check_value(value: &str) -> Result<()> {
+    if is_token_value(value) {
+        Ok(())
+    } else {
+        Err(StoreError::Invalid(format!(
+            "token value must be at least {MIN_TOKEN_VALUE_LEN} printable ASCII characters without spaces"
+        )))
+    }
+}
+
+fn token_from_row(r: &Row<'_>) -> crate::db::Result<TokenRecord> {
+    let name: String = r.get(0)?;
+    let role_text: String = r.get(1)?;
+    let role = Role::parse(&role_text)
+        .ok_or_else(|| DbError::Conversion(format!("unknown token role `{role_text}`")))?;
+    let created_at: i64 = r.get(2)?;
+    let revoked_at: Option<i64> = r.get(3)?;
+    Ok(TokenRecord {
+        name,
+        role,
+        created_at: UnixMillis(created_at),
+        revoked_at: revoked_at.map(UnixMillis),
+    })
+}
+
+const TOKEN_SELECT: &str = "SELECT name, role, created_at, revoked_at FROM api_token";
+
+impl Store {
+    /// Store a new named token for `role`. Only the SHA-256 hash of `value`
+    /// is kept; the value itself must be shown to the caller once and then
+    /// forgotten. Fails with `Conflict` when the name or the value is
+    /// already in use (a revoked token keeps its name and value).
+    pub fn create_token(
+        &mut self,
+        name: &str,
+        role: Role,
+        value: &str,
+        now: UnixMillis,
+    ) -> Result<TokenRecord> {
+        check_name(name)?;
+        check_value(value)?;
+        let hash = hash_token(value);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let name_taken: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM api_token WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if name_taken.is_some() {
+            return Err(StoreError::Conflict(format!(
+                "token `{name}` already exists"
+            )));
+        }
+        let value_taken: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM api_token WHERE token_hash = ?1",
+                params![hash],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if value_taken.is_some() {
+            return Err(StoreError::Conflict(
+                "this token value is already registered".to_owned(),
+            ));
+        }
+        tx.execute(
+            "INSERT INTO api_token (name, role, token_hash, created_at, revoked_at)
+             VALUES (?1, ?2, ?3, ?4, NULL)",
+            params![name, role.as_str(), hash, now.0],
+        )?;
+        tx.commit()?;
+        Ok(TokenRecord {
+            name: name.to_owned(),
+            role,
+            created_at: now,
+            revoked_at: None,
+        })
+    }
+
+    /// Every stored token, ordered by name. Values and hashes are never
+    /// returned.
+    pub fn tokens(&self) -> Result<Vec<TokenRecord>> {
+        let mut stmt = self
+            .conn
+            .prepare(&format!("{TOKEN_SELECT} ORDER BY name"))?;
+        let rows = stmt.query_map((), token_from_row)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// One stored token by name, revoked or not.
+    pub fn token(&self, name: &str) -> Result<Option<TokenRecord>> {
+        check_name(name)?;
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{TOKEN_SELECT} WHERE name = ?1"),
+                params![name],
+                token_from_row,
+            )
+            .optional()?)
+    }
+
+    /// The token a bearer value belongs to, if it exists and is not revoked.
+    pub fn token_for_bearer(&self, value: &str) -> Result<Option<TokenRecord>> {
+        let hash = hash_token(value);
+        Ok(self
+            .conn
+            .query_row(
+                &format!("{TOKEN_SELECT} WHERE token_hash = ?1 AND revoked_at IS NULL"),
+                params![hash],
+                token_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Revoke a token: it stops working on the next request and the first
+    /// revocation time is kept. Returns the record, or `None` when no token
+    /// has that name. Revoking an already revoked token changes nothing.
+    pub fn revoke_token(&mut self, name: &str, now: UnixMillis) -> Result<Option<TokenRecord>> {
+        check_name(name)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<TokenRecord> = tx
+            .query_row(
+                &format!("{TOKEN_SELECT} WHERE name = ?1"),
+                params![name],
+                token_from_row,
+            )
+            .optional()?;
+        let Some(mut record) = existing else {
+            return Ok(None);
+        };
+        if record.revoked_at.is_none() {
+            tx.execute(
+                "UPDATE api_token SET revoked_at = ?1 WHERE name = ?2",
+                params![now.0, name],
+            )?;
+            record.revoked_at = Some(now);
+        }
+        tx.commit()?;
+        Ok(Some(record))
+    }
+}

@@ -15,8 +15,8 @@ pub use container::{Backend, CONTAINER_RUN, container_run};
 
 pub use args::{
     Command, ContainerArgs, DEFAULT_BIND, DEFAULT_WORKER_DRAIN_SECONDS, Execution, HELP,
-    Invocation, MAX_DRAIN_SECONDS, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS, UsageError,
-    VariableAction, parse_args, parse_invocation, resolve_state_dir,
+    Invocation, MAX_DRAIN_SECONDS, MAX_LIMIT, MAX_PARALLEL, MAX_RETENTION_DAYS, TokenAction,
+    UsageError, VariableAction, parse_args, parse_invocation, resolve_state_dir,
 };
 
 /// Hidden first argument that makes `rustflow` the task launcher: `rustflow
@@ -143,6 +143,7 @@ pub fn run(args: &[String]) -> ExitCode {
             state_dir,
         } => commands::export(&run_id, &out, state_dir),
         Command::Variable { action, state_dir } => commands::variable(&action, state_dir),
+        Command::Token { action, state_dir } => commands::token(&action, state_dir),
     };
     match outcome {
         Ok(code) => code,

@@ -221,6 +221,18 @@ CREATE TABLE variable_audit (
 CREATE INDEX variable_audit_by_name ON variable_audit (name, id);
 "#,
     },
+    PgMigration {
+        version: 12,
+        sql: r#"
+CREATE TABLE api_token (
+    name       TEXT COLLATE "C" PRIMARY KEY,
+    role       TEXT COLLATE "C" NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+    token_hash TEXT COLLATE "C" NOT NULL UNIQUE,
+    created_at BIGINT NOT NULL,
+    revoked_at BIGINT
+);
+"#,
+    },
 ];
 
 #[cfg(test)]

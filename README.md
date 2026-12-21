@@ -28,7 +28,7 @@ upstream material is attributed under its applicable license.
 | Local process executor: no shell, clean environment, timeouts, cancel, process-group kill, output cap | RF-004 |
 | Cron schedules with IANA time zones, DST policy, catchup, pause and resume; manual runs with idempotency keys | RF-006 |
 | Start dates, logical intervals and explicit backfill of past fire times (`rustflow backfill`, `POST /api/v1/workflows/{name}/backfill`) | RF-102 |
-| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `variable`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
+| CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `variable`, `token`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
 | Stored task logs with best-effort redaction and retention, run export, graph endpoints, dashboard at `/ui/` | RF-008 |
 | PostgreSQL store for many hosts, next to the SQLite default | RF-101 |
 | Task outputs passed between tasks as JSON; typed run parameters | RF-111, RF-119 |
@@ -36,6 +36,7 @@ upstream material is attributed under its applicable license.
 | Standing workers with pools and draining; a crate for tasks written in Rust | RF-113 |
 | Run and task concurrency limits, pipeline-level defaults | RF-115 |
 | Secrets and variables resolved at task start: `env`, `file` and `command` secret providers; stored variables (`rustflow variable`, `/api/v1/variables`) | RF-116 |
+| Named API tokens with roles (`viewer`, `operator`, `admin`) and immediate revocation (`rustflow token`, `/api/v1/tokens`) | RF-105 (part 1) |
 | Dynamic task mapping | RF-117 |
 | Run history retention | RF-118 |
 | Tasks in containers (Docker, Podman) or Kubernetes pods | RF-120 |
@@ -49,8 +50,8 @@ upstream material is attributed under its applicable license.
 Not done yet: dataset events from
 outside RustFlow, mapping over a mapped task, secret references for
 container tasks (RF-116), TLS in RustFlow itself (it ends at a proxy,
-ADR-008), TLS to PostgreSQL, and users and roles in the API (one shared
-token, ADR-006).
+ADR-008), TLS to PostgreSQL, and users, SSO or per-project permissions
+for API tokens (coarse roles ship in RF-105 part 1, ADR-013).
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
 [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md) for

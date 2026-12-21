@@ -7,6 +7,14 @@ a minor version may change the pipeline format, the API or the store.
 
 ## [Unreleased]
 
+### Added
+
+- Named API tokens with roles (`viewer`, `operator`, `admin`) and
+  immediate revocation (RF-105 part 1): admin-only `/api/v1/tokens`
+  endpoints and `rustflow token list|create|revoke`. Only a SHA-256 hash
+  is stored and the value is shown once; the bootstrap API token keeps
+  working as an admin (ADR-013).
+
 ## [0.1.0] - 2026-12-20
 
 First pilot release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).

@@ -11,8 +11,8 @@ use rustflow_scheduler::{
     pause_schedule, resolve_task, resume_dataset_trigger, resume_schedule,
 };
 use rustflow_storage::{
-    AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, RunRecord, Store, StoreError,
-    TaskRecord, VariableRecord,
+    AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, Role, RunRecord, Store,
+    StoreError, TaskRecord, TokenRecord, VariableRecord,
 };
 
 use crate::http::{Request, Response};
@@ -99,6 +99,9 @@ impl ApiError {
     fn conflict(message: impl Into<String>) -> Self {
         Self::new(409, "conflict", message)
     }
+    fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(403, "forbidden", message)
+    }
 }
 
 impl From<StoreError> for ApiError {
@@ -182,7 +185,7 @@ pub fn handle(state: &ApiState, req: &Request, now: UnixMillis) -> Response {
     // Prometheus metrics (RF-131): plain text, behind the token like the API.
     let result = if path == "/metrics" {
         let checked = authenticate(state, req)
-            .and_then(|()| only(req, "GET"))
+            .and_then(|_role| only(req, "GET"))
             .and_then(|()| no_query(query));
         match checked {
             Ok(()) => {
@@ -277,7 +280,7 @@ fn dispatch(
         }
         _ => {}
     }
-    authenticate(state, req)?;
+    let role = authenticate(state, req)?;
 
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     for s in &segments {
@@ -295,6 +298,22 @@ fn dispatch(
         ["api", "v1", rest @ ..] => rest,
         _ => return Err(ApiError::not_found("no such endpoint")),
     };
+    // Token management needs admin; other reads need any role and other
+    // mutations need operator or admin (RF-105).
+    let needed = if matches!(route, ["tokens", ..]) {
+        Role::Admin
+    } else if req.method == "GET" {
+        Role::Viewer
+    } else {
+        Role::Operator
+    };
+    if !role.allows(needed) {
+        return Err(ApiError::forbidden(match needed {
+            Role::Admin => "this endpoint needs an admin token",
+            Role::Operator => "this action needs an operator or admin token",
+            Role::Viewer => "this endpoint needs a valid token",
+        }));
+    }
     match route {
         ["workflows"] => {
             only(req, "GET")?;
@@ -325,6 +344,28 @@ fn dispatch(
             only(req, "GET")?;
             no_query(query)?;
             list_datasets(state)
+        }
+        ["tokens"] => {
+            no_query(query)?;
+            match req.method.as_str() {
+                "GET" => list_tokens(state),
+                "POST" => create_token(state, req, now),
+                _ => {
+                    let mut e = ApiError::new(
+                        405,
+                        "method_not_allowed",
+                        "this endpoint accepts GET and POST only",
+                    );
+                    e.extra_headers
+                        .push(("Allow".to_owned(), "GET, POST".to_owned()));
+                    Err(e)
+                }
+            }
+        }
+        ["tokens", name] => {
+            only(req, "DELETE")?;
+            no_query(query)?;
+            revoke_token(state, name, now)
         }
         ["variables"] => {
             only(req, "GET")?;
@@ -410,24 +451,33 @@ fn dispatch(
     }
 }
 
-fn authenticate(state: &ApiState, req: &Request) -> Result<(), ApiError> {
-    let ok = match req.header("Authorization") {
+fn authenticate(state: &ApiState, req: &Request) -> Result<Role, ApiError> {
+    let candidate = match req.header("Authorization") {
         Ok(Some(value)) => match value.split_once(' ') {
-            Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => {
-                state.token.matches(token)
-            }
-            _ => false,
+            Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => Some(token),
+            _ => None,
         },
-        _ => false,
+        _ => None,
     };
-    if ok {
-        Ok(())
-    } else {
-        let mut e = ApiError::new(401, "unauthorized", "a valid bearer token is required");
-        e.extra_headers
-            .push(("WWW-Authenticate".to_owned(), "Bearer".to_owned()));
-        Err(e)
+    let Some(candidate) = candidate else {
+        return Err(unauthorized());
+    };
+    // The bootstrap token (`--token-file` / `RUSTFLOW_API_TOKEN`) always
+    // acts as admin and is not stored in the token table.
+    if state.token.matches(candidate) {
+        return Ok(Role::Admin);
     }
+    match state.with_store(|st| st.token_for_bearer(candidate))? {
+        Some(record) => Ok(record.role),
+        None => Err(unauthorized()),
+    }
+}
+
+fn unauthorized() -> ApiError {
+    let mut e = ApiError::new(401, "unauthorized", "a valid bearer token is required");
+    e.extra_headers
+        .push(("WWW-Authenticate".to_owned(), "Bearer".to_owned()));
+    e
 }
 
 fn only(req: &Request, method: &'static str) -> Result<(), ApiError> {
@@ -587,6 +637,76 @@ fn list_datasets(state: &ApiState) -> ApiResult {
             .finish())
     })?;
     Ok((200, body))
+}
+
+/// Every named API token (RF-105), by name; never a value or hash.
+fn list_tokens(state: &ApiState) -> ApiResult {
+    let tokens = state.with_store(|st| st.tokens())?;
+    let items = tokens.iter().map(token_json);
+    Ok((200, Obj::new().raw("tokens", &array(items)).finish()))
+}
+
+fn token_json(t: &TokenRecord) -> String {
+    Obj::new()
+        .str("name", &t.name)
+        .str("role", t.role.as_str())
+        .time("created_at", t.created_at)
+        .opt_time("revoked_at", t.revoked_at)
+        .finish()
+}
+
+fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
+    let body = std::str::from_utf8(&req.body)
+        .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
+    let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
+    let Json::Object(members) = &doc else {
+        return Err(ApiError::bad("the request body must be a JSON object"));
+    };
+    if let Some((k, _)) = members
+        .iter()
+        .find(|(k, _)| !matches!(k.as_str(), "name" | "role"))
+    {
+        return Err(ApiError::bad(format!(
+            "unknown field `{k}` in the request body; expected `name` and `role`"
+        )));
+    }
+    let name = match doc.get("name") {
+        Some(Json::String(s)) => s.clone(),
+        Some(_) => return Err(ApiError::bad("`name` must be a string")),
+        None => return Err(ApiError::bad("`name` is required")),
+    };
+    let role = match doc.get("role") {
+        Some(Json::String(s)) => Role::parse(s)
+            .ok_or_else(|| ApiError::bad("`role` must be `admin`, `operator` or `viewer`"))?,
+        Some(_) => return Err(ApiError::bad("`role` must be a string")),
+        None => return Err(ApiError::bad("`role` is required")),
+    };
+    let value =
+        Token::generate().map_err(|_| ApiError::new(500, "internal", "cannot generate a token"))?;
+    let record = state.with_store(|st| st.create_token(&name, role, value.expose(), now))?;
+    Ok((
+        201,
+        Obj::new()
+            .str("name", &record.name)
+            .str("role", record.role.as_str())
+            .str("token", value.expose())
+            .time("created_at", record.created_at)
+            .finish(),
+    ))
+}
+
+fn revoke_token(state: &ApiState, name: &str, now: UnixMillis) -> ApiResult {
+    match state.with_store(|st| st.revoke_token(name, now))? {
+        Some(record) => Ok((
+            200,
+            Obj::new()
+                .str("name", &record.name)
+                .bool("revoked", true)
+                .time("revoked_at", record.revoked_at.unwrap_or(record.created_at))
+                .finish(),
+        )),
+        None => Err(ApiError::not_found(format!("token `{name}`"))),
+    }
 }
 
 /// Every stored variable (RF-116 part 3), by name. Variables are
