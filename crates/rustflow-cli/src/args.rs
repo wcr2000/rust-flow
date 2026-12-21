@@ -166,6 +166,12 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
+    /// `workers` (RF-113, ADR-016): the standing workers registered in the
+    /// store, live or stale.
+    Workers {
+        /// `--state-dir`.
+        state_dir: Option<PathBuf>,
+    },
 }
 
 /// What `rustflow token` does (RF-105 parts 1-3): list, create, revoke
@@ -292,6 +298,7 @@ Usage:
                  [--drain-seconds N] [CONTAINER OPTIONS] [--state-dir DIR]
   rustflow worker [--parallel N] [--pool NAME]... [--drain-seconds N]
                   [CONTAINER OPTIONS] [--state-dir DIR]
+  rustflow workers [--state-dir DIR]
   rustflow status [RUN_ID] [--workflow NAME] [--limit N] [--state-dir DIR]
   rustflow cancel RUN_ID [--state-dir DIR]
   rustflow logs RUN_ID [--task TASK [--attempt N]] [--state-dir DIR]
@@ -317,6 +324,8 @@ Commands:
   logs      print the captured output of a run's tasks
   worker    run ready tasks of the runs in the state directory, next to a
             `serve --no-execute` (default drain 60 seconds)
+  workers   list the standing workers registered in the store, with their
+            pools, slots and when each was last heard (RF-113)
   prune-logs  remove stored output of runs that ended more than N days ago
   prune-history  delete finished runs that ended more than N days ago (the
             newest run of each pipeline is kept)
@@ -810,6 +819,21 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 pools: pools(&p)?,
                 drain_seconds: drain_seconds(&p)?.unwrap_or(DEFAULT_WORKER_DRAIN_SECONDS),
                 container: container_args(&p)?,
+                state_dir: p.path("--state-dir"),
+            })
+        }
+        "workers" => {
+            let p = split(
+                rest,
+                &Spec {
+                    valued: &["--state-dir"],
+                    flags: &[],
+                },
+            )?;
+            if let Some(extra) = p.positionals.first() {
+                return Err(usage(format!("unexpected argument `{extra}`")));
+            }
+            Ok(Command::Workers {
                 state_dir: p.path("--state-dir"),
             })
         }

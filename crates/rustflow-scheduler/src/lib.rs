@@ -47,7 +47,7 @@ pub use resolve::{Resolution, resolve_task};
 pub use rules::resolve_rule;
 pub use runner::{
     ContainerConfig, FinishedAttempt, Runner, RunnerConfig, StartedAttempt, StepReport,
-    container_task_key,
+    WORKER_HEARTBEAT_MS, container_task_key,
 };
 pub use rustflow_storage::WaitReason;
 pub use rustflow_storage::{MissedBatch, MissedReason, ScheduleRecord};

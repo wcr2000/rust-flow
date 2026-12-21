@@ -125,7 +125,7 @@ Details: `specs/RF-130-scheduler-failover.md`.
   and tokens that existed before migration 14 get events from their next
   change on.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
-  `prune-history`, `backfill`, `variable`, `token`, `db`) read and write the store
+  `prune-history`, `backfill`, `variable`, `token`, `workers`, `db`) read and write the store
   directly and need no token. Whoever can read the state directory, or holds the PostgreSQL
   credentials, has full access: protect those like the token (ADR-006).
 - TLS ends at a reverse proxy or ingress in front of RustFlow (ADR-008).
@@ -167,6 +167,11 @@ rustflow token revoke ci-deploy
 
 ## Monitoring
 
+- `GET /api/v1/workers`: the standing workers that registered themselves, with
+  their pools, slots, start and last heartbeat, and `stale` when nothing was
+  heard for more than 15 seconds (RF-113, ADR-016); `rustflow workers` prints
+  the same rows from the state directory. A worker that crashes keeps its row
+  and turns stale; there is no pruning yet.
 - `GET /api/v1/health/live`: the process answers.
 - `GET /api/v1/health/ready`: the store answers and its schema is the one
   this build expects. Use it as the readiness check.
@@ -248,6 +253,7 @@ rustflow status --workflow daily_etl --limit 20
 rustflow status RUN_ID
 rustflow logs RUN_ID --task load --attempt 2
 rustflow cancel RUN_ID
+rustflow workers
 ```
 
 Exit codes: 0 success, 1 the operation did not succeed (for example a

@@ -144,6 +144,7 @@ pub fn run(args: &[String]) -> ExitCode {
         } => commands::export(&run_id, &out, state_dir),
         Command::Variable { action, state_dir } => commands::variable(&action, state_dir),
         Command::Token { action, state_dir } => commands::token(&action, state_dir),
+        Command::Workers { state_dir } => commands::workers(state_dir),
     };
     match outcome {
         Ok(code) => code,

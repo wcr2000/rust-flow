@@ -17,6 +17,7 @@ mod pg_schema;
 mod schedule;
 mod tokens;
 mod variables;
+mod workers;
 
 use std::path::Path;
 use std::time::Duration;
@@ -43,6 +44,7 @@ pub use variables::{
     MAX_VARIABLE_NAME_LEN, MAX_VARIABLE_VALUE_BYTES, VariableAuditRecord, VariableRecord,
     is_variable_name, is_variable_value,
 };
+pub use workers::{MAX_WORKER_ID_LEN, WORKER_STALE_AFTER_MS, WorkerRecord};
 
 use migrations::MIGRATIONS;
 

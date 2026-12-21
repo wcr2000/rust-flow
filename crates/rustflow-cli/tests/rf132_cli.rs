@@ -136,10 +136,10 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-105's token audit table).
+        // Undo the newest migration (RF-113's worker registry table).
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "DROP TABLE token_audit;
+            "DROP TABLE worker;
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

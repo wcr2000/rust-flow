@@ -12,11 +12,11 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, Role, RunRecord, Store,
-    StoreError, TaskRecord, TokenAuditRecord, TokenRecord, VariableRecord,
+    StoreError, TaskRecord, TokenAuditRecord, TokenRecord, VariableRecord, WorkerRecord,
 };
 
 use crate::http::{Request, Response};
-use crate::json::{Obj, array};
+use crate::json::{Obj, array, push_str};
 use crate::token::Token;
 use crate::ui;
 
@@ -346,6 +346,11 @@ fn dispatch(
             only(req, "GET")?;
             no_query(query)?;
             list_datasets(state)
+        }
+        ["workers"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            list_workers(state, now)
         }
         ["tokens"] => {
             no_query(query)?;
@@ -754,6 +759,31 @@ fn token_audit_json(e: &TokenAuditRecord) -> String {
         .str("actor", &e.actor)
         .str("role", e.role.as_str())
         .opt_time("expires_at", e.expires_at)
+        .finish()
+}
+
+/// Standing workers (RF-113, ADR-016): every registered worker with its
+/// pools, slots and when it was last heard; `stale` marks a worker nothing
+/// has been heard from for more than `WORKER_STALE_AFTER_MS`.
+fn list_workers(state: &ApiState, now: UnixMillis) -> ApiResult {
+    let workers = state.with_store(|st| st.workers())?;
+    let items = workers.iter().map(|w| worker_json(w, now));
+    Ok((200, Obj::new().raw("workers", &array(items)).finish()))
+}
+
+fn worker_json(w: &WorkerRecord, now: UnixMillis) -> String {
+    let pools = array(w.pools.iter().map(|p| {
+        let mut s = String::new();
+        push_str(&mut s, p);
+        s
+    }));
+    Obj::new()
+        .str("worker_id", &w.worker_id)
+        .raw("pools", &pools)
+        .int("slots", i64::from(w.slots))
+        .time("started_at", w.started_at)
+        .time("last_seen_at", w.last_seen_at)
+        .bool("stale", w.is_stale(now))
         .finish()
 }
 

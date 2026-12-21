@@ -13,6 +13,7 @@ source:
     - specs/RF-005-retry-and-recovery.md
     - docs/adr/ADR-002-sqlite-state-and-claims.md
     - docs/adr/ADR-004-local-process-execution.md
+    - docs/adr/ADR-016-worker-registry.md
     - issue #25 (RustFlow P1 pilot track requirements)
   license_evidence: []
   spdx: null
@@ -21,6 +22,18 @@ method: specification_based
 source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements in issue #25
 derived_code: none
 destination_paths:
+  - docs/adr/ADR-016-worker-registry.md
+  - docs/operations.md
+  - crates/rustflow-storage/src/workers.rs
+  - crates/rustflow-storage/src/migrations.rs
+  - crates/rustflow-storage/src/pg_schema.rs
+  - crates/rustflow-storage/tests/rf113_workers_store.rs
+  - crates/rustflow-storage/tests/rf006_schedule_store.rs
+  - crates/rustflow-storage/tests/rf007_logs.rs
+  - crates/rustflow-scheduler/tests/rf113_worker_registry.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf113_workers_api.rs
+  - crates/rustflow-cli/tests/rf132_cli.rs
   - Cargo.toml
   - Cargo.lock
   - crates/rustflow-core/src/lib.rs

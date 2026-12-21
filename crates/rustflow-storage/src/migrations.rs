@@ -409,10 +409,28 @@ CREATE INDEX token_audit_by_name ON token_audit (name, id);
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 15,
+        name: "standing worker registry",
+        sql: r#"
+-- RF-113: the worker registry (ADR-016). One row per standing worker that
+-- runs tasks, refreshed by its heartbeat; pools is a comma-separated list
+-- and empty means every pool.
+CREATE TABLE worker (
+    worker_id    TEXT PRIMARY KEY,
+    pools        TEXT NOT NULL,
+    slots        INTEGER NOT NULL CHECK (slots >= 1),
+    started_at   INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+);
+CREATE INDEX worker_by_seen ON worker (last_seen_at);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 14;
+pub const LATEST_SCHEMA_VERSION: u32 = 15;
 
 #[cfg(test)]
 mod tests {

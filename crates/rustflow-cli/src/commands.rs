@@ -313,6 +313,37 @@ fn drain(runner: &mut Runner, store: &mut Store, seconds: u32) {
     }
 }
 
+/// `workers` (RF-113, ADR-016): the standing workers registered in the
+/// store, one line each, marked `stale` when nothing has been heard from a
+/// worker for more than `WORKER_STALE_AFTER_MS`.
+pub(crate) fn workers(state_flag: Option<PathBuf>) -> Outcome {
+    let store = open_existing_store(state_flag)?;
+    let workers = store
+        .workers()
+        .map_err(|e| failed(format!("reading the store: {e}")))?;
+    if workers.is_empty() {
+        say!("no workers registered");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let t = now();
+    for w in workers {
+        let pools = if w.pools.is_empty() {
+            "every pool".to_owned()
+        } else {
+            format!("pools {}", w.pools.join(","))
+        };
+        say!(
+            "{} {pools} slots={} started={} last_seen={}{}",
+            w.worker_id,
+            w.slots,
+            w.started_at.to_rfc3339(),
+            w.last_seen_at.to_rfc3339(),
+            if w.is_stale(t) { " stale" } else { "" }
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(crate) fn worker(
     parallel: Option<usize>,
     pools: Vec<String>,
