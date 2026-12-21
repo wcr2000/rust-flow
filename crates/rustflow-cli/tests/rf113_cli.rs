@@ -126,6 +126,46 @@ fn run_id_of(response: &str) -> String {
     response[start..end].to_owned()
 }
 
+fn get(addr: SocketAddr, path: &str) -> String {
+    let mut c = TcpStream::connect(addr).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    write!(
+        c,
+        "GET {path} HTTP/1.1\r\nHost: test\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+    )
+    .unwrap();
+    let mut out = String::new();
+    c.read_to_string(&mut out).unwrap();
+    out
+}
+
+fn body_of(response: &str) -> &str {
+    response
+        .split_once("\r\n\r\n")
+        .map_or(response, |(_, body)| body)
+}
+
+/// The stored output JSON of `task` through the API.
+fn output_value(addr: SocketAddr, run_id: &str, task: &str) -> String {
+    let r = get(addr, &format!("/api/v1/runs/{run_id}/tasks/{task}/output"));
+    assert!(r.starts_with("HTTP/1.1 200"), "{task}: {r}");
+    let after = body_of(&r).split_once("\"value\":").expect("value").1;
+    after
+        .split_once(",\"created_at\"")
+        .expect("created_at")
+        .0
+        .to_owned()
+}
+
+/// The task state lines of `rustflow status` (everything but the run line).
+fn task_lines(d: &TempDir, run_id: &str) -> Vec<String> {
+    status(d, run_id)
+        .lines()
+        .filter(|l| l.starts_with("  "))
+        .map(str::to_owned)
+        .collect()
+}
+
 fn status(d: &TempDir, run_id: &str) -> String {
     let o = Command::new(BIN)
         .args(["status", run_id, "--state-dir", &d.state()])
@@ -148,24 +188,33 @@ fn wait_status(d: &TempDir, run_id: &str, want: &str) -> String {
     }
 }
 
-/// `serve --no-execute` on `dags/`; returns it and its address.
-fn scheduler(d: &TempDir) -> (Child, SocketAddr) {
-    let (child, rx) = spawn(&[
+/// `serve` on `dags/`; without execution it only schedules.
+fn serve_process(d: &TempDir, execute: bool) -> (Child, SocketAddr) {
+    let pipelines = d.path("dags");
+    let state = d.state();
+    let mut a = vec![
         "serve",
         "--pipelines",
-        d.path("dags").to_str().unwrap(),
+        pipelines.to_str().unwrap(),
         "--bind",
         "127.0.0.1:0",
-        "--no-execute",
-        "--state-dir",
-        &d.state(),
-    ]);
+    ];
+    if !execute {
+        a.push("--no-execute");
+    }
+    a.extend(["--state-dir", state.as_str()]);
+    let (child, rx) = spawn(&a);
     let addr = wait_line(&rx, "listening on ")
         .trim_start_matches("listening on ")
         .parse()
         .unwrap();
     std::mem::forget(rx);
     (child, addr)
+}
+
+/// `serve --no-execute` on `dags/`; returns it and its address.
+fn scheduler(d: &TempDir) -> (Child, SocketAddr) {
+    serve_process(d, false)
 }
 
 #[test]
@@ -322,4 +371,66 @@ fn a_worker_started_before_serve_waits_for_the_store() {
     wait_status(&d, &run, " succeeded ");
     assert_eq!(stop(&mut worker), 0);
     assert_eq!(stop(&mut serve), 0);
+}
+
+const PARITY_PIPELINE: &str = r#"version: 1
+name: parity
+tasks:
+  produce:
+    command: [sh, -c, 'printf "{\"count\": 3}" > "$RUSTFLOW_OUTPUT_FILE"']
+  report:
+    depends_on: [produce]
+    env:
+      COUNT: "${output.produce.count}"
+    command: [sh, -c, 'printf "{\"reported\": %s}" "$COUNT" > "$RUSTFLOW_OUTPUT_FILE"']
+"#;
+
+/// Acceptance in issue #25: the same fixture run has the same states and
+/// outputs in local mode (`serve` runs tasks) and through a separate worker.
+#[test]
+fn a_fixture_run_has_the_same_states_and_outputs_locally_and_with_a_worker() {
+    let local = TempDir::new("rf113-parity-local");
+    let separate = TempDir::new("rf113-parity-worker");
+    for d in [&local, &separate] {
+        d.write("dags/parity.yaml", PARITY_PIPELINE);
+    }
+
+    let (mut local_serve, local_addr) = serve_process(&local, true);
+    let local_run = run_id_of(&post(local_addr, "/api/v1/workflows/parity/runs"));
+    let local_status = wait_status(&local, &local_run, " succeeded ");
+    let local_outputs: Vec<String> = ["produce", "report"]
+        .iter()
+        .map(|t| output_value(local_addr, &local_run, t))
+        .collect();
+    assert_eq!(stop(&mut local_serve), 0);
+
+    let (mut serve, addr) = scheduler(&separate);
+    let (mut worker, rx) = spawn(&["worker", "--state-dir", &separate.state()]);
+    wait_line(&rx, "worker ");
+    let worker_run = run_id_of(&post(addr, "/api/v1/workflows/parity/runs"));
+    let worker_status = wait_status(&separate, &worker_run, " succeeded ");
+    let worker_outputs: Vec<String> = ["produce", "report"]
+        .iter()
+        .map(|t| output_value(addr, &worker_run, t))
+        .collect();
+    assert_eq!(stop(&mut worker), 0);
+    assert_eq!(stop(&mut serve), 0);
+
+    assert_eq!(
+        task_lines(&local, &local_run),
+        task_lines(&separate, &worker_run)
+    );
+    assert_eq!(local_outputs, worker_outputs);
+    assert_eq!(
+        local_outputs,
+        vec![r#"{"count":3}"#.to_owned(), r#"{"reported":3}"#.to_owned()]
+    );
+    assert!(
+        local_status.contains("  produce succeeded attempts 1/1"),
+        "{local_status}"
+    );
+    assert!(
+        worker_status.contains("  report succeeded attempts 1/1"),
+        "{worker_status}"
+    );
 }

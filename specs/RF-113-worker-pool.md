@@ -40,6 +40,39 @@ under its own ID in the event log. If a worker dies, its leases expire and
 `serve` recovers the attempts (RF-005: retried if the task is `idempotent`,
 otherwise `needs_review`).
 
+## States
+
+Worker process:
+
+```mermaid
+stateDiagram-v2
+    [*] --> waiting: state directory or store not ready
+    waiting --> serving: store opens
+    serving --> draining: SIGTERM / SIGINT (serve: drain after a signal)
+    draining --> stopped: running tasks finished, or --drain-seconds elapsed
+    draining --> [*]: second signal exits at once
+    stopped --> [*]
+```
+
+Task attempt inside a worker (task states in RF-003, outcomes in RF-005):
+
+```mermaid
+stateDiagram-v2
+    [*] --> ready: serve promoted the task
+    ready --> running: fenced claim, lease renewed
+    running --> succeeded: exit 0 (output recorded, RF-111)
+    running --> retry_wait: non-zero exit or timeout, attempts left
+    retry_wait --> ready: backoff elapsed
+    running --> failed: last attempt failed
+    running --> needs_review: lease lost or stopped with unknown outcome, not idempotent
+    running --> canceled: cancel requested
+    succeeded --> [*]
+    failed --> [*]
+    canceled --> [*]
+    needs_review --> ready: operator retries
+    needs_review --> [*]
+```
+
 ## Pools
 
 A task may name a pool:
