@@ -225,7 +225,7 @@ fn every_role_can_be_created_and_is_listed_by_name() {
         3,
         "each token gets its own value"
     );
-    let store = Store::open(&d.path("state/rustflow.db")).unwrap();
+    let store = Store::open(d.path("state/rustflow.db")).unwrap();
     for (value, (name, role)) in values.iter().zip([
         ("a_viewer", Role::Viewer),
         ("b_operator", Role::Operator),
