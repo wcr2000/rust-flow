@@ -214,12 +214,13 @@ with a letter or digit.
 | `{from_env: NAME}` | `API_TOKEN: { from_env: EXAMPLE_API_TOKEN }` | read from the runner's own environment when the task starts | RF-001, RF-007 |
 | `{secret: "provider:name#field"}` | `DB_PASSWORD: { secret: "file:db/creds#password" }` | resolved by the worker through a secret provider when the task starts; `#field` is optional | RF-116 |
 | `{variable: NAME}` | `ENDPOINT: { variable: api_endpoint }` | value of the stored variable `NAME`, read when the task starts | RF-116 |
+| `{k8s_secret: "name#key"}` | `DB_PASSWORD: { k8s_secret: "db-creds#password" }` | Kubernetes only: the pod spec carries `valueFrom.secretKeyRef`, the kubelet injects the value (ADR-019) | RF-120 |
 
-A reference mapping holds exactly one of `from_env`, `secret` or
-`variable`. `from_env`'s `NAME` follows the same name rule. Write secrets
-with `from_env` or `secret`, never as literals (for
-container tasks on Kubernetes the value still ends up in the pod spec,
-RF-120). If the `from_env` variable is not set, the attempt fails without
+A reference mapping holds exactly one of `from_env`, `secret`, `variable` or
+`k8s_secret`. `from_env`'s `NAME` follows the same name rule. Write secrets
+with `from_env`, `secret` or (on Kubernetes) `k8s_secret`, never as literals
+(for container tasks on Kubernetes a plain value still ends up in the pod
+spec, RF-120). If the `from_env` variable is not set, the attempt fails without
 starting a process and the retry policy applies (RF-007). Its value is
 redacted in logs and outputs when it is at least 4 bytes long (RF-008).
 `from_env: RUSTFLOW_DATABASE_URL` always fails the task (RF-101).
@@ -502,6 +503,9 @@ replaces the image's entrypoint); `env`, placeholders, timeouts, retries
 and `pool` work as for any task. The runner needs `--container-backend`
 (`docker`, `podman` or `kubernetes`); without one a container task fails
 at once. `node_selector` and `annotations` are ignored by local engines.
+On Kubernetes an `env` value may be `{k8s_secret: "secret-name#key"}`
+(ADR-019): the pod spec carries `valueFrom.secretKeyRef` and the kubelet
+injects the value; other tasks and the local engines refuse it at start.
 Not supported: Kubernetes Jobs, init containers, volumes, per-task service
 accounts, image pull secrets, GPU resources and tolerations. See RF-120 for
 lifecycle, exit codes, secrets handling and output transport.

@@ -36,6 +36,11 @@ a minor version may change the pipeline format, the API or the store.
   mapped task; the outer task expands over the list of its copies' outputs
   in index order, the same value `${output.TASK}` gives downstream tasks.
   No schema or storage change.
+- Kubernetes Secret references for container tasks (RF-120, ADR-019): an
+  `env` value may be `{k8s_secret: "secret-name#key"}`; the pod spec carries
+  `valueFrom.secretKeyRef` so the kubelet injects the value and the worker
+  never holds it. Refused, before the task starts, on process tasks and on
+  the `docker` and `podman` backends. No schema or storage change.
 
 ## [0.1.0] - 2026-12-20
 

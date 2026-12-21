@@ -155,6 +155,24 @@ fn containerize(
             opt("--forward", k.clone());
         }
     }
+    // A Kubernetes Secret reference names the Secret and key in the pod
+    // spec instead of passing a value (RF-120, ADR-019): the worker never
+    // holds the value, and only the Kubernetes backend can supply it.
+    for (name, value) in &task.env {
+        if let EnvValue::K8sSecret(reference) = value {
+            if cfg.backend != "kubernetes" {
+                return Err(format!(
+                    "task variable {name} refers to Kubernetes Secret {}#{}, which the container \
+                     backend `{}` cannot supply; the task was not started",
+                    reference.name, reference.key, cfg.backend
+                ));
+            }
+            opt(
+                "--secret-env",
+                format!("{name}={}#{}", reference.name, reference.key),
+            );
+        }
+    }
     argv.push("--".to_owned());
     argv.append(&mut spec.argv);
     spec.argv = argv;
@@ -361,7 +379,10 @@ fn uses_placeholders(task: &TaskSpec) -> bool {
     task.command.iter().any(|a| has(a))
         || task.env.values().any(|v| match v {
             EnvValue::Literal(t) => has(t),
-            EnvValue::FromEnv(_) | EnvValue::Secret(_) | EnvValue::Variable(_) => false,
+            EnvValue::FromEnv(_)
+            | EnvValue::Secret(_)
+            | EnvValue::Variable(_)
+            | EnvValue::K8sSecret(_) => false,
         })
 }
 
@@ -1419,6 +1440,19 @@ impl Runner {
                             ));
                         }
                     }
+                }
+                // A Kubernetes Secret is named in the pod spec, not passed
+                // as a value (RF-120, ADR-019): the worker never holds it.
+                // containerize adds the reference once the backend is known.
+                EnvValue::K8sSecret(_) => {
+                    if task.container.is_none() {
+                        return Err(format!(
+                            "task variable {name} refers to a Kubernetes Secret, which only \
+                             `runtime: container` tasks on the Kubernetes backend can use; the \
+                             task was not started"
+                        ));
+                    }
+                    continue;
                 }
             };
             spec.env.insert(name.clone(), resolved);

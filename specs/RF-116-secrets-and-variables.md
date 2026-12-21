@@ -26,7 +26,9 @@ RF-007 (runner, API, CLI), RF-008 (redaction), RF-101 (store address).
 A reference mapping holds **exactly one** of `from_env`, `secret`,
 `variable`; combining them or giving none is a diagnostic. `secret` and
 `variable` values are resolved as written: placeholders (`${params.x}`,
-`${run.id}`, …) are not substituted inside a reference.
+`${run.id}`, …) are not substituted inside a reference. RF-120 adds a fourth
+form, `{k8s_secret: "secret-name#key"}` (ADR-019), accepted only for
+`runtime: container` tasks on the Kubernetes backend.
 
 ## Secret references
 

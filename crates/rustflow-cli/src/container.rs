@@ -96,6 +96,7 @@ struct Opts {
     labels: Vec<(String, String)>,
     annotations: Vec<(String, String)>,
     forward: Vec<String>,
+    secret_env: Vec<(String, String, String)>,
     command: Vec<String>,
 }
 
@@ -103,6 +104,17 @@ fn pair(v: &str) -> Result<(String, String), String> {
     v.split_once('=')
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .ok_or_else(|| format!("expected NAME=VALUE, got `{v}`"))
+}
+
+/// Parse `ENV=secret-name#key` for `--secret-env` (RF-120, ADR-019).
+fn secret_env(v: &str) -> Result<(String, String, String), String> {
+    let bad = || format!("expected ENV=secret-name#key, got `{v}`");
+    let (var, reference) = v.split_once('=').ok_or_else(bad)?;
+    let (name, key) = reference.split_once('#').ok_or_else(bad)?;
+    if var.is_empty() || name.is_empty() || key.is_empty() || key.contains('#') {
+        return Err(bad());
+    }
+    Ok((var.to_owned(), name.to_owned(), key.to_owned()))
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -139,6 +151,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
             "--label" => o.labels.push(pair(v)?),
             "--annotation" => o.annotations.push(pair(v)?),
             "--forward" => o.forward.push(v.clone()),
+            "--secret-env" => o.secret_env.push(secret_env(v)?),
             other => return Err(format!("unknown option `{other}`")),
         }
     }
@@ -167,6 +180,15 @@ pub fn container_run(args: &[String]) -> ExitCode {
             return ExitCode::from(RUNNER_FAILED);
         }
     };
+    // Kubernetes Secret references only exist in a pod spec; the worker
+    // refuses them on any other backend, and so does this runner (RF-120).
+    if !opts.secret_env.is_empty() && opts.backend != Some(Backend::Kubernetes) {
+        eprintln!(
+            "rustflow container runner: --secret-env needs the kubernetes backend; the worker \
+             refuses Secret references on any other backend"
+        );
+        return ExitCode::from(RUNNER_FAILED);
+    }
     // The task's environment is this process's environment (the runner
     // starts it with a clean one); the output file is handled here.
     let mut task_env: BTreeMap<String, String> = std::env::vars().collect();
@@ -608,6 +630,17 @@ impl Engine<'_> {
             .iter()
             .map(|(k, v)| obj(&[("name", s(k)), ("value", s(v))]))
             .collect();
+        // A Kubernetes Secret reference: the kubelet reads the value from the
+        // Secret, so the worker and the pod spec never hold it (RF-120).
+        for (var, name, key) in &o.secret_env {
+            env.push(obj(&[
+                ("name", s(var)),
+                (
+                    "valueFrom",
+                    obj(&[("secretKeyRef", obj(&[("name", s(name)), ("key", s(key))]))]),
+                ),
+            ]));
+        }
         if self.output.is_some() {
             env.push(obj(&[
                 ("name", s("RUSTFLOW_OUTPUT_FILE")),
@@ -850,5 +883,44 @@ mod tests {
         assert_eq!(o.command, ["prog", "x"]);
         assert_eq!(o.namespace, "default");
         assert!(parse(&args[..10]).is_err(), "no command");
+    }
+
+    #[test]
+    fn secret_env_parses_env_secret_and_key() {
+        let args: Vec<String> = [
+            "--backend",
+            "kubernetes",
+            "--cli",
+            "kubectl",
+            "--name",
+            "rf-1",
+            "--image",
+            "img",
+            "--secret-env",
+            "DB_PASSWORD=db-creds#password",
+            "--",
+            "prog",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let o = parse(&args).unwrap();
+        assert_eq!(
+            o.secret_env,
+            [(
+                "DB_PASSWORD".to_owned(),
+                "db-creds".to_owned(),
+                "password".to_owned()
+            )]
+        );
+        for bad in [
+            "DB_PASSWORD=db-creds",
+            "DB_PASSWORD=#password",
+            "DB_PASSWORD=db-creds#",
+            "=db-creds#password",
+            "DB_PASSWORD=db-creds#password#more",
+        ] {
+            assert!(secret_env(bad).is_err(), "{bad}");
+        }
     }
 }

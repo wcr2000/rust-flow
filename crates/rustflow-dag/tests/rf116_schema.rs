@@ -4,8 +4,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use rustflow_dag::{
-    DiagnosticKind as K, Diagnostics, EnvValue, MAX_SECRET_FIELD_LEN, MAX_SECRET_NAME_LEN,
-    MAX_SECRET_PROVIDER_LEN, MAX_VARIABLE_NAME_LEN, SecretRef, load_pipeline,
+    DiagnosticKind as K, Diagnostics, EnvValue, K8sSecretRef, MAX_K8S_SECRET_KEY_LEN,
+    MAX_K8S_SECRET_NAME_LEN, MAX_SECRET_FIELD_LEN, MAX_SECRET_NAME_LEN, MAX_SECRET_PROVIDER_LEN,
+    MAX_VARIABLE_NAME_LEN, SecretRef, load_pipeline,
 };
 
 fn errors(yaml: &str) -> Diagnostics {
@@ -175,4 +176,73 @@ fn references_must_be_given_exactly_one() {
             .any(|x| x.path.starts_with("tasks.t.env.EXTRA.secret")),
         "{d}"
     );
+}
+
+fn k8s_secret_ref(name: &str, key: &str) -> EnvValue {
+    EnvValue::K8sSecret(K8sSecretRef {
+        name: name.into(),
+        key: key.into(),
+    })
+}
+
+#[test]
+fn kubernetes_secret_references_decode() {
+    let spec = load_pipeline(&pipeline(
+        "      DB_PASSWORD: { k8s_secret: \"db-creds#password\" }\n      \
+         TLS: { k8s_secret: \"app.2026-db#tls.crt\" }\n      \
+         SHORT: { k8s_secret: \"a#k\" }\n",
+    ))
+    .unwrap();
+    let env = &spec.tasks["t"].env;
+    assert_eq!(env["DB_PASSWORD"], k8s_secret_ref("db-creds", "password"));
+    assert_eq!(env["TLS"], k8s_secret_ref("app.2026-db", "tls.crt"));
+    assert_eq!(env["SHORT"], k8s_secret_ref("a", "k"));
+}
+
+#[test]
+fn malformed_kubernetes_secret_references_are_rejected() {
+    let long_name = "a".repeat(MAX_K8S_SECRET_NAME_LEN + 1);
+    let long_key = "k".repeat(MAX_K8S_SECRET_KEY_LEN + 1);
+    let yaml = pipeline(&format!(
+        "      NOKEY: {{ k8s_secret: \"db-creds\" }}\n      \
+         UPPER: {{ k8s_secret: \"DB-Creds#password\" }}\n      \
+         DASHSTART: {{ k8s_secret: \"-db#password\" }}\n      \
+         EMPTYNAME: {{ k8s_secret: \"#password\" }}\n      \
+         EMPTYKEY: {{ k8s_secret: \"db-creds#\" }}\n      \
+         TWOHASH: {{ k8s_secret: \"db#pass#word\" }}\n      \
+         BADKEY: {{ k8s_secret: \"db-creds#pass word\" }}\n      \
+         LONGNAME: {{ k8s_secret: \"{long_name}#password\" }}\n      \
+         LONGKEY: {{ k8s_secret: \"db-creds#{long_key}\" }}\n      \
+         EMPTY: {{ k8s_secret: \"\" }}\n"
+    ));
+    let d = errors(&yaml);
+    for key in [
+        "NOKEY",
+        "UPPER",
+        "DASHSTART",
+        "EMPTYNAME",
+        "EMPTYKEY",
+        "TWOHASH",
+        "BADKEY",
+        "LONGNAME",
+        "LONGKEY",
+        "EMPTY",
+    ] {
+        assert_has(
+            &d,
+            K::InvalidValue,
+            &format!("tasks.t.env.{key}.k8s_secret"),
+        );
+    }
+}
+
+#[test]
+fn a_kubernetes_secret_reference_combines_with_no_other_key() {
+    let yaml = pipeline(
+        "      BOTH: { k8s_secret: \"db-creds#password\", secret: \"env:B\" }\n      \
+         WRONG: { k8s_secret: 3 }\n",
+    );
+    let d = errors(&yaml);
+    assert_has(&d, K::InvalidValue, "tasks.t.env.BOTH");
+    assert_has(&d, K::InvalidType, "tasks.t.env.WRONG.k8s_secret");
 }
