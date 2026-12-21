@@ -135,6 +135,9 @@ pub enum Command {
         parallel: Option<usize>,
         /// `--pool`, repeatable; empty for every pool.
         pools: Vec<String>,
+        /// `--bundle`: the bundle label this worker's task programs are
+        /// deployed from (RF-113, ADR-020).
+        bundle: Option<String>,
         /// `--drain-seconds`: on a stop signal, how long to let running
         /// tasks finish before stopping them.
         drain_seconds: u32,
@@ -269,6 +272,10 @@ pub struct Execution {
     /// `--pool`, repeatable: start only tasks of these pools; empty for
     /// every pool.
     pub pools: Vec<String>,
+    /// `--bundle NAME`: the bundle label this process's task programs are
+    /// deployed from (RF-113, ADR-020); `None` runs only pipelines without
+    /// a `bundle`.
+    pub bundle: Option<String>,
     /// `--drain-seconds`: on a stop signal, how long to let running tasks
     /// finish before stopping them (0 stops them at once).
     pub drain_seconds: u32,
@@ -507,6 +514,19 @@ fn pools(p: &Parsed) -> Result<Vec<String>, UsageError> {
     Ok(out)
 }
 
+fn bundle(p: &Parsed) -> Result<Option<String>, UsageError> {
+    let Some(v) = p.value("--bundle") else {
+        return Ok(None);
+    };
+    if !rustflow_dag::is_bundle_label(v) {
+        return Err(usage(format!(
+            "--bundle `{v}` is not a valid bundle label ([A-Za-z0-9._-], 1-{} characters)",
+            rustflow_dag::MAX_BUNDLE_LABEL_LEN
+        )));
+    }
+    Ok(Some(v.to_owned()))
+}
+
 fn container_args(p: &Parsed) -> Result<Option<ContainerArgs>, UsageError> {
     let Some(name) = p.value("--container-backend") else {
         if p.value("--container-cli").is_some() || p.value("--kube-namespace").is_some() {
@@ -662,6 +682,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         "--log-retention-days",
                         "--history-retention-days",
                         "--pool",
+                        "--bundle",
                         "--drain-seconds",
                         "--container-backend",
                         "--container-cli",
@@ -686,17 +707,19 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             execution = Execution {
                 no_execute: p.flag("--no-execute"),
                 pools: pools(&p)?,
+                bundle: bundle(&p)?,
                 drain_seconds: drain_seconds(&p)?.unwrap_or(0),
                 container: container_args(&p)?,
             };
             if execution.no_execute
                 && (!execution.pools.is_empty()
+                    || execution.bundle.is_some()
                     || p.value("--parallel").is_some()
                     || p.value("--drain-seconds").is_some()
                     || execution.container.is_some())
             {
                 return Err(usage(
-                    "--no-execute cannot be used with --pool, --parallel, --drain-seconds or container options",
+                    "--no-execute cannot be used with --pool, --bundle, --parallel, --drain-seconds or container options",
                 ));
             }
             Ok(Command::Serve {
@@ -824,6 +847,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                     valued: &[
                         "--parallel",
                         "--pool",
+                        "--bundle",
                         "--drain-seconds",
                         "--container-backend",
                         "--container-cli",
@@ -839,6 +863,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             Ok(Command::Worker {
                 parallel: parallel(&p)?,
                 pools: pools(&p)?,
+                bundle: bundle(&p)?,
                 drain_seconds: drain_seconds(&p)?.unwrap_or(DEFAULT_WORKER_DRAIN_SECONDS),
                 container: container_args(&p)?,
                 state_dir: p.path("--state-dir"),

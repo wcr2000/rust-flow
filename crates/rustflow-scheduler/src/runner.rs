@@ -61,6 +61,11 @@ pub struct RunnerConfig {
     /// Start only tasks of these worker pools (RF-113); empty for every
     /// pool.
     pub pools: Vec<String>,
+    /// Bundle label the worker's task programs are deployed from (RF-113,
+    /// ADR-020): a pipeline that names a `bundle` runs only on a runner
+    /// started with that same label. `None` runs only pipelines without a
+    /// bundle. `rustflow run` (one-shot, `only_run`) ignores it.
+    pub bundle: Option<String>,
     /// Also run the scheduler tick on each step (move tasks to ready,
     /// finish runs, recover expired leases). A standing worker (RF-113)
     /// leaves that to `serve`.
@@ -194,6 +199,7 @@ impl Default for RunnerConfig {
             secrets: SecretConfig::default(),
             launcher: Vec::new(),
             pools: Vec::new(),
+            bundle: None,
             tick: true,
             container: None,
         }
@@ -1056,6 +1062,18 @@ impl Runner {
                 || run.cancel_requested
             {
                 continue;
+            }
+            // A pipeline that names a bundle runs only on a runner started
+            // with that label (RF-113, ADR-020); one without a bundle runs
+            // on any runner. `rustflow run` runs the pipeline in place and
+            // ignores `bundle`.
+            if self.config.only_run.is_none() {
+                let required = self
+                    .spec(store, &run.run_id)?
+                    .and_then(|s| s.bundle.clone());
+                if required.is_some_and(|b| self.config.bundle.as_deref() != Some(b.as_str())) {
+                    continue;
+                }
             }
             let mut ready: Vec<String> = store
                 .tasks(&run.run_id)?

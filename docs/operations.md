@@ -40,7 +40,13 @@ without `pool` is in `default`. Tasks with `runtime: container` also need
 `default`). A runner without a container backend fails a container task it
 claims, so keep container tasks in their own pool. With `--no-execute`,
 `serve` refuses the options that only matter for running tasks (`--pool`,
-`--parallel`, `--drain-seconds` and the container options).
+`--bundle`, `--parallel`, `--drain-seconds` and the container options).
+
+A pipeline may name a `bundle` (ADR-020): it then runs only on a runner
+started with `--bundle` of the same label, and every task of each of its
+runs goes to a runner of that bundle. Pipelines without `bundle` run on any
+runner, with or without `--bundle`; a runner without `--bundle` runs only
+pipelines without one. `rustflow run` ignores `bundle`.
 
 ## The store
 

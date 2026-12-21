@@ -349,6 +349,7 @@ pub(crate) fn workers(state_flag: Option<PathBuf>) -> Outcome {
 pub(crate) fn worker(
     parallel: Option<usize>,
     pools: Vec<String>,
+    bundle: Option<String>,
     drain_seconds: u32,
     container: Option<ContainerArgs>,
     state_flag: Option<PathBuf>,
@@ -385,6 +386,7 @@ pub(crate) fn worker(
         parallel: parallel.unwrap_or_else(default_parallel),
         launcher: launcher(),
         pools: pools.clone(),
+        bundle: bundle.clone(),
         tick: false,
         container: container_config(container.as_ref()),
         secrets,
@@ -395,7 +397,11 @@ pub(crate) fn worker(
     } else {
         format!("pools {}", pools.join(", "))
     };
-    say!("worker {id} ready ({pools})");
+    let bundle_text = match &bundle {
+        Some(b) => format!("bundle {b}, "),
+        None => String::new(),
+    };
+    say!("worker {id} ready ({bundle_text}{pools})");
     let _ = io::stdout().flush();
     while !stop.load(Ordering::SeqCst) {
         if let Err(e) = runner.step(&mut store, now()) {
@@ -1467,6 +1473,7 @@ pub(crate) fn serve(
         parallel: parallel.unwrap_or_else(default_parallel),
         launcher: launcher(),
         pools: execution.pools.clone(),
+        bundle: execution.bundle.clone(),
         container: container_config(execution.container.as_ref()),
         secrets,
         ..RunnerConfig::default()

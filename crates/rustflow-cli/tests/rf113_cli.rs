@@ -236,6 +236,7 @@ fn worker_and_serve_options_parse() {
         Parsed::Worker {
             parallel: Some(3),
             pools: vec!["big".into(), "gpu".into()],
+            bundle: None,
             drain_seconds: 60,
             container: None,
             state_dir: None,
@@ -256,6 +257,7 @@ fn worker_and_serve_options_parse() {
         Execution {
             no_execute: false,
             pools: vec!["big".into()],
+            bundle: None,
             drain_seconds: 30,
             container: None,
         }
@@ -267,7 +269,16 @@ fn worker_and_serve_options_parse() {
         &["worker", "--pool", "a b"][..],
         &["worker", "--drain-seconds", "86401"],
         &["worker", "extra"],
+        &["worker", "--bundle", "a b"],
         &["serve", "--pipelines", "d", "--no-execute", "--pool", "x"],
+        &[
+            "serve",
+            "--pipelines",
+            "d",
+            "--no-execute",
+            "--bundle",
+            "v1",
+        ],
         &[
             "serve",
             "--pipelines",
@@ -276,6 +287,32 @@ fn worker_and_serve_options_parse() {
             "--parallel",
             "2",
         ],
+    ] {
+        assert!(parse_invocation(&args(bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn bundle_options_parse() {
+    let w = parse_invocation(&args(&["worker", "--bundle", "v1.2.3"])).unwrap();
+    assert_eq!(
+        w.command,
+        Parsed::Worker {
+            parallel: None,
+            pools: Vec::new(),
+            bundle: Some("v1.2.3".into()),
+            drain_seconds: 60,
+            container: None,
+            state_dir: None,
+        }
+    );
+    let s = parse_invocation(&args(&["serve", "--pipelines", "d", "--bundle", "v1"])).unwrap();
+    assert_eq!(s.execution.bundle.as_deref(), Some("v1"));
+    let long = "a".repeat(65);
+    for bad in [
+        &["worker", "--bundle", "a/b"][..],
+        &["worker", "--bundle", long.as_str()],
+        &["worker", "--bundle", "v1", "--bundle", "v2"],
     ] {
         assert!(parse_invocation(&args(bad)).is_err(), "{bad:?}");
     }
