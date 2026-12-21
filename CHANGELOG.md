@@ -32,6 +32,10 @@ a minor version may change the pipeline format, the API or the store.
   an external loader can feed a `trigger: { datasets: [...] }` pipeline
   without a wrapper pipeline; schema migration 16 makes the producer
   columns of `dataset_event` nullable on SQLite and PostgreSQL.
+- Mapping over a mapped task (RF-117, ADR-018): `map.over` may name a
+  mapped task; the outer task expands over the list of its copies' outputs
+  in index order, the same value `${output.TASK}` gives downstream tasks.
+  No schema or storage change.
 
 ## [0.1.0] - 2026-12-20
 

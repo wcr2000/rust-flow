@@ -47,10 +47,10 @@ upstream material is attributed under its applicable license.
 | Deployment files (Kubernetes, single host) and a side-by-side trial kit | RF-140 |
 | Benchmark suite against Airflow (`benchmarks/`) | tooling in place; **no results yet** |
 
-Not done yet: mapping over a mapped task, secret references for
-container tasks (RF-116), TLS in RustFlow itself (it ends at a proxy,
-ADR-008), TLS to PostgreSQL, and users, SSO or per-project permissions
-for API tokens (coarse roles ship in RF-105 part 1, ADR-013).
+Not done yet: secret references for container tasks (RF-116), TLS in
+RustFlow itself (it ends at a proxy, ADR-008), TLS to PostgreSQL, and
+users, SSO or per-project permissions for API tokens (coarse roles ship
+in RF-105 part 1, ADR-013).
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
 [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md) for

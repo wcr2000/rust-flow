@@ -1,0 +1,41 @@
+id: RF-117
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-117-dynamic-mapping.md
+    - docs/pipeline-reference.md
+    - docs/adr/ADR-018-mapping-over-a-mapped-task.md
+    - issue #29 (RustFlow dynamic task mapping)
+    - issue #34 (RustFlow P1 pilot track)
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: specification_based
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements in issue #29
+derived_code: none
+destination_paths:
+  - specs/RF-117-dynamic-mapping.md
+  - docs/pipeline-reference.md
+  - docs/adr/ADR-018-mapping-over-a-mapped-task.md
+  - CHANGELOG.md
+  - README.md
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/tests/rf117_schema.rs
+  - crates/rustflow-scheduler/src/tick.rs
+  - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-scheduler/tests/rf117_mapping.rs
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

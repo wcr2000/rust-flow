@@ -372,3 +372,132 @@ tasks:
     assert_eq!(drive(&mut store, &run), RunState::Failed);
     assert_eq!(state(&store, &run, "each"), TaskState::UpstreamFailed);
 }
+
+/// `list` outputs `{"values": [1, 2]}`; `inner` maps over its elements and
+/// writes `{"v": element}`; `outer` maps over `inner`, so its copies take
+/// the outputs of `inner`'s copies in index order (ADR-018).
+const NESTED: &str = r#"
+version: 1
+name: nested
+tasks:
+  list:
+    command: [sh, -c, 'printf "%s" "$0" > "$RUSTFLOW_OUTPUT_FILE"', '{"values": [1, 2]}']
+  inner:
+    depends_on: [list]
+    map: { over: list, path: values }
+    command: [sh, -c, 'echo "inner item=$1"; printf "{\"v\": %s}" "$1" > "$RUSTFLOW_OUTPUT_FILE"', "${map.index}", "${map.item}"]
+  outer:
+    depends_on: [inner]
+    map: { over: inner }
+    command: [sh, -c, 'echo "outer item=$1"; printf "{\"o\": %s}" "$0" > "$RUSTFLOW_OUTPUT_FILE"', "${map.index}", "${map.item}"]
+  combine:
+    depends_on: [outer]
+    command: [sh, -c, 'echo "got=$0"', "${output.outer}"]
+"#;
+
+#[test]
+fn maps_over_a_mapped_task_using_its_copies_outputs() {
+    let mut store = Store::open_for_tests().unwrap();
+    let run = start(&mut store, NESTED);
+    assert_eq!(drive(&mut store, &run), RunState::Succeeded);
+    assert_eq!(state(&store, &run, "inner"), TaskState::Succeeded);
+    assert_eq!(state(&store, &run, "outer"), TaskState::Succeeded);
+    for i in 0..2 {
+        assert_eq!(
+            state(&store, &run, &format!("inner[{i}]")),
+            TaskState::Succeeded
+        );
+        assert_eq!(
+            state(&store, &run, &format!("outer[{i}]")),
+            TaskState::Succeeded
+        );
+    }
+    assert!(store.task(&run, "outer[2]").unwrap().is_none());
+    assert!(
+        stdout(&store, &run, "outer[1]").contains(r#"outer item={"v":2}"#),
+        "{}",
+        stdout(&store, &run, "outer[1]")
+    );
+    assert!(
+        stdout(&store, &run, "combine").contains(r#"got=[{"o":0},{"o":1}]"#),
+        "{}",
+        stdout(&store, &run, "combine")
+    );
+}
+
+#[test]
+fn a_failed_inner_copy_leaves_the_outer_mapped_task_upstream_failed() {
+    let pipeline = r#"
+version: 1
+name: nested_fail
+tasks:
+  list:
+    command: [sh, -c, 'printf "%s" "$0" > "$RUSTFLOW_OUTPUT_FILE"', '[0, 1]']
+  inner:
+    depends_on: [list]
+    map: { over: list }
+    command: [sh, -c, 'test "$0" != 1 || exit 3', "${map.index}"]
+  outer:
+    depends_on: [inner]
+    map: { over: inner }
+    command: ["true"]
+"#;
+    let mut store = Store::open_for_tests().unwrap();
+    let run = start(&mut store, pipeline);
+    assert_eq!(drive(&mut store, &run), RunState::Failed);
+    assert_eq!(state(&store, &run, "inner[1]"), TaskState::Failed);
+    assert_eq!(state(&store, &run, "inner"), TaskState::Failed);
+    assert_eq!(state(&store, &run, "outer"), TaskState::UpstreamFailed);
+    assert!(store.task(&run, "outer[0]").unwrap().is_none());
+}
+
+#[test]
+fn an_empty_inner_list_skips_the_outer_mapped_task() {
+    let pipeline = r#"
+version: 1
+name: nested_skip
+tasks:
+  list:
+    command: [sh, -c, 'printf "%s" "$0" > "$RUSTFLOW_OUTPUT_FILE"', '[]']
+  inner:
+    depends_on: [list]
+    map: { over: list }
+    command: ["true"]
+  outer:
+    depends_on: [inner]
+    map: { over: inner }
+    command: ["true"]
+"#;
+    let mut store = Store::open_for_tests().unwrap();
+    let run = start(&mut store, pipeline);
+    assert_eq!(drive(&mut store, &run), RunState::Succeeded);
+    assert_eq!(state(&store, &run, "inner"), TaskState::Skipped);
+    assert_eq!(state(&store, &run, "outer"), TaskState::Skipped);
+    assert!(store.task(&run, "outer[0]").unwrap().is_none());
+}
+
+#[test]
+fn map_path_reads_into_the_copy_list() {
+    let pipeline = r#"
+version: 1
+name: nested_path
+tasks:
+  list:
+    command: [sh, -c, 'printf "%s" "$0" > "$RUSTFLOW_OUTPUT_FILE"', '[0, 1]']
+  inner:
+    depends_on: [list]
+    map: { over: list }
+    command: [sh, -c, 'printf "{\"items\": [%s, %s]}" "$0" "$0" > "$RUSTFLOW_OUTPUT_FILE"', "${map.index}"]
+  outer:
+    depends_on: [inner]
+    map: { over: inner, path: 0.items }
+    command: ["true"]
+"#;
+    let mut store = Store::open_for_tests().unwrap();
+    let run = start(&mut store, pipeline);
+    assert_eq!(drive(&mut store, &run), RunState::Succeeded);
+    assert_eq!(state(&store, &run, "outer"), TaskState::Succeeded);
+    assert_eq!(state(&store, &run, "outer[0]"), TaskState::Succeeded);
+    assert_eq!(state(&store, &run, "outer[1]"), TaskState::Succeeded);
+    assert!(store.task(&run, "outer[2]").unwrap().is_none());
+}

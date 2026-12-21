@@ -27,6 +27,7 @@ use rustflow_storage::{
 };
 
 use crate::secrets::SecretConfig;
+use crate::tick::{OutputValue, effective_output};
 use crate::{
     AttemptEnd, DEFAULT_LEASE, Result, SchedulerError, TickReport, effective_params,
     record_result_with_output, tick_scoped,
@@ -1230,63 +1231,45 @@ impl Runner {
         let run = store
             .run(run_id)?
             .ok_or_else(|| StoreError::NotFound(format!("run {run_id}")))?;
-        let params = match self.specs.get(run_id) {
-            Some(Ok(spec)) => effective_params(spec, run.params.as_deref()),
-            _ => BTreeMap::new(),
+        let spec = self.specs.get(run_id).and_then(|s| s.as_ref().ok());
+        let params = match spec {
+            Some(spec) => effective_params(spec, run.params.as_deref()),
+            None => BTreeMap::new(),
         };
-        let mapped_deps: Vec<String> = match self.specs.get(run_id) {
-            Some(Ok(spec)) => task
-                .depends_on
-                .iter()
-                .filter(|d| spec.tasks.get(d.as_str()).is_some_and(|t| t.map.is_some()))
-                .map(|d| d.as_str().to_owned())
-                .collect(),
-            _ => Vec::new(),
-        };
+        // Every dependency's output as downstream tasks see it: a normal
+        // task's stored output, or for a mapped task the list of its
+        // copies' outputs in index order, null where a copy has none
+        // (RF-117). Stored outputs were checked as JSON before they were
+        // stored; one that no longer parses reads as none.
         let mut outputs = BTreeMap::new();
         for dep in &task.depends_on {
-            if mapped_deps.iter().any(|m| m == dep.as_str()) {
-                continue;
-            }
-            if let Some(o) = store.output(run_id, dep.as_str())? {
-                // Stored outputs were checked as JSON before they were
-                // stored; one that no longer parses reads as none.
-                if let Ok(value) = Json::parse(&o.value) {
+            match effective_output(store, run_id, dep.as_str())? {
+                OutputValue::Value(value) => {
                     outputs.insert(dep.as_str().to_owned(), value);
                 }
-            }
-        }
-        if !mapped_deps.is_empty() {
-            // A mapped upstream task's output is the list of its copies'
-            // outputs, in index order, null where a copy has none.
-            let copies = store.tasks(run_id)?;
-            let stored = store.outputs(run_id)?;
-            for dep in &mapped_deps {
-                let n = copies
-                    .iter()
-                    .filter(|t| base_task_id(&t.task_id) == dep && copy_index(&t.task_id).is_some())
-                    .count();
-                let mut list = vec![Json::Null; n];
-                for o in &stored {
-                    if base_task_id(&o.task_id) == dep
-                        && let Some(i) = copy_index(&o.task_id)
-                        && let Some(slot) = usize::try_from(i).ok().and_then(|i| list.get_mut(i))
-                    {
-                        *slot = Json::parse(&o.value).unwrap_or(Json::Null);
-                    }
+                // A mapped upstream skipped for an empty list has no
+                // copies; its list is still the empty list, as before.
+                OutputValue::Missing
+                    if spec
+                        .and_then(|s| s.tasks.get(dep.as_str()))
+                        .is_some_and(|t| t.map.is_some()) =>
+                {
+                    outputs.insert(dep.as_str().to_owned(), Json::Array(Vec::new()));
                 }
-                outputs.insert(dep.clone(), Json::Array(list));
+                OutputValue::Missing | OutputValue::Unreadable => {}
             }
         }
         let item = match (copy_index(task_id), &task.map) {
             (Some(i), Some(map)) => {
                 let key = (run_id.to_owned(), task_id_base(task_id));
                 if !self.map_lists.contains_key(&key) {
-                    let list = store
-                        .output(run_id, map.over.as_str())?
-                        .and_then(|o| Json::parse(&o.value).ok())
-                        .and_then(|v| v.at_path(&map.path).cloned())
-                        .unwrap_or(Json::Null);
+                    // Mapping over a mapped task reads the list of its
+                    // copies' outputs (ADR-018), like any other upstream.
+                    let list = match effective_output(store, run_id, map.over.as_str())? {
+                        OutputValue::Value(value) => value.at_path(&map.path).cloned(),
+                        OutputValue::Missing | OutputValue::Unreadable => None,
+                    }
+                    .unwrap_or(Json::Null);
                     self.map_lists.insert(key.clone(), list);
                 }
                 let element = match self.map_lists.get(&key) {

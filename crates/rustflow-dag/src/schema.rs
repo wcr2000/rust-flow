@@ -1231,18 +1231,6 @@ impl Decoder {
         for (id, task) in tasks {
             let base = join("tasks", id.as_str());
             if let Some(m) = &task.map
-                && tasks.get(&m.over).is_some_and(|t| t.map.is_some())
-            {
-                self.push(
-                    K::InvalidValue,
-                    join(&join(&base, "map"), "over"),
-                    format!(
-                        "`{}` is itself mapped; mapping over a mapped task is not supported yet",
-                        m.over
-                    ),
-                );
-            }
-            if let Some(m) = &task.map
                 && !task.depends_on.contains(&m.over)
             {
                 self.push(

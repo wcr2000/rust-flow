@@ -253,7 +253,7 @@ start after it is committed.
 
 | Key | Type | Required | Default | Limits | Meaning | Spec |
 |---|---|---|---|---|---|---|
-| `over` | task ID | yes | — | must be in this task's `depends_on`; must not itself be mapped | upstream task whose output holds the list | RF-117 |
+| `over` | task ID | yes | — | must be in this task's `depends_on`; may itself be mapped | upstream task whose output holds the list; for a mapped task, the list of its copies' outputs | RF-117 |
 | `path` | string | no | the whole output | dotted path of `[A-Za-z0-9_-]` segments (array indices as numbers) | where the list is inside that output | RF-117 |
 | `max_copies` | integer | no | `1024` | 1–10000 | most copies; a longer list fails the task | RF-117 |
 
@@ -318,7 +318,8 @@ such as `${HOME}` or `${VAR%%-*}` passes through unchanged.
 Rendering: strings as they are, numbers and booleans as written, `null` or
 no output as the empty string, arrays and objects as compact JSON. For a
 mapped upstream task, `${output.TASK}` is the list of its copies' outputs
-in index order, with `null` for a copy that has none.
+in index order, with `null` for a copy that has none. A mapped task can
+itself be mapped over: `map.over` reads that same list (RF-117, ADR-018).
 
 Escaping: `$${params.` (likewise `$${run.`, `$${output.`, `$${map.`) writes
 the text literally, so `$${params.x}` becomes `${params.x}`. There are no
