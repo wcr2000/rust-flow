@@ -168,8 +168,8 @@ pub enum Command {
     },
 }
 
-/// What `rustflow token` does (RF-105 parts 1 and 2): list, create or
-/// revoke.
+/// What `rustflow token` does (RF-105 parts 1-3): list, create, revoke
+/// or read the audit trail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenAction {
     /// `token list`: print every named token without its value or hash.
@@ -188,6 +188,14 @@ pub enum TokenAction {
     Revoke {
         /// Token name.
         name: String,
+    },
+    /// `token audit [NAME] [--limit N]`: print the token-management audit
+    /// trail, oldest first, without any value or hash.
+    Audit {
+        /// Only events for this token; `None` for every token.
+        name: Option<String>,
+        /// Most rows to print; `None` keeps the default of 50.
+        limit: Option<u32>,
     },
 }
 
@@ -294,7 +302,8 @@ Usage:
   rustflow export RUN_ID --out DIR [--state-dir DIR]
   rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
   rustflow token list|create NAME --role admin|operator|viewer
-                  [--expires-at TIMESTAMP]|revoke NAME [--state-dir DIR]
+                  [--expires-at TIMESTAMP]|revoke NAME|audit [NAME] [--limit N]
+                  [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
 
@@ -316,8 +325,8 @@ Commands:
   export    write a run's record and output to files under DIR
   variable  list, set or delete stored variables that pipelines read with
             {variable: NAME} when a task starts
-  token     list, create or revoke named API tokens and their roles (the
-            value is printed once at creation)
+  token     list, create, revoke or audit named API tokens and their roles
+            (the value is printed once at creation)
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -901,11 +910,20 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             let p = split(
                 rest,
                 &Spec {
-                    valued: &["--role", "--expires-at", "--state-dir"],
+                    valued: &["--role", "--expires-at", "--state-dir", "--limit"],
                     flags: &[],
                 },
             )?;
             let words: Vec<&str> = p.positionals.iter().map(String::as_str).collect();
+            let limit = match p.value("--limit") {
+                None => None,
+                Some(text) => Some(
+                    text.parse::<u32>()
+                        .ok()
+                        .filter(|n| (1..=1000).contains(n))
+                        .ok_or_else(|| usage("--limit must be an integer from 1 to 1000"))?,
+                ),
+            };
             let action = match words.as_slice() {
                 ["list"] => TokenAction::List,
                 ["create", name] => {
@@ -940,21 +958,31 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 ["revoke", name] => TokenAction::Revoke {
                     name: (*name).to_owned(),
                 },
+                ["audit"] => TokenAction::Audit { name: None, limit },
+                ["audit", name] => TokenAction::Audit {
+                    name: Some((*name).to_owned()),
+                    limit,
+                },
                 ["create", ..] => return Err(usage("token create needs NAME")),
                 ["revoke", ..] => return Err(usage("token revoke needs NAME")),
                 ["list", ..] => return Err(usage("token list takes no other arguments")),
+                ["audit", ..] => return Err(usage("token audit takes at most one NAME")),
                 [other, ..] => {
                     return Err(usage(format!(
-                        "token needs list, create NAME --role ROLE or revoke NAME, not `{}`",
+                        "token needs list, create NAME --role ROLE, revoke NAME or audit [NAME], \
+                         not `{}`",
                         other.escape_default()
                     )));
                 }
                 _ => {
                     return Err(usage(
-                        "token needs list, create NAME --role ROLE or revoke NAME",
+                        "token needs list, create NAME --role ROLE, revoke NAME or audit [NAME]",
                     ));
                 }
             };
+            if limit.is_some() && !matches!(action, TokenAction::Audit { .. }) {
+                return Err(usage("--limit is only valid for token audit"));
+            }
             Ok(Command::Token {
                 action,
                 state_dir: p.path("--state-dir"),

@@ -12,7 +12,7 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, Role, RunRecord, Store,
-    StoreError, TaskRecord, TokenRecord, VariableRecord,
+    StoreError, TaskRecord, TokenAuditRecord, TokenRecord, VariableRecord,
 };
 
 use crate::http::{Request, Response};
@@ -24,6 +24,8 @@ use crate::ui;
 const RUNS_DEFAULT_LIMIT: u32 = 50;
 /// Default page size for logs.
 const LOGS_DEFAULT_LIMIT: u32 = 200;
+/// Default page size for token-management audit events.
+const TOKEN_AUDIT_DEFAULT_LIMIT: u32 = 50;
 /// Largest page size for any list.
 const MAX_LIMIT: u32 = 1000;
 /// Longest accepted `Idempotency-Key`.
@@ -298,9 +300,9 @@ fn dispatch(
         ["api", "v1", rest @ ..] => rest,
         _ => return Err(ApiError::not_found("no such endpoint")),
     };
-    // Token management needs admin; other reads need any role and other
-    // mutations need operator or admin (RF-105).
-    let needed = if matches!(route, ["tokens", ..]) {
+    // Token management and the token audit trail need admin; other reads
+    // need any role and other mutations need operator or admin (RF-105).
+    let needed = if matches!(route, ["tokens", ..] | ["audit", ..]) {
         Role::Admin
     } else if req.method == "GET" {
         Role::Viewer
@@ -366,6 +368,12 @@ fn dispatch(
             only(req, "DELETE")?;
             no_query(query)?;
             revoke_token(state, name, now)
+        }
+        ["audit", "tokens"] => {
+            only(req, "GET")?;
+            let q = Query::parse(query, &["name", "limit"])?;
+            let limit = q.limit(TOKEN_AUDIT_DEFAULT_LIMIT)?;
+            list_token_audit(state, q.get("name"), limit)
         }
         ["variables"] => {
             only(req, "GET")?;
@@ -727,6 +735,26 @@ fn revoke_token(state: &ApiState, name: &str, now: UnixMillis) -> ApiResult {
         )),
         None => Err(ApiError::not_found(format!("token `{name}`"))),
     }
+}
+
+/// Token-management audit events (RF-105 part 3), oldest first, for one
+/// token or every token when `name` is `None`; never a value or hash.
+fn list_token_audit(state: &ApiState, name: Option<&str>, limit: u32) -> ApiResult {
+    let events = state.with_store(|st| st.token_audit(name, limit))?;
+    let items = events.iter().map(token_audit_json);
+    Ok((200, Obj::new().raw("events", &array(items)).finish()))
+}
+
+fn token_audit_json(e: &TokenAuditRecord) -> String {
+    Obj::new()
+        .int("id", e.id)
+        .str("name", &e.name)
+        .str("action", e.action.as_str())
+        .time("at", e.at)
+        .str("actor", &e.actor)
+        .str("role", e.role.as_str())
+        .opt_time("expires_at", e.expires_at)
+        .finish()
 }
 
 /// Every stored variable (RF-116 part 3), by name. Variables are

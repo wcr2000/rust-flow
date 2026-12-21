@@ -20,6 +20,12 @@ a minor version may change the pipeline format, the API or the store.
   as `expires_at` / `expires=`. An expired token gets `401 unauthorized`
   on its next request without a restart; schema migration 13 adds the
   nullable `api_token.expires_at` column on SQLite and PostgreSQL.
+- Token-management audit trail (RF-105 part 3, ADR-015): every named
+  token creation and first revocation is recorded with its actor (`api`
+  or `cli`), role and expiry at the time, never its value or hash, and
+  read oldest first through the admin-only `GET /api/v1/audit/tokens`
+  endpoint or `rustflow token audit [NAME] [--limit N]`; schema
+  migration 14 adds the `token_audit` table on SQLite and PostgreSQL.
 
 ## [0.1.0] - 2026-12-20
 

@@ -388,3 +388,93 @@ fn token_create_with_an_expiry_reports_and_enforces_it() {
         "{listed}"
     );
 }
+#[test]
+fn token_audit_shows_creations_and_revocations_without_values() {
+    let d = TempDir::new("rf105-audit");
+    let state = d.state();
+
+    // `token audit` needs an existing store; it must not create one.
+    let o = rustflow(&["token", "audit", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let created = text(&o.stdout);
+    let value = created.lines().nth(1).unwrap().trim().to_owned();
+    assert_eq!(value.len(), 64, "{created}");
+    let o = rustflow(&[
+        "token",
+        "create",
+        "viewer-one",
+        "--role",
+        "viewer",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+
+    let o = rustflow(&["token", "audit", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(
+        lines[0].contains(" created ci role=operator by=cli expires=no"),
+        "{out}"
+    );
+    assert!(
+        lines[1].contains(" created viewer-one role=viewer by=cli expires=no"),
+        "{out}"
+    );
+    assert!(!out.contains(&value), "{out}");
+    assert!(!out.contains(&hash_token(&value)), "{out}");
+
+    // Revoking twice records one revocation; filter and limit work.
+    for _ in 0..2 {
+        let o = rustflow(&["token", "revoke", "ci", "--state-dir", &state]);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+    }
+    let o = rustflow(&["token", "audit", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(
+        lines[1].contains(" revoked ci role=operator by=cli expires=no"),
+        "{out}"
+    );
+    assert!(!out.contains("viewer-one"), "{out}");
+
+    let o = rustflow(&["token", "audit", "--limit", "1", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 1, "{out}");
+    assert!(lines[0].contains(" created ci "), "{out}");
+
+    let o = rustflow(&["token", "audit", "nope", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).trim().is_empty(), "{}", text(&o.stdout));
+
+    // Bad input is a usage error (exit 2).
+    for args in [
+        vec!["token", "audit", "a", "b"],
+        vec!["token", "audit", "--limit", "0"],
+        vec!["token", "audit", "--limit", "1001"],
+        vec!["token", "audit", "--limit", "x"],
+        vec!["token", "list", "--limit", "5"],
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+    }
+}
