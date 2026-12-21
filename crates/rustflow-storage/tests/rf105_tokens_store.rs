@@ -80,7 +80,7 @@ fn token_names_and_values_follow_the_rules() {
     assert!(!is_token_value(""));
     assert!(!is_token_value(&format!("{} ", value('a'))));
     assert!(!is_token_value(&format!(
-        "{}x",
+        "{}\u{7f}",
         "a".repeat(MIN_TOKEN_VALUE_LEN - 1)
     )));
     assert!(!is_token_value(&"é".repeat(40)));
