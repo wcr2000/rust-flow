@@ -7,9 +7,13 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
+use rustflow_core::UnixMillis;
 use rustflow_storage::{Role, Store, hash_token};
 
 const BIN: &str = env!("CARGO_BIN_EXE_rustflow");
+
+/// A time after every expiry these tests set (2100-01-01T00:00:00Z).
+const AFTER_ALL: UnixMillis = UnixMillis(4_102_444_800_000);
 
 struct TempDir(PathBuf);
 
@@ -95,7 +99,7 @@ fn token_commands_create_list_and_revoke() {
     );
     {
         let store = Store::open(&db).unwrap();
-        let record = store.token_for_bearer(&value).unwrap().unwrap();
+        let record = store.token_for_bearer(&value, AFTER_ALL).unwrap().unwrap();
         assert_eq!(record.name, "deploy");
         assert_eq!(record.role, Role::Operator);
         assert_eq!(store.tokens().unwrap().len(), 1);
@@ -106,6 +110,7 @@ fn token_commands_create_list_and_revoke() {
     assert!(o.status.success(), "{}", text(&o.stderr));
     let listed = text(&o.stdout);
     assert!(listed.contains("deploy role=operator created="), "{listed}");
+    assert!(listed.contains("expires=no"), "{listed}");
     assert!(listed.contains("revoked=no"), "{listed}");
     assert!(!listed.contains(&value), "{listed}");
     assert!(!listed.contains(&hash_token(&value)), "{listed}");
@@ -157,7 +162,7 @@ fn token_commands_create_list_and_revoke() {
     );
     let first_time = {
         let store = Store::open(&db).unwrap();
-        assert!(store.token_for_bearer(&value).unwrap().is_none());
+        assert!(store.token_for_bearer(&value, AFTER_ALL).unwrap().is_none());
         let record = store.token("deploy").unwrap().unwrap();
         assert!(record.revoked_at.is_some());
         record.revoked_at.unwrap()
@@ -231,7 +236,7 @@ fn every_role_can_be_created_and_is_listed_by_name() {
         ("b_operator", Role::Operator),
         ("c_admin", Role::Admin),
     ]) {
-        let record = store.token_for_bearer(value).unwrap().unwrap();
+        let record = store.token_for_bearer(value, AFTER_ALL).unwrap().unwrap();
         assert_eq!(record.name, name);
         assert_eq!(record.role, role);
     }
@@ -247,4 +252,139 @@ fn every_role_can_be_created_and_is_listed_by_name() {
     for value in &values {
         assert!(!listed.contains(value), "{listed}");
     }
+}
+
+#[test]
+fn token_create_with_an_expiry_reports_and_enforces_it() {
+    let d = TempDir::new("rf105-cli-expiry");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+
+    // 2030-01-01T00:00:00Z in Unix milliseconds.
+    let expires = UnixMillis(1_893_456_000_000);
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--expires-at",
+        "2030-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(
+        lines[0],
+        "token ci created (role operator, expires 2030-01-01T00:00:00.000Z)"
+    );
+    let value = lines[1].trim().to_owned();
+    assert_eq!(value.len(), 64, "{value}");
+
+    // The store keeps the expiry and the bearer stops working at it.
+    {
+        let store = Store::open(&db).unwrap();
+        let record = store.token("ci").unwrap().unwrap();
+        assert_eq!(record.expires_at, Some(expires));
+        assert_eq!(
+            record.expires_at.unwrap().to_rfc3339(),
+            "2030-01-01T00:00:00.000Z"
+        );
+        assert!(
+            store
+                .token_for_bearer(&value, UnixMillis(expires.0 - 1))
+                .unwrap()
+                .is_some()
+        );
+        assert!(store.token_for_bearer(&value, expires).unwrap().is_none());
+    }
+
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(listed.contains("ci role=operator created="), "{listed}");
+    assert!(
+        listed.contains("expires=2030-01-01T00:00:00.000Z"),
+        "{listed}"
+    );
+    assert!(listed.contains("revoked=no"), "{listed}");
+    assert!(!listed.contains(&value), "{listed}");
+
+    // An offset is accepted and shown in UTC.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "offset",
+        "--role",
+        "viewer",
+        "--expires-at",
+        "2030-01-01T07:00:00+07:00",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stdout)
+            .starts_with("token offset created (role viewer, expires 2030-01-01T00:00:00.000Z)"),
+        "{}",
+        text(&o.stdout)
+    );
+
+    // A past expiry is a failed operation (exit 1), not a usage error.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "past",
+        "--role",
+        "viewer",
+        "--expires-at",
+        "2020-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("must be in the future"),
+        "{}",
+        text(&o.stderr)
+    );
+
+    // A malformed --expires-at is a usage error (exit 2).
+    for bad in ["2030-01-01", "2030-01-01T00:00:00", "tomorrow"] {
+        let o = rustflow(&[
+            "token",
+            "create",
+            "bad",
+            "--role",
+            "viewer",
+            "--expires-at",
+            bad,
+            "--state-dir",
+            &state,
+        ]);
+        assert_eq!(o.status.code(), Some(2), "{bad}: {}", text(&o.stderr));
+    }
+    {
+        let store = Store::open(&db).unwrap();
+        let names: Vec<String> = store
+            .tokens()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, vec!["ci".to_owned(), "offset".to_owned()]);
+    }
+
+    // An expired token can still be revoked, and the expiry stays listed.
+    let o = rustflow(&["token", "revoke", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    let listed = text(&o.stdout);
+    assert!(
+        listed.contains("expires=2030-01-01T00:00:00.000Z revoked=2"),
+        "{listed}"
+    );
 }

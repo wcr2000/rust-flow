@@ -4,6 +4,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use rustflow_core::{ParsedTimestamp, UnixMillis, parse_timestamp};
 use rustflow_storage::Role;
 
 /// Default `serve --bind` address.
@@ -167,18 +168,21 @@ pub enum Command {
     },
 }
 
-/// What `rustflow token` does (RF-105 part 1): list, create or revoke.
+/// What `rustflow token` does (RF-105 parts 1 and 2): list, create or
+/// revoke.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenAction {
     /// `token list`: print every named token without its value or hash.
     List,
-    /// `token create NAME --role ROLE`: create a token and print its value
-    /// once.
+    /// `token create NAME --role ROLE [--expires-at TIMESTAMP]`: create a
+    /// token and print its value once.
     Create {
         /// Token name.
         name: String,
         /// What the token may do.
         role: Role,
+        /// When the token stops authenticating; `None` means never.
+        expires_at: Option<UnixMillis>,
     },
     /// `token revoke NAME`: stop a token from authenticating.
     Revoke {
@@ -289,8 +293,8 @@ Usage:
                   [--dry-run] [--state-dir DIR]
   rustflow export RUN_ID --out DIR [--state-dir DIR]
   rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
-  rustflow token list|create NAME --role admin|operator|viewer|revoke NAME
-                  [--state-dir DIR]
+  rustflow token list|create NAME --role admin|operator|viewer
+                  [--expires-at TIMESTAMP]|revoke NAME [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
 
@@ -897,7 +901,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             let p = split(
                 rest,
                 &Spec {
-                    valued: &["--role", "--state-dir"],
+                    valued: &["--role", "--expires-at", "--state-dir"],
                     flags: &[],
                 },
             )?;
@@ -914,9 +918,23 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                             role.escape_default()
                         ))
                     })?;
+                    let expires_at = match p.value("--expires-at") {
+                        None => None,
+                        Some(text) => match parse_timestamp(text) {
+                            Some(ParsedTimestamp::Instant(at)) => Some(at),
+                            _ => {
+                                return Err(usage(format!(
+                                    "--expires-at must be an RFC 3339 timestamp with a Z or \
+                                     +HH:MM offset, not `{}`",
+                                    text.escape_default()
+                                )));
+                            }
+                        },
+                    };
                     TokenAction::Create {
                         name: (*name).to_owned(),
                         role,
+                        expires_at,
                     }
                 }
                 ["revoke", name] => TokenAction::Revoke {

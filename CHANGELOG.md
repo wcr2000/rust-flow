@@ -14,6 +14,12 @@ a minor version may change the pipeline format, the API or the store.
   endpoints and `rustflow token list|create|revoke`. Only a SHA-256 hash
   is stored and the value is shown once; the bootstrap API token keeps
   working as an admin (ADR-013).
+- Optional expiry on named API tokens (RF-105 part 2, ADR-014):
+  `expires_at` on `POST /api/v1/tokens` and `--expires-at` on `rustflow
+  token create`, shown by `GET /api/v1/tokens` and `rustflow token list`
+  as `expires_at` / `expires=`. An expired token gets `401 unauthorized`
+  on its next request without a restart; schema migration 13 adds the
+  nullable `api_token.expires_at` column on SQLite and PostgreSQL.
 
 ## [0.1.0] - 2026-12-20
 

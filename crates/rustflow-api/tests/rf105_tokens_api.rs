@@ -84,7 +84,7 @@ fn admin_creates_lists_and_revokes_named_tokens() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"viewer-one","role":"viewer","token":"{value}","created_at":"{}"}}"#,
+            r#"{{"name":"viewer-one","role":"viewer","token":"{value}","created_at":"{}","expires_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -95,7 +95,7 @@ fn admin_creates_lists_and_revokes_named_tokens() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"viewer-one","role":"viewer","created_at":"{}","revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"viewer-one","role":"viewer","created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
             T0.to_rfc3339()
         )
     );
@@ -367,4 +367,197 @@ fn token_requests_are_validated_and_bad_credentials_are_unauthorized() {
         &req_with("DELETE", "/api/v1/tokens/deploy?force=1", Some(BOOT), ""),
     );
     assert_eq!(r.status, 400, "{}", r.body);
+}
+
+#[test]
+fn a_token_with_an_expiry_stops_authenticating_at_that_instant() {
+    let s = state();
+    let expires = UnixMillis(T0.0 + 3_600_000);
+    let body = format!(
+        r#"{{"name":"ci","role":"operator","expires_at":"{}"}}"#,
+        expires.to_rfc3339()
+    );
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), &body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let value = json_field(&r.body, "token");
+    assert!(
+        r.body
+            .contains(&format!(r#""expires_at":"{}""#, expires.to_rfc3339())),
+        "{}",
+        r.body
+    );
+
+    // The list shows the expiry next to the record.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"tokens":[{{"name":"ci","role":"operator","created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
+            T0.to_rfc3339(),
+            expires.to_rfc3339()
+        )
+    );
+
+    // Valid just before the expiry, with the operator's rights.
+    let just_before = UnixMillis(expires.0 - 1);
+    let r = call_at(
+        &s,
+        &req_with("GET", "/api/v1/variables", Some(&value), ""),
+        just_before,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call_at(
+        &s,
+        &req_with(
+            "PUT",
+            "/api/v1/variables/api_endpoint",
+            Some(&value),
+            r#"{"value":"https://v.example"}"#,
+        ),
+        just_before,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // At the expiry instant and after it the token is unauthorized.
+    for t in [expires, UnixMillis(expires.0 + 1)] {
+        let r = call_at(
+            &s,
+            &req_with("GET", "/api/v1/variables", Some(&value), ""),
+            t,
+        );
+        assert_eq!(r.status, 401, "at {}: {}", t.to_rfc3339(), r.body);
+        assert!(r.body.contains(r#""code":"unauthorized""#), "{}", r.body);
+        assert!(
+            r.body
+                .contains(r#""message":"a valid bearer token is required""#),
+            "{}",
+            r.body
+        );
+        assert!(
+            r.headers
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("www-authenticate") && v == "Bearer"),
+            "at {}: missing WWW-Authenticate",
+            t.to_rfc3339()
+        );
+        let r = call_at(&s, &req_with("GET", "/api/v1/tokens", Some(&value), ""), t);
+        assert_eq!(r.status, 401, "at {}: {}", t.to_rfc3339(), r.body);
+    }
+
+    // Still listed as it was, and revocable after it expired.
+    let r = call_at(
+        &s,
+        &req_with("GET", "/api/v1/tokens", Some(BOOT), ""),
+        UnixMillis(expires.0 + 60_000),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body
+            .contains(&format!(r#""expires_at":"{}""#, expires.to_rfc3339())),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains(r#""revoked_at":null"#), "{}", r.body);
+    let later = UnixMillis(expires.0 + 120_000);
+    let r = call_at(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/ci", Some(BOOT), ""),
+        later,
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci","revoked":true,"revoked_at":"{}"}}"#,
+            later.to_rfc3339()
+        )
+    );
+}
+
+#[test]
+fn an_expired_admin_token_is_unauthorized_not_forbidden() {
+    let s = state();
+    let expires = UnixMillis(T0.0 + 1_000);
+    let body = format!(
+        r#"{{"name":"short-admin","role":"admin","expires_at":"{}"}}"#,
+        expires.to_rfc3339()
+    );
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), &body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let value = json_field(&r.body, "token");
+
+    // Before expiry the admin token manages tokens.
+    let r = call_at(
+        &s,
+        &req_with("GET", "/api/v1/tokens", Some(&value), ""),
+        UnixMillis(expires.0 - 1),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    // At and after expiry it is rejected by authentication, not by role.
+    for t in [expires, UnixMillis(expires.0 + 1)] {
+        let r = call_at(&s, &req_with("GET", "/api/v1/tokens", Some(&value), ""), t);
+        assert_eq!(r.status, 401, "at {}: {}", t.to_rfc3339(), r.body);
+        assert!(r.body.contains(r#""code":"unauthorized""#), "{}", r.body);
+    }
+}
+
+#[test]
+fn expiry_is_validated_when_a_token_is_created() {
+    let s = state();
+    let past = UnixMillis(T0.0 - 1_000).to_rfc3339();
+    for body in [
+        // Not in the future: equal to the creation time, then in the past.
+        format!(
+            r#"{{"name":"ci","role":"viewer","expires_at":"{}"}}"#,
+            T0.to_rfc3339()
+        ),
+        format!(r#"{{"name":"ci","role":"viewer","expires_at":"{past}"}}"#),
+        // Not an RFC 3339 timestamp with an offset.
+        r#"{"name":"ci","role":"viewer","expires_at":"2030-01-01"}"#.to_owned(),
+        r#"{"name":"ci","role":"viewer","expires_at":"2030-01-01T00:00:00"}"#.to_owned(),
+        r#"{"name":"ci","role":"viewer","expires_at":"tomorrow"}"#.to_owned(),
+        r#"{"name":"ci","role":"viewer","expires_at":""}"#.to_owned(),
+        // Not a string or null.
+        r#"{"name":"ci","role":"viewer","expires_at":1893456000000}"#.to_owned(),
+        r#"{"name":"ci","role":"viewer","expires_at":true}"#.to_owned(),
+        r#"{"name":"ci","role":"viewer","expires_at":[]}"#.to_owned(),
+    ] {
+        let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), &body));
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(r.body.contains("invalid_request"), "{body}: {}", r.body);
+    }
+    assert_eq!(
+        call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), "")).body,
+        r#"{"tokens":[]}"#
+    );
+
+    // `null` or absent means no expiry; an explicit offset is normalised.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/tokens",
+            Some(BOOT),
+            r#"{"name":"null-exp","role":"viewer","expires_at":null}"#,
+        ),
+    );
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert!(r.body.contains(r#""expires_at":null"#), "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/tokens",
+            Some(BOOT),
+            r#"{"name":"offset-exp","role":"viewer","expires_at":"2027-01-01T07:00:00+07:00"}"#,
+        ),
+    );
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert!(
+        r.body
+            .contains(r#""expires_at":"2027-01-01T00:00:00.000Z""#),
+        "{}",
+        r.body
+    );
 }

@@ -104,8 +104,18 @@ Details: `specs/RF-130-scheduler-failover.md`.
   is stored: the value is shown once when it is created and cannot be read
   back. Revocation takes effect on the next request without a restart, and
   a revoked token's name and value cannot be reused. A valid token whose
-  role is too low gets `403 forbidden`; a missing, malformed or revoked
-  token gets `401 unauthorized`.
+  role is too low gets `403 forbidden`; a missing, malformed, revoked or
+  expired token gets `401 unauthorized`.
+- A token can be created with an optional expiry (RF-105 part 2,
+  ADR-014): `--expires-at RFC3339` on `rustflow token create`, or
+  `expires_at` in the `POST /api/v1/tokens` body. The instant must be in
+  the future and carries an explicit `Z` or `±HH:MM` offset; the token
+  authenticates while `now < expires_at` and is `401 unauthorized` from
+  the expiry instant on, with no restart. There is no default expiry and
+  no way to extend one: issue a new named token and revoke the old one.
+  `GET /api/v1/tokens` and `rustflow token list` show `expires_at` /
+  `expires=`, including after it has passed, and an expired token can
+  still be revoked.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
   `prune-history`, `backfill`, `variable`, `token`, `db`) read and write the store
   directly and need no token. Whoever can read the state directory, or holds the PostgreSQL
@@ -141,6 +151,7 @@ rustflow variable delete api_endpoint
 
 ```sh
 rustflow token create ci-deploy --role operator   # prints the value once
+rustflow token create ci-nightly --role operator --expires-at 2027-01-01T00:00:00Z
 rustflow token list
 rustflow token revoke ci-deploy
 ```

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use rustflow_core::{Json, UnixMillis, random_hex};
+use rustflow_core::{Json, ParsedTimestamp, UnixMillis, parse_timestamp, random_hex};
 use rustflow_dag::{PipelineSpec, load_pipeline};
 use rustflow_scheduler::{
     BackfillReport, BackfillRequest, MAX_BACKFILL_RUNS, ParamInput, Resolution, ResumeOutcome,
@@ -280,7 +280,7 @@ fn dispatch(
         }
         _ => {}
     }
-    let role = authenticate(state, req)?;
+    let role = authenticate(state, req, now)?;
 
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     for s in &segments {
@@ -451,7 +451,7 @@ fn dispatch(
     }
 }
 
-fn authenticate(state: &ApiState, req: &Request) -> Result<Role, ApiError> {
+fn authenticate(state: &ApiState, req: &Request, now: UnixMillis) -> Result<Role, ApiError> {
     let candidate = match req.header("Authorization") {
         Ok(Some(value)) => match value.split_once(' ') {
             Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => Some(token),
@@ -467,7 +467,7 @@ fn authenticate(state: &ApiState, req: &Request) -> Result<Role, ApiError> {
     if state.token.matches(candidate) {
         return Ok(Role::Admin);
     }
-    match state.with_store(|st| st.token_for_bearer(candidate))? {
+    match state.with_store(|st| st.token_for_bearer(candidate, now))? {
         Some(record) => Ok(record.role),
         None => Err(unauthorized()),
     }
@@ -651,6 +651,7 @@ fn token_json(t: &TokenRecord) -> String {
         .str("name", &t.name)
         .str("role", t.role.as_str())
         .time("created_at", t.created_at)
+        .opt_time("expires_at", t.expires_at)
         .opt_time("revoked_at", t.revoked_at)
         .finish()
 }
@@ -664,10 +665,10 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
     };
     if let Some((k, _)) = members
         .iter()
-        .find(|(k, _)| !matches!(k.as_str(), "name" | "role"))
+        .find(|(k, _)| !matches!(k.as_str(), "name" | "role" | "expires_at"))
     {
         return Err(ApiError::bad(format!(
-            "unknown field `{k}` in the request body; expected `name` and `role`"
+            "unknown field `{k}` in the request body; expected `name`, `role` and `expires_at`"
         )));
     }
     let name = match doc.get("name") {
@@ -681,9 +682,27 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
         Some(_) => return Err(ApiError::bad("`role` must be a string")),
         None => return Err(ApiError::bad("`role` is required")),
     };
+    let expires_at = match doc.get("expires_at") {
+        None | Some(Json::Null) => None,
+        Some(Json::String(s)) => match parse_timestamp(s) {
+            Some(ParsedTimestamp::Instant(at)) => Some(at),
+            _ => {
+                return Err(ApiError::bad(
+                    "`expires_at` must be an RFC 3339 timestamp with a `Z` or `±HH:MM` offset",
+                ));
+            }
+        },
+        Some(_) => {
+            return Err(ApiError::bad(
+                "`expires_at` must be a string (an RFC 3339 timestamp) or null",
+            ));
+        }
+    };
     let value =
         Token::generate().map_err(|_| ApiError::new(500, "internal", "cannot generate a token"))?;
-    let record = state.with_store(|st| st.create_token(&name, role, value.expose(), now))?;
+    let record = state.with_store(|st| {
+        st.create_token_with_expiry(&name, role, value.expose(), expires_at, now)
+    })?;
     Ok((
         201,
         Obj::new()
@@ -691,6 +710,7 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
             .str("role", record.role.as_str())
             .str("token", value.expose())
             .time("created_at", record.created_at)
+            .opt_time("expires_at", record.expires_at)
             .finish(),
     ))
 }

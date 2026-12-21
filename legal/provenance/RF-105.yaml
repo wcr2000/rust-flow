@@ -37,6 +37,7 @@ destination_paths:
   - specs/RF-105-auth-and-roles.md
   - specs/RF-007-cli-and-api.md
   - docs/adr/ADR-013-auth-roles-and-tokens.md
+  - docs/adr/ADR-014-token-expiry.md
   - docs/operations.md
   - README.md
   - CHANGELOG.md

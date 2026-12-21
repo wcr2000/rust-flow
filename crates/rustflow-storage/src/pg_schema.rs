@@ -233,6 +233,12 @@ CREATE TABLE api_token (
 );
 "#,
     },
+    PgMigration {
+        version: 13,
+        sql: r#"
+ALTER TABLE api_token ADD COLUMN expires_at BIGINT;
+"#,
+    },
 ];
 
 #[cfg(test)]
