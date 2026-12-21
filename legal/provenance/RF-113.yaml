@@ -1,0 +1,51 @@
+id: RF-113
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-113-worker-pool.md
+    - specs/RF-003-run-persistence.md
+    - specs/RF-004-local-executor.md
+    - specs/RF-005-retry-and-recovery.md
+    - docs/adr/ADR-002-sqlite-state-and-claims.md
+    - docs/adr/ADR-004-local-process-execution.md
+    - issue #25 (RustFlow P1 pilot track requirements)
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: specification_based
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements in issue #25
+derived_code: none
+destination_paths:
+  - Cargo.toml
+  - Cargo.lock
+  - crates/rustflow-core/src/lib.rs
+  - crates/rustflow-dag/src/lib.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-scheduler/tests/rf113_pools.rs
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/src/lib.rs
+  - crates/rustflow-cli/tests/rf008_args.rs
+  - crates/rustflow-cli/tests/rf113_cli.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-task/Cargo.toml
+  - crates/rustflow-task/src/lib.rs
+  - crates/rustflow-task/tests/rf113_task.rs
+  - crates/rustflow-task/examples/count_args.rs
+  - specs/RF-113-worker-pool.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []
