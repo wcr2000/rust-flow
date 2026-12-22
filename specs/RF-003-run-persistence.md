@@ -1,9 +1,10 @@
 # RF-003 — Run persistence and state transitions
 
-Status: implemented
+Status: implemented (run-level timeout added by ADR-027)
 Upstream reference: none. Behavior comes from the RustFlow PRD and
 architecture documents; Airflow code was not consulted.
-Design: [ADR-002](../docs/adr/ADR-002-sqlite-state-and-claims.md).
+Design: [ADR-002](../docs/adr/ADR-002-sqlite-state-and-claims.md),
+[ADR-027](../docs/adr/ADR-027-run-timeout.md).
 
 ## State model (`rustflow-core`)
 
@@ -96,12 +97,52 @@ aggregation as succeeded.
 - **Cancel request:** `request_cancel` sets a durable flag on a non-terminal
   run; acting on it is RF-004/RF-005 work.
 
+## Run timeout (ADR-027)
+
+A pipeline may set a top-level `run_timeout_seconds` (integer, at least 1;
+absent means no limit). It bounds the wall time of a whole run, counted
+from `run.started_at` — the moment the run is admitted out of `queued`, so
+a run waiting behind `max_active_runs` does not use its budget. Only a
+`running` run is checked: a run in `needs_review` waits for an operator and a
+terminal run is never touched.
+
+- **Firing:** on the first tick where `now - started_at >=
+  run_timeout_seconds * 1000`, the scheduler calls
+  `Store::request_timeout(run_id, now, detail)`. It sets the run's
+  `cancel_requested` flag and appends one `run_timeout` event with detail
+  `run timeout <N>s exceeded`, atomically. It returns `false` and changes
+  nothing unless the run is `running` and has no cancel request yet;
+  `NotFound` for an unknown run. No `cancel_requested` event is written, so
+  the two reasons stay distinct. `Store::timed_out(run_id)` reports whether
+  that event exists. The flag is durable, so the timeout fires once and
+  survives a restart.
+- **Effect:** from then on the run is handled like an operator cancel
+  request: `pending`, `ready`, `retry_wait`, `needs_review` and `mapped`
+  tasks become `canceled`, a running task is left for its runner to stop,
+  and no new work is admitted.
+- **Final state:** a run whose timeout fired ends `failed`, not `canceled`,
+  even if the task that was running finishes successfully after the limit.
+  A run an operator canceled before its limit stays `canceled`.
+- **API / CLI:** `GET /api/v1/runs/{id}` and the cancel response carry
+  `cancel_reason` (`"timeout"`, `"request"` or null); `rustflow status
+  RUN_ID` prints `(timed out)` instead of `(cancel requested)`.
+- **Acceptance:** schema accept/reject (`crates/rustflow-dag/tests/
+  rf003_run_timeout.rs`), store (`crates/rustflow-storage/tests/
+  rf003_store.rs`), scheduler (`crates/rustflow-scheduler/tests/
+  rf003_run_timeout.rs`), API (`crates/rustflow-api/tests/rf007_api.rs`),
+  CLI (`crates/rustflow-cli/tests/rf007_cli.rs`).
+- **Not in this ticket:** stopping a process from the scheduler, a grace
+  period, pausing the clock in `needs_review`, a per-run override at trigger
+  time, a `defaults` entry.
+
 ## Acceptance (from the PRD and issue #3)
 
 - SQLite migrations, versioned and transactional.
 - Unique run key per workflow, schedule identity and logical interval.
 - Restart retains config snapshot, task state and attempt IDs.
 - Conflicting claims are rejected.
+- A run past its `run_timeout_seconds` cancels its waiting tasks and ends
+  `failed` (ADR-027).
 
 ## Known limitations
 

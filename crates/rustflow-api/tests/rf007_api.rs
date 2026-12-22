@@ -452,6 +452,48 @@ fn runs_can_be_read_listed_and_canceled() {
 }
 
 #[test]
+fn a_run_reports_why_its_cancel_was_requested() {
+    let s = state();
+    let id = field(&create_run(&s, "adhoc", Some("plain")).body, "run_id").unwrap();
+    let r = call(&s, &authed("GET", &format!("/api/v1/runs/{id}")));
+    assert!(r.body.contains("\"cancel_reason\":null"), "{}", r.body);
+    let list = call(&s, &authed("GET", "/api/v1/runs"));
+    assert!(!list.body.contains("cancel_reason"), "{}", list.body);
+
+    // An operator cancel answers, and reads back, as a request.
+    let asked = field(&create_run(&s, "adhoc", Some("asked")).body, "run_id").unwrap();
+    let c = call(&s, &authed("POST", &format!("/api/v1/runs/{asked}/cancel")));
+    assert_eq!(c.status, 202, "{}", c.body);
+    assert!(
+        c.body.contains("\"cancel_reason\":\"request\""),
+        "{}",
+        c.body
+    );
+    let r = call(&s, &authed("GET", &format!("/api/v1/runs/{asked}")));
+    assert!(
+        r.body.contains("\"cancel_reason\":\"request\""),
+        "{}",
+        r.body
+    );
+
+    // A fired run timeout reads as a timeout, not a request.
+    s.with_store(|st| {
+        tick(st, T0).unwrap();
+        assert!(
+            st.request_timeout(&id, T0, "run timeout 1s exceeded")
+                .unwrap()
+        );
+    });
+    let r = call(&s, &authed("GET", &format!("/api/v1/runs/{id}")));
+    assert!(r.body.contains("\"cancel_requested\":true"), "{}", r.body);
+    assert!(
+        r.body.contains("\"cancel_reason\":\"timeout\""),
+        "{}",
+        r.body
+    );
+}
+
+#[test]
 fn pause_and_resume_scheduled_workflows() {
     let s = state();
     let r = call(&s, &authed("POST", "/api/v1/workflows/etl/pause"));

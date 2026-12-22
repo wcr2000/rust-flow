@@ -598,6 +598,9 @@ pub struct PipelineSpec {
     /// Most runs of this pipeline active (`running` or `needs_review`) at
     /// once (RF-115). `None` means no limit.
     pub max_active_runs: Option<u32>,
+    /// Seconds a run may stay `running` before its timeout fires (RF-003,
+    /// ADR-027). `None` means no limit.
+    pub run_timeout_seconds: Option<u64>,
     /// Defaults applied to every task (already merged into `tasks`).
     pub defaults: TaskDefaults,
     /// Declared run parameters (RF-119), by name.
@@ -628,6 +631,7 @@ const TOP_FIELDS: &[&str] = &[
     "start_date",
     "run_immediately",
     "max_active_runs",
+    "run_timeout_seconds",
     "defaults",
     "params",
     "tasks",
@@ -1043,6 +1047,10 @@ impl Decoder {
             self.int_in_range(v, "max_active_runs", 1, i64::from(MAX_ACTIVE_RUNS_LIMIT))
                 .map(|n| n as u32)
         });
+        let run_timeout_seconds = f.get("run_timeout_seconds").map(|v| {
+            self.int_in_range(v, "run_timeout_seconds", 1, i64::MAX)
+                .map(|n| n as u64)
+        });
         let defaults = match f.get("defaults") {
             None => Some(TaskDefaults::default()),
             Some(v) => self.defaults(v),
@@ -1085,6 +1093,7 @@ impl Decoder {
             run_immediately: run_immediately?,
             bundle: bundle.flatten(),
             max_active_runs: max_active_runs.flatten(),
+            run_timeout_seconds: run_timeout_seconds.flatten(),
             defaults: defaults?,
             params: params?,
             tasks: tasks?,

@@ -775,6 +775,105 @@ fn cancel_request_is_durable_and_only_for_live_runs() {
 }
 
 #[test]
+fn timeout_request_sets_the_flag_and_records_one_event_for_a_running_run() {
+    let dir = TempDir::new("timeout");
+    let run_id = {
+        let mut store = Store::open(dir.db()).expect("open");
+        let id = store
+            .create_run(&new_run("k", SNAPSHOT), T0)
+            .expect("create")
+            .run_id()
+            .to_owned();
+        // A queued run has not started: no timeout request.
+        assert!(
+            !store
+                .request_timeout(&id, T0, "run timeout 60s exceeded")
+                .expect("queued")
+        );
+        assert!(!store.timed_out(&id).expect("timed out"));
+        assert!(!store.run(&id).expect("q").expect("run").cancel_requested);
+        store
+            .transition_run(&id, RunState::Queued, RunState::Running, T0)
+            .expect("running");
+        let at = UnixMillis(T0.0 + 60_000);
+        assert!(
+            store
+                .request_timeout(&id, at, "run timeout 60s exceeded")
+                .expect("timeout")
+        );
+        let run = store.run(&id).expect("q").expect("run");
+        assert!(run.cancel_requested);
+        assert!(store.timed_out(&id).expect("timed out"));
+        let events = store.events(&id).expect("events");
+        assert!(
+            events.iter().any(|e| e.kind == "run_timeout"
+                && e.detail.as_deref() == Some("run timeout 60s exceeded")),
+            "no run_timeout event: {events:?}"
+        );
+        // A second request (a cancel request, or another tick) changes nothing.
+        let before = events.len();
+        assert!(
+            !store
+                .request_timeout(&id, UnixMillis(T0.0 + 61_000), "again")
+                .expect("again")
+        );
+        assert_eq!(store.events(&id).expect("events").len(), before);
+        id
+    };
+    let store = Store::open(dir.db()).expect("reopen");
+    assert!(store.timed_out(&run_id).expect("durable"));
+    assert!(
+        store
+            .run(&run_id)
+            .expect("q")
+            .expect("run")
+            .cancel_requested
+    );
+}
+
+#[test]
+fn timeout_request_is_refused_after_a_cancel_request_or_at_a_terminal_state() {
+    let mut store = Store::open_for_tests().expect("open");
+    let id = store
+        .create_run(&new_run("k1", SNAPSHOT), T0)
+        .expect("create")
+        .run_id()
+        .to_owned();
+    store
+        .transition_run(&id, RunState::Queued, RunState::Running, T0)
+        .expect("running");
+    assert!(store.request_cancel(&id, T0).expect("cancel"));
+    assert!(
+        !store
+            .request_timeout(&id, T0, "too late")
+            .expect("after cancel")
+    );
+    assert!(!store.timed_out(&id).expect("timed out"));
+    assert!(matches!(
+        store.request_timeout("run_missing", T0, "x"),
+        Err(StoreError::NotFound(_))
+    ));
+
+    let done = store
+        .create_run(&new_run("k2", SNAPSHOT), T0)
+        .expect("create")
+        .run_id()
+        .to_owned();
+    store
+        .transition_run(&done, RunState::Queued, RunState::Running, T0)
+        .expect("running");
+    store
+        .transition_run(&done, RunState::Running, RunState::Succeeded, T0)
+        .expect("succeeded");
+    assert!(
+        !store
+            .request_timeout(&done, T0, "after end")
+            .expect("terminal")
+    );
+    assert!(!store.timed_out(&done).expect("timed out"));
+}
+
+#[test]
 fn runs_are_listed_newest_first_and_filtered_by_workflow() {
     let mut store = Store::open_for_tests().expect("open");
     let a = store

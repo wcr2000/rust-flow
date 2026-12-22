@@ -136,6 +136,7 @@ rejects dependency cycles and tasks that depend on themselves (RF-002).
 | `bundle` | string | no | none (runs on any runner) | 1–64 characters of `[A-Za-z0-9._-]` | task bundle label; only a runner with `--bundle` of the same label starts it | RF-113 |
 | `start_date` | string | no | none (registration) | `YYYY-MM-DD` or an RFC 3339 timestamp with `Z` or an offset; only with `schedule` | earliest instant a data interval may start at | RF-102 |
 | `max_active_runs` | integer | no | no limit | 1–1000 | most runs of this pipeline `running` or `needs_review` at once | RF-115 |
+| `run_timeout_seconds` | integer | no | no limit | ≥ 1 | wall-time limit for a whole run, counted from when it starts; past it the run cancels waiting tasks and ends `failed` | RF-003 |
 | `defaults` | mapping | no | none | keys below | task settings for every task that does not set them | RF-115 |
 | `params` | mapping | no | none | at most 64 entries | run parameters, by name | RF-119 (in RF-111 spec) |
 | `tasks` | mapping | yes | — | at least one task; keys are task IDs | the tasks | RF-001 |
@@ -431,6 +432,16 @@ operator. RustFlow does not promise exactly-once side effects.
 passes, the process group gets SIGTERM, then SIGKILL after the grace period
 (5 s); the attempt is `timed_out` and retried like a failure.
 Without `timeout_seconds` there is no limit.
+
+`run_timeout_seconds` (RF-003, ADR-027) limits the whole run, counted from
+the moment it starts (not from creation, so a run waiting in `queued` behind
+`max_active_runs` does not use it). On the first scheduler tick past the
+limit, the run's waiting tasks are canceled and the run ends `failed`, not
+`canceled`; a run an operator canceled first stays `canceled`. A task already
+running stops when its runner observes the cancel request, so keep
+`timeout_seconds` on tasks that must bound one attempt. `rustflow status
+RUN_ID` then shows `(timed out)`, and `GET /api/v1/runs/{id}` reports
+`"cancel_reason":"timeout"`. A run in `needs_review` is not timed out.
 
 ## Schedules (RF-006)
 

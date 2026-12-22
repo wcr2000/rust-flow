@@ -655,13 +655,16 @@ pub(crate) fn status(
             .run(id)
             .map_err(err)?
             .ok_or_else(|| failed(format!("run {id} not found")))?;
+        let timed_out = store.timed_out(id).map_err(err)?;
         let _ = writeln!(
             out,
             "run {} {} {}{} key={} created={}",
             run.run_id,
             run.workflow,
             run.state.as_str(),
-            if run.cancel_requested {
+            if timed_out {
+                " (timed out)"
+            } else if run.cancel_requested {
                 " (cancel requested)"
             } else {
                 ""
