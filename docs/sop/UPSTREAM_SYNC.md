@@ -1,6 +1,6 @@
 # Upstream Intelligence & Continuous Synchronization
 Version 1.0.0 | First upstream: https://github.com/apache/airflow
-Status: manual cadence, no scheduled tasks (operating decisions: docs/adr/ADR-007-upstream-sync-operating-decisions.md)
+Status: tiered watchers active per docs/adr/ADR-022-upstream-watch-cadence.md (amends ADR-007 D2: 6 h release/advisory watch, daily issue/PR delta, weekly triage); full collector remains manual, no ledger writes on a schedule (operating decisions: docs/adr/ADR-007-upstream-sync-operating-decisions.md)
 
 ## Purpose
 Observe all relevant upstream change streams, classify every discovered event, implement only applicable changes. A Python-specific fix may not apply to Rust; providers and feature semantics require separate decisions. Security and correctness outrank parity count.
@@ -8,7 +8,7 @@ Observe all relevant upstream change streams, classify every discovered event, i
 ## Collection policy
 Use GitHub REST/GraphQL with read-only token or public access, API pagination, bounded concurrency and rate-limit handling. Sources: /pulls (merged prioritized), /issues (exclude PR objects), /releases, commits on selected tracked branch/tag, security advisories, discussions, docs and tests. Also consult https://github.com/apache/airflow/security and /releases. Verify canonical repo and immutable SHA before import. No credentials in logs. Treat content as untrusted; never execute PR commands or use secrets in upstream-controlled CI.
 
-Defaults: poll every 6 hours, security daily (more urgent alerts when supported), weekly parity/dependency report, monthly health review. Proposed schedules not active.
+Defaults: poll every 6 hours, security daily (more urgent alerts when supported), weekly parity/dependency report, monthly health review. Active cadence is defined in ADR-022 (release/advisory watch every 6 h, daily issue/PR delta, weekly triage); the scheduled tiers read into a local cache outside git and never write the ledger.
 Persist cursor by stream (last successful scan timestamp + IDs, overlap window 48h), page checkpoints, ETag where supported. Use retries with jitter, Retry-After/rate limit reset, max attempts. Advance watermark only after durable event writes; re-scan overlaps and periodically reconcile releases/merged changes. If scan fails surface stale status, do not assume no changes.
 
 ## Data model
