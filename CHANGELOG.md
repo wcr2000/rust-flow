@@ -9,6 +9,11 @@ a minor version may change the pipeline format, the API or the store.
 
 ### Added
 
+- Dashboard datasets view (RF-121, ADR-028): the dashboard has a Datasets
+  page (`#/datasets`) listing every dataset with its event count, the time
+  and source of its latest event, and every dataset-triggered pipeline with
+  what it waits for, whether it is paused and the datasets updated since its
+  last run. No API or schema change.
 - Run-level wall-clock timeout (RF-003, ADR-027): a pipeline's top-level
   `run_timeout_seconds` (integer, at least 1) bounds a whole run from the
   moment it starts. On the first scheduler tick past the limit its waiting

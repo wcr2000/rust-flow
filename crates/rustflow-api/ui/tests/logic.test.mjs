@@ -9,6 +9,8 @@ import {
   stateLabel,
   stateClass,
   logsPath,
+  datasetSource,
+  triggerWait,
   LOG_PAGE,
 } from "../logic.mjs";
 
@@ -76,4 +78,18 @@ test("log pages use after and the page size", () => {
   assert.equal(logsPath(17, null), "/api/v1/attempts/17/logs?limit=200");
   assert.equal(logsPath(17, 199), "/api/v1/attempts/17/logs?limit=200&after=199");
   assert.throws(() => logsPath("1/../x", null));
+});
+
+test("a dataset's latest event names its producer, or reads external", () => {
+  assert.equal(datasetSource(null), "external");
+  assert.equal(datasetSource({ event_id: 1, workflow: null, run_id: null, task_id: null }), "external");
+  assert.equal(datasetSource({ event_id: 2, workflow: "etl", run_id: null, task_id: null }), "etl");
+  assert.equal(datasetSource({ event_id: 3, workflow: "etl", run_id: "r1", task_id: "load" }), "etl / load (run r1)");
+  assert.equal(datasetSource({ event_id: 4, workflow: "etl", run_id: "r1", task_id: null }), "etl (run r1)");
+});
+
+test("a trigger says what it waits for and with which mode", () => {
+  assert.equal(triggerWait({ datasets: ["a", "b"], mode: "all" }), "all of: a, b");
+  assert.equal(triggerWait({ datasets: ["a"], mode: "any" }), "any of: a");
+  assert.equal(triggerWait({ datasets: [], mode: "all" }), "all of: ");
 });

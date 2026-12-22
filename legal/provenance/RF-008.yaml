@@ -12,6 +12,7 @@ source:
     - W3C Content Security Policy Level 3 (public specification)
     - WHATWG HTML and DOM standards; ECMAScript (public specifications)
     - Node.js node:test and node:assert documentation (test runner only)
+    - docs/adr/ADR-028-dashboard-datasets-view.md
   license_evidence: []
   spdx: null
   copyright_notices: []

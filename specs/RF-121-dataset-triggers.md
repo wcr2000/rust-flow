@@ -1,12 +1,14 @@
 # RF-121 — Dataset-triggered runs
 
-Status: implemented
+Status: implemented — the dashboard view of datasets ships per
+`docs/adr/ADR-028-dashboard-datasets-view.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #33); no Airflow code was consulted.
 Builds on: RF-003 (store), RF-005 (results), RF-006 (schedules and pause),
 RF-118 (retention).
-Design record: `docs/adr/ADR-017-external-dataset-events.md` (external
-dataset events).
+Design records: `docs/adr/ADR-017-external-dataset-events.md` (external
+dataset events), `docs/adr/ADR-028-dashboard-datasets-view.md` (dashboard
+view).
 
 ## Why
 
@@ -165,8 +167,21 @@ deleted by retention while its events are still needed) and
 that all three are null or all three are set, so an event with no producer
 (migration 16, ADR-017) fits beside task events.
 
-## Not in this change
+## Dashboard
 
-- No dashboard view of datasets yet; use the API.
+The dashboard has a **Datasets** page at `#/datasets` (ADR-028) that reads
+`GET /api/v1/datasets` with the same bearer token and text-only rendering as
+the other views:
+
+- one table of every dataset with its event count, the time of its latest
+  event and where that event came from (`external` when no workflow
+  produced it; otherwise the workflow, the task when known and the run when
+  known);
+- one table of the dataset-triggered pipelines with what each waits for
+  (`all of: a, b` or `any of: a, b`), whether it is paused and the datasets
+  updated since its last run;
+- a **Refresh** button reloads the page; nothing polls.
+
+## Not in this change
 - No event payload: a dataset event is a name and a time only.
 - A run does not record which events started it beyond its run key.

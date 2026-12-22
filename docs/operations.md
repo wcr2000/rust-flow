@@ -191,6 +191,10 @@ rustflow variable delete api_endpoint
   warehouse/orders`. The event has no producing pipeline, run or task, and
   `serve` starts any dataset-triggered pipeline that is waiting for it on
   its next pass; nothing else has to exist for the dataset name.
+- The dashboard's **Datasets** page (`#/datasets`, RF-121, ADR-028) lists
+  every dataset with its event count, the time and source of its latest
+  event, and every dataset-triggered pipeline with what it waits for,
+  whether it is paused and the datasets updated since its last run.
 
 ```sh
 rustflow dataset update warehouse/orders
