@@ -9,6 +9,8 @@ import {
   stateLabel,
   stateClass,
   logsPath,
+  datasetSource,
+  triggerWait,
   LOG_PAGE,
 } from "/ui/logic.mjs";
 
@@ -372,6 +374,41 @@ async function runView(id, attemptId) {
   show(parts);
 }
 
+async function datasetsView() {
+  const data = await api("/api/v1/datasets");
+  const datasetRows = data.datasets.map((d) =>
+    el(
+      "tr",
+      {},
+      el("td", { class: "mono" }, d.name),
+      el("td", {}, d.events),
+      el("td", {}, time(d.last.at)),
+      el("td", {}, datasetSource(d.last)),
+    ),
+  );
+  const triggerRows = data.triggers.map((t) =>
+    el(
+      "tr",
+      {},
+      el("td", {}, link(`#/workflows/${t.workflow}`, t.workflow)),
+      el("td", {}, triggerWait(t)),
+      el("td", {}, t.paused ? "Paused" : "Active"),
+      el("td", {}, t.updated.length ? t.updated.join(", ") : el("span", { class: "muted" }, "Nothing new")),
+    ),
+  );
+  const refresh = el("button", { type: "button", class: "quiet" }, "Refresh");
+  refresh.addEventListener("click", () => route());
+  show(
+    el("h1", {}, "Datasets"),
+    panel(null, table(["Dataset", "Events", "Last update", "Source"], datasetRows)),
+    panel(
+      "Dataset triggers",
+      table(["Workflow", "Waits for", "State", "Updated since last run"], triggerRows),
+      el("div", { class: "row-actions" }, refresh),
+    ),
+  );
+}
+
 async function cancelRun(runId) {
   if (!confirm(`Cancel run ${runId}? Running tasks are stopped.`)) return;
   try {
@@ -430,6 +467,7 @@ async function route() {
   try {
     if (parts.length === 0) await workflowsView();
     else if (parts[0] === "workflows" && parts.length === 2) await workflowView(parts[1]);
+    else if (parts[0] === "datasets" && parts.length === 1) await datasetsView();
     else if (parts[0] === "runs" && parts.length === 2) await runView(parts[1]);
     else if (parts[0] === "runs" && parts.length === 4 && parts[2] === "attempts") await runView(parts[1], parts[3]);
     else showError("There is no such page.");

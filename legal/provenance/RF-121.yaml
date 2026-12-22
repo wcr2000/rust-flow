@@ -10,6 +10,7 @@ source:
     - specs/RF-121-dataset-triggers.md
     - specs/RF-007-cli-and-api.md
     - docs/adr/ADR-017-external-dataset-events.md
+    - docs/adr/ADR-028-dashboard-datasets-view.md
     - issue #33 (RustFlow dataset-triggered runs)
     - issue #34 (RustFlow P1 pilot track)
   license_evidence: []
@@ -22,6 +23,12 @@ destination_paths:
   - specs/RF-121-dataset-triggers.md
   - specs/RF-007-cli-and-api.md
   - docs/adr/ADR-017-external-dataset-events.md
+  - docs/adr/ADR-028-dashboard-datasets-view.md
+  - crates/rustflow-api/ui/index.html
+  - crates/rustflow-api/ui/app.mjs
+  - crates/rustflow-api/ui/logic.mjs
+  - crates/rustflow-api/ui/tests/logic.test.mjs
+  - crates/rustflow-api/tests/rf008_api.rs
   - docs/operations.md
   - CHANGELOG.md
   - README.md

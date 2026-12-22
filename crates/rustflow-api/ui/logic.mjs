@@ -114,3 +114,23 @@ export function logsPath(attemptId, after) {
   }
   return path;
 }
+
+/**
+ * Where a dataset's latest event came from (RF-121, ADR-028): "external" when
+ * no workflow produced it, otherwise the workflow, the task when known and
+ * the run when known.
+ */
+export function datasetSource(last) {
+  if (!last || !last.workflow) return "external";
+  let out = last.workflow;
+  if (last.task_id) out += ` / ${last.task_id}`;
+  if (last.run_id) out += ` (run ${last.run_id})`;
+  return out;
+}
+
+/** What a dataset-triggered pipeline waits for: "all of: a, b" or "any of: a, b" (RF-121). */
+export function triggerWait(trigger) {
+  const names = ((trigger && trigger.datasets) || []).join(", ");
+  const mode = trigger && trigger.mode === "any" ? "any of" : "all of";
+  return `${mode}: ${names}`;
+}

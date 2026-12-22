@@ -116,6 +116,7 @@ fn the_page_is_original_and_loads_only_its_own_files() {
     assert!(page.contains("<title>RustFlow</title>"));
     assert!(page.contains("<script type=\"module\" src=\"/ui/app.mjs\"></script>"));
     assert!(page.contains("<link rel=\"stylesheet\" href=\"/ui/app.css\">"));
+    assert!(page.contains("<a href=\"#/datasets\">Datasets</a>"));
     assert!(!page.contains("<script>"), "no inline script");
     assert!(!page.contains("style=\""), "no inline style");
     for landmark in ["<header", "<main", "id=\"token-form\""] {
@@ -134,6 +135,7 @@ fn the_script_uses_the_endpoints_the_views_need() {
         "/tasks",
         "/cancel",
         "/logs?",
+        "/api/v1/datasets",
         "sessionStorage",
         "Authorization",
         "Load more",

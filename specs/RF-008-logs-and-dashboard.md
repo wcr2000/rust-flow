@@ -155,6 +155,10 @@ sorted.
   - **Workflows**: every loaded workflow with its task count, schedule,
     paused state and latest run, and the most recent runs.
   - **Workflow**: its graph and its runs.
+  - **Datasets** (`#/datasets`, RF-121, ADR-028): every dataset with its
+    event count, the time and source of its latest event, and each
+    dataset-triggered pipeline with what it waits for, its paused state and
+    the datasets updated since its last run, with a **Refresh** button.
   - **Run**: summary (state, trigger, times, duration), the graph with each
     task's state, a task table with attempts (number, state, start, end,
     duration, exit code, error), and a **Cancel run** button that asks for
