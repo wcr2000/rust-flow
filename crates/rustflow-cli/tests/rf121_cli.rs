@@ -186,14 +186,23 @@ fn dataset_update_records_events_that_serve_then_uses() {
         );
     }
 
+    // A tick can fall between the two updates, which starts a run for the
+    // first event (key=dataset:1) before the one for the second; wait for
+    // the run keyed on the second event either way.
     let deadline = Instant::now() + Duration::from_secs(30);
     let line = loop {
         let o = rustflow(&["status", "--workflow", "report", "--state-dir", &d.state()]);
         let s = text(&o.stdout);
-        if let Some(l) = s.lines().find(|l| l.contains(" report succeeded ")) {
+        if let Some(l) = s
+            .lines()
+            .find(|l| l.contains(" report succeeded ") && l.contains(" key=dataset:2 "))
+        {
             break l.to_owned();
         }
-        assert!(Instant::now() < deadline, "no succeeded report run: {s}");
+        assert!(
+            Instant::now() < deadline,
+            "no succeeded report run for event 2: {s}"
+        );
         std::thread::sleep(Duration::from_millis(100));
     };
     let run_id = line.split(' ').next().unwrap();
@@ -216,7 +225,22 @@ fn dataset_update_records_events_that_serve_then_uses() {
     }
     let all =
         text(&rustflow(&["status", "--workflow", "report", "--state-dir", &d.state()]).stdout);
-    assert_eq!(all.lines().count(), 1, "one run for both events: {all}");
+    // A tick between the two updates uses the first event by a run of its
+    // own, so the two events take one run (dataset:2) or two (dataset:1,
+    // then dataset:2); either way the run for the second event exists.
+    let lines: Vec<&str> = all.lines().collect();
+    assert!(
+        (1..=2).contains(&lines.len()),
+        "one or two runs for the two events: {all}"
+    );
+    assert!(
+        lines.iter().all(|l| l.contains(" key=dataset:")),
+        "dataset-triggered runs: {all}"
+    );
+    assert!(
+        all.contains(" key=dataset:2 "),
+        "the second event is used: {all}"
+    );
 }
 
 #[test]
