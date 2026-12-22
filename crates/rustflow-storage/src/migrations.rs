@@ -465,10 +465,20 @@ ALTER TABLE worker ADD COLUMN bundle TEXT;
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 18,
+        name: "variable last used",
+        sql: r#"
+-- RF-116 part 4: when a task last resolved the variable; NULL until the
+-- first recorded use.
+ALTER TABLE variable ADD COLUMN last_used_at INTEGER;
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 17;
+pub const LATEST_SCHEMA_VERSION: u32 = 18;
 
 #[cfg(test)]
 mod tests {

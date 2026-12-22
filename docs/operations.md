@@ -155,7 +155,12 @@ Details: `specs/RF-130-scheduler-failover.md`.
   with `rustflow variable` or the `/api/v1/variables` endpoints; values are
   not secret and are not redacted, and every set or delete is recorded in
   the store's `variable_audit` table with its actor (`api`, `cli`). A missing
-  variable fails the attempt before it starts and retries per RF-005.
+  variable fails the attempt before it starts and retries per RF-005. Each
+  variable also records when a task last resolved it (RF-116 part 4,
+  ADR-023): `GET /api/v1/variables` returns `last_used_at` (a time or
+  `null`) and `rustflow variable list` prints `last used <time>` or
+  `never used`. Recording a use is best effort (at most one write per
+  variable per minute), never fails the attempt and adds no audit row.
 
 ```sh
 rustflow variable set api_endpoint https://api.example.com

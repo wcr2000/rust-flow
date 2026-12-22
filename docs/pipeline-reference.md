@@ -249,7 +249,10 @@ start (set with `rustflow variable set NAME VALUE` or `PUT
 /api/v1/variables/NAME`). A missing variable fails the attempt before a
 process starts, with a message naming the variable, and the retry policy
 applies; values are not redacted. A change takes effect for attempts that
-start after it is committed.
+start after it is committed. A variable records when a task last resolved
+it (`last_used_at`, an RFC 3339 time or `null`; ADR-023), shown by
+`GET /api/v1/variables` and `rustflow variable list` as `last used <time>`
+or `never used`; the write is coarse and best effort.
 
 ### `map` keys
 

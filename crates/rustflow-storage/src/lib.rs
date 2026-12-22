@@ -41,8 +41,8 @@ pub use tokens::{
     hash_token, is_token_name, is_token_value,
 };
 pub use variables::{
-    MAX_VARIABLE_NAME_LEN, MAX_VARIABLE_VALUE_BYTES, VariableAuditRecord, VariableRecord,
-    is_variable_name, is_variable_value,
+    MAX_VARIABLE_NAME_LEN, MAX_VARIABLE_VALUE_BYTES, VARIABLE_USE_GRANULARITY_MS,
+    VariableAuditRecord, VariableRecord, is_variable_name, is_variable_value,
 };
 pub use workers::{MAX_WORKER_ID_LEN, WORKER_STALE_AFTER_MS, WorkerRecord};
 

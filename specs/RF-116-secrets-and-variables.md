@@ -1,14 +1,17 @@
 # RF-116 — Secrets and variables resolved at task start
 
-Status: implemented — parts 1–3 ship: the schema accepts `{secret: ...}`
+Status: implemented — parts 1–4 ship: the schema accepts `{secret: ...}`
 and `{variable: ...}`, the `env`, `file` and `command` providers resolve
 secret references in the worker at task start, resolved secrets are
-redacted from logs, and stored variables have a table with change audit,
-API, CLI and task-start resolution.
-Upstream reference: none. Behavior comes from RustFlow's own requirements
-(issue #28, PRD row RF-105); no Airflow code, docs, issues or tests were
-consulted.
-Design record: `docs/adr/ADR-012-secrets-and-variables.md`.
+redacted from logs, stored variables have a table with change audit,
+API, CLI and task-start resolution, and a variable records when a task
+last resolved it (ADR-023).
+Upstream reference: none for parts 1–3. Part 4 came from issue #80, which
+observed the upstream request for a last-used timestamp on variables
+(apache/airflow#79219, open, metadata only). No Airflow code, docs, tests
+or long text were consulted; behavior comes from issue #80.
+Design record: `docs/adr/ADR-012-secrets-and-variables.md`;
+part 4: `docs/adr/ADR-023-variable-last-used.md`.
 Builds on: RF-001 (schema), RF-004 (executor), RF-005 (retries, leases),
 RF-007 (runner, API, CLI), RF-008 (redaction), RF-101 (store address).
 
@@ -100,11 +103,28 @@ editing pipelines.
   `A-Z`, `a-z`, `0-9`, `_` or `-` (`MAX_VARIABLE_NAME_LEN`), and
   `variable_audit (id, name, changed_at, actor, old_value, new_value)` —
   one row per set or delete. Values are at most 4 KiB of UTF-8 and must not
-  contain NUL.
+  contain NUL. Migration 18 adds the nullable `variable.last_used_at`
+  (SQLite and PostgreSQL).
 - **API / CLI**: `GET /api/v1/variables`, `GET|PUT|DELETE
   /api/v1/variables/<name>` (authenticated, RF-007; `PUT` takes
   `{"value": "…"}`; 400 for an invalid name or value, 404 when not set),
-  and `rustflow variable list|set NAME VALUE|delete NAME`.
+  and `rustflow variable list|set NAME VALUE|delete NAME`. A variable
+  object is `name`, `value`, `updated_at`, `last_used_at` (an RFC 3339
+  time or `null`); `rustflow variable list` prints
+  `NAME=VALUE (updated <time>, last used <time>)`, or `never used` in place
+  of `last used <time>`.
+- **Last use**: `last_used_at` is when a task last resolved the variable;
+  `null` until the first recorded use, never a made-up time. The worker
+  records it in the attempt, after the read and before the process starts,
+  for each name that resolved to a value (a missing variable records
+  nothing); `set` does not change it and a delete removes it, so a
+  re-created name starts unused. The write happens only when the stored
+  instant is absent or at least 60 seconds old
+  (`VARIABLE_USE_GRANULARITY_MS`), so a busy variable does not add one
+  store write per attempt; an instant later than the read time is left
+  alone. Recording a use is best effort: a store that refuses the write
+  never fails the attempt. `variable_audit` stays a change log — recording
+  a use adds no row.
 - **Resolution**: `{variable: NAME}` reads the stored value at task start;
   a missing variable fails the attempt without starting the process and the
   retry policy applies. Values are not redacted (they are non-secret).
@@ -121,6 +141,7 @@ editing pipelines.
 | unknown field in a reference mapping | schema diagnostic (`UnknownField`) |
 | unknown provider, missing env var or file, bad `#field`, directory escape, oversized file or helper failure | attempt fails before start, message names the task variable and the reference (provider:name), never a value |
 | variable not set | attempt fails before start, message names the variable, retry policy applies |
+| the store refuses the last-used write | the attempt still starts with the value it read; `last_used_at` keeps its earlier value or stays `null`, and the next attempt records the use |
 
 ## Acceptance
 
@@ -162,3 +183,16 @@ Part 3 (this change):
   the variable, starts no process and follows the retry policy; values are
   not redacted
 - [x] a change takes effect for attempts that start after it is committed
+
+Part 4 (this change):
+- [x] migration 18 adds the nullable `variable.last_used_at` column (SQLite
+  and PostgreSQL); a variable never read by a task shows `null`
+- [x] a task that resolves `{variable: NAME}` records the use at attempt
+  start, at most one write per variable per 60 s; a missing variable records
+  nothing
+- [x] recording a use adds no `variable_audit` row and never fails the
+  attempt: a store that refuses the write still starts the task with the
+  value it read
+- [x] `GET /api/v1/variables` and `GET /api/v1/variables/<name>` carry
+  `last_used_at`; `rustflow variable list` shows `last used <time>` or
+  `never used`; a set keeps the recorded use

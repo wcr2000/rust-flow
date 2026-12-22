@@ -15,6 +15,11 @@ use crate::{Result, Store, StoreError};
 pub const MAX_VARIABLE_NAME_LEN: usize = 64;
 /// Most bytes of a variable value.
 pub const MAX_VARIABLE_VALUE_BYTES: usize = 4 * 1024;
+/// Shortest time between two writes of a variable's last-used instant
+/// (RF-116 part 4): a read refreshes `last_used_at` only when the stored
+/// instant is absent or at least this old, so a busy variable does not
+/// cost one store write per attempt.
+pub const VARIABLE_USE_GRANULARITY_MS: i64 = 60_000;
 
 /// A stored variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +30,9 @@ pub struct VariableRecord {
     pub value: String,
     /// When the value was last set.
     pub updated_at: UnixMillis,
+    /// When a task last resolved the value, at the granularity of
+    /// [`VARIABLE_USE_GRANULARITY_MS`]; `None` until the first recorded use.
+    pub last_used_at: Option<UnixMillis>,
 }
 
 /// One recorded change of a variable: a set or a delete.
@@ -81,10 +89,12 @@ fn check_value(value: &str) -> Result<()> {
 }
 
 fn variable_from_row(r: &crate::db::Row<'_>) -> crate::db::Result<VariableRecord> {
+    let last_used_at: Option<i64> = r.get(3)?;
     Ok(VariableRecord {
         name: r.get(0)?,
         value: r.get(1)?,
         updated_at: UnixMillis(r.get(2)?),
+        last_used_at: last_used_at.map(UnixMillis),
     })
 }
 
@@ -107,7 +117,7 @@ impl Store {
         let v = self
             .conn
             .query_row(
-                "SELECT name, value, updated_at FROM variable WHERE name = ?1",
+                "SELECT name, value, updated_at, last_used_at FROM variable WHERE name = ?1",
                 params![name],
                 variable_from_row,
             )
@@ -119,13 +129,15 @@ impl Store {
     pub fn variables(&self) -> Result<Vec<VariableRecord>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT name, value, updated_at FROM variable ORDER BY name")?;
+            .prepare("SELECT name, value, updated_at, last_used_at FROM variable ORDER BY name")?;
         let rows = stmt.query_map((), variable_from_row)?;
         Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
     }
 
     /// Set `name` to `value`, creating it if needed, and record the change
     /// for `updated_at` and the store's actor. Returns the stored record.
+    /// A recorded last use (RF-116 part 4) is kept: the entry was already
+    /// resolved once, whatever its value is now.
     pub fn set_variable(
         &mut self,
         name: &str,
@@ -137,13 +149,17 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let old: Option<String> = tx
+        let old: Option<(String, Option<i64>)> = tx
             .query_row(
-                "SELECT value FROM variable WHERE name = ?1",
+                "SELECT value, last_used_at FROM variable WHERE name = ?1",
                 params![name],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
+        let (old_value, last_used_at) = match old {
+            Some((value, last_used_at)) => (Some(value), last_used_at.map(UnixMillis)),
+            None => (None, None),
+        };
         tx.execute(
             "INSERT INTO variable (name, value, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT (name) DO UPDATE SET
@@ -153,14 +169,33 @@ impl Store {
         tx.execute(
             "INSERT INTO variable_audit (name, changed_at, actor, old_value, new_value)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![name, now.0, self.actor.as_str(), old, value],
+            params![name, now.0, self.actor.as_str(), old_value, value],
         )?;
         tx.commit()?;
         Ok(VariableRecord {
             name: name.to_owned(),
             value: value.to_owned(),
             updated_at: now,
+            last_used_at,
         })
+    }
+
+    /// Record that a task resolved `name` at `now` (RF-116 part 4). Writes
+    /// only when the stored instant is absent or at least
+    /// [`VARIABLE_USE_GRANULARITY_MS`] old, so the hot path does not add a
+    /// write per attempt; an instant in the future is left alone. Returns
+    /// whether a row was written. An unknown name writes nothing; a change
+    /// log row is never added.
+    pub fn record_variable_use(&self, name: &str, now: UnixMillis) -> Result<bool> {
+        check_name(name)?;
+        let before = now.0.saturating_sub(VARIABLE_USE_GRANULARITY_MS);
+        let n = self.conn.execute(
+            "UPDATE variable SET last_used_at = ?2
+             WHERE name = ?1
+               AND (last_used_at IS NULL OR last_used_at <= ?3)",
+            params![name, now.0, before],
+        )?;
+        Ok(n == 1)
     }
 
     /// Delete the variable `name` if it exists, recording the change.

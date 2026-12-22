@@ -46,7 +46,7 @@ fn variables_can_be_set_read_listed_and_deleted() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"api_endpoint","value":"https://v1.example","updated_at":"{}"}}"#,
+            r#"{{"name":"api_endpoint","value":"https://v1.example","updated_at":"{}","last_used_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -78,7 +78,7 @@ fn variables_can_be_set_read_listed_and_deleted() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"variables":[{{"name":"api_endpoint","value":"https://v2.example","updated_at":"{}"}},{{"name":"threshold","value":"42","updated_at":"{}"}}]}}"#,
+            r#"{{"variables":[{{"name":"api_endpoint","value":"https://v2.example","updated_at":"{}","last_used_at":null}},{{"name":"threshold","value":"42","updated_at":"{}","last_used_at":null}}]}}"#,
             T0.to_rfc3339(),
             T0.to_rfc3339()
         )
@@ -165,4 +165,51 @@ fn bad_variable_requests_are_refused_without_a_change() {
     );
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(r.body.contains(r#""value":"""#), "{}", r.body);
+}
+
+#[test]
+fn a_recorded_use_is_shown_as_last_used_at_and_a_set_keeps_it() {
+    let s = state();
+    let r = call(
+        &s,
+        &req("PUT", "/api/v1/variables/api_endpoint", r#"{"value":"v1"}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let t1 = UnixMillis(T0.0 + 5_000);
+    let written = s
+        .with_store(|st| st.record_variable_use("api_endpoint", t1))
+        .unwrap();
+    assert!(written, "the first use is recorded");
+    let r = call(&s, &req("GET", "/api/v1/variables/api_endpoint", ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"api_endpoint","value":"v1","updated_at":"{}","last_used_at":"{}"}}"#,
+            T0.to_rfc3339(),
+            t1.to_rfc3339()
+        )
+    );
+    // A set records the change and its actor; the last use stays, and the
+    // list shows it too.
+    let r = call(
+        &s,
+        &req("PUT", "/api/v1/variables/api_endpoint", r#"{"value":"v2"}"#),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body
+            .contains(&format!(r#""last_used_at":"{}""#, t1.to_rfc3339())),
+        "{}",
+        r.body
+    );
+    let r = call(&s, &req("GET", "/api/v1/variables", ""));
+    assert!(
+        r.body
+            .contains(&format!(r#""last_used_at":"{}""#, t1.to_rfc3339())),
+        "{}",
+        r.body
+    );
+    let audit = s.with_store(|st| st.variable_audit(Some("api_endpoint"), 10).unwrap());
+    assert_eq!(audit.len(), 2, "a use adds no change-log row");
 }
