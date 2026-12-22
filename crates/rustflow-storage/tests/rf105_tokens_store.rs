@@ -335,3 +335,149 @@ fn creating_and_first_revoking_a_token_records_an_audit_row() {
     let e = s.token_audit(Some(""), 10).unwrap_err();
     assert!(matches!(e, StoreError::Invalid(_)), "{e}");
 }
+
+#[test]
+fn rotating_a_token_replaces_its_value_and_expiry_under_the_same_name() {
+    let mut s = store();
+    s.set_actor("api");
+    let expires = at(3600);
+    let created = s
+        .create_token_with_expiry("ci", Role::Operator, &value('a'), Some(expires), T0)
+        .unwrap();
+    assert_eq!(
+        s.token_for_bearer(&value('a'), at(1)).unwrap(),
+        Some(created)
+    );
+
+    s.set_actor("cli");
+    let new_expires = at(7200);
+    let rotated = s
+        .rotate_token("ci", &value('b'), Some(new_expires), at(10))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rotated.name, "ci");
+    assert_eq!(rotated.role, Role::Operator);
+    assert_eq!(rotated.created_at, T0);
+    assert_eq!(rotated.expires_at, Some(new_expires));
+    assert_eq!(rotated.revoked_at, None);
+    assert_eq!(s.token("ci").unwrap(), Some(rotated));
+
+    // The old value stops working at once; the new one works until the new expiry.
+    assert!(s.token_for_bearer(&value('a'), at(11)).unwrap().is_none());
+    assert_eq!(
+        s.token_for_bearer(&value('b'), at(11))
+            .unwrap()
+            .unwrap()
+            .name,
+        "ci"
+    );
+    assert!(s.token_for_bearer(&value('b'), at(59)).unwrap().is_some());
+    assert!(
+        s.token_for_bearer(&value('b'), new_expires)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(s.tokens().unwrap().len(), 1);
+
+    // Audit: created then rotated, with the role and the new expiry.
+    assert_eq!(TokenAuditAction::Rotated.as_str(), "rotated");
+    assert_eq!(
+        TokenAuditAction::parse("rotated"),
+        Some(TokenAuditAction::Rotated)
+    );
+    let events = s.token_audit(Some("ci"), 10).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].action, TokenAuditAction::Created);
+    assert_eq!(events[0].actor, "api");
+    assert_eq!(events[1].id, 2);
+    assert_eq!(events[1].action, TokenAuditAction::Rotated);
+    assert_eq!(events[1].at, at(10));
+    assert_eq!(events[1].actor, "cli");
+    assert_eq!(events[1].role, Role::Operator);
+    assert_eq!(events[1].expires_at, Some(new_expires));
+}
+
+#[test]
+fn rotation_drops_an_old_expiry_when_none_is_given_and_works_on_an_expired_token() {
+    let mut s = store();
+    s.create_token_with_expiry("ci", Role::Operator, &value('a'), Some(at(60)), T0)
+        .unwrap();
+    // Expired from at(60) on; rotating it gives a fresh value and lifetime.
+    assert!(s.token_for_bearer(&value('a'), at(60)).unwrap().is_none());
+    let rotated = s
+        .rotate_token("ci", &value('b'), Some(at(600)), at(120))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rotated.expires_at, Some(at(600)));
+    assert!(s.token_for_bearer(&value('b'), at(130)).unwrap().is_some());
+    assert!(s.token_for_bearer(&value('a'), at(130)).unwrap().is_none());
+
+    // No expiry given: the rotated token does not expire.
+    let no_expiry = s
+        .rotate_token("ci", &value('c'), None, at(200))
+        .unwrap()
+        .unwrap();
+    assert_eq!(no_expiry.expires_at, None);
+    assert_eq!(no_expiry.created_at, T0);
+    assert!(
+        s.token_for_bearer(&value('c'), at(10_000_000))
+            .unwrap()
+            .is_some()
+    );
+    assert!(s.token_for_bearer(&value('b'), at(201)).unwrap().is_none());
+    assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 3);
+}
+
+#[test]
+fn rotation_is_refused_for_unknown_revoked_or_bad_input_and_changes_nothing() {
+    let mut s = store();
+    s.create_token("ci", Role::Operator, &value('a'), T0)
+        .unwrap();
+    s.create_token("other", Role::Viewer, &value('b'), T0)
+        .unwrap();
+
+    // Unknown name: no record, nothing written.
+    assert!(
+        s.rotate_token("missing", &value('c'), None, at(1))
+            .unwrap()
+            .is_none()
+    );
+
+    // A value another token already has is a conflict.
+    let e = s.rotate_token("ci", &value('b'), None, at(2)).unwrap_err();
+    assert!(matches!(e, StoreError::Conflict(_)), "{e}");
+
+    // Expiry at or before now, a bad value or a bad name are invalid.
+    for bad in [at(2), at(1)] {
+        let e = s
+            .rotate_token("ci", &value('c'), Some(bad), at(2))
+            .unwrap_err();
+        assert!(matches!(e, StoreError::Invalid(_)), "{bad:?}: {e}");
+    }
+    let e = s.rotate_token("ci", "short", None, at(2)).unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+    let e = s
+        .rotate_token("bad name", &value('c'), None, at(2))
+        .unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+
+    // The token is unchanged: the old value still works and no rotation is recorded.
+    assert_eq!(
+        s.token_for_bearer(&value('a'), at(3))
+            .unwrap()
+            .unwrap()
+            .name,
+        "ci"
+    );
+    assert!(s.token_for_bearer(&value('c'), at(3)).unwrap().is_none());
+    assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 1);
+
+    // Revocation is terminal: a revoked token cannot be rotated.
+    s.revoke_token("ci", at(4)).unwrap();
+    let e = s.rotate_token("ci", &value('c'), None, at(5)).unwrap_err();
+    assert!(matches!(e, StoreError::Conflict(_)), "{e}");
+    assert!(s.token_for_bearer(&value('c'), at(5)).unwrap().is_none());
+    let events = s.token_audit(Some("ci"), 10).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].action, TokenAuditAction::Revoked);
+}

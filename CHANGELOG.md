@@ -26,6 +26,14 @@ a minor version may change the pipeline format, the API or the store.
   read oldest first through the admin-only `GET /api/v1/audit/tokens`
   endpoint or `rustflow token audit [NAME] [--limit N]`; schema
   migration 14 adds the `token_audit` table on SQLite and PostgreSQL.
+- In-place token rotation (RF-105 part 4, ADR-026): the admin-only
+  `POST /api/v1/tokens/<name>/rotate` endpoint or `rustflow token rotate
+  NAME [--expires-at RFC3339]` replaces a named token's value and expiry
+  under the same name and role, prints the new value once, and records a
+  `rotated` audit row; the old value is `401` on its next request. A
+  revoked token cannot be rotated; an expired one can. Schema migration 19
+  widens `token_audit.action` to `created`, `revoked` and `rotated` on
+  SQLite and PostgreSQL.
 - Dataset events from outside RustFlow (RF-121, ADR-017):
   `POST /api/v1/datasets/events` (operator or admin) and `rustflow dataset
   update NAME` record an event with no producing pipeline, run or task, so

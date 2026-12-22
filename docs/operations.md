@@ -105,7 +105,8 @@ Details: `specs/RF-130-scheduler-failover.md`.
   user accounts or per-project permissions yet; put the API behind your
   SSO proxy if you need more.
 - Manage named tokens with `rustflow token` or the admin endpoints
-  `GET /api/v1/tokens`, `POST /api/v1/tokens` and
+  `GET /api/v1/tokens`, `POST /api/v1/tokens`,
+  `POST /api/v1/tokens/<name>/rotate` and
   `DELETE /api/v1/tokens/<name>`. Only the SHA-256 hash of a token value
   is stored: the value is shown once when it is created and cannot be read
   back. Revocation takes effect on the next request without a restart, and
@@ -118,18 +119,28 @@ Details: `specs/RF-130-scheduler-failover.md`.
   the future and carries an explicit `Z` or `±HH:MM` offset; the token
   authenticates while `now < expires_at` and is `401 unauthorized` from
   the expiry instant on, with no restart. There is no default expiry and
-  no way to extend one: issue a new named token and revoke the old one.
+  no way to edit one: rotate the token to replace its value and expiry
+  together (ADR-026).
   `GET /api/v1/tokens` and `rustflow token list` show `expires_at` /
   `expires=`, including after it has passed, and an expired token can
   still be revoked.
-- Token creations and first revocations are recorded in an append-only
-  audit trail (RF-105 part 3, ADR-015): `GET /api/v1/audit/tokens` (admin
-  only, optional `name` and `limit`) or `rustflow token audit [NAME]
-  [--limit N]`. Each event carries the name, `created` or `revoked`, the
-  time, the role, the expiry at that time and the actor (`api` or `cli`);
-  never the value or its hash. Revoking a token twice records one event,
-  and tokens that existed before migration 14 get events from their next
-  change on.
+- A named token can be rotated in place (RF-105 part 4, ADR-026):
+  `rustflow token rotate NAME [--expires-at RFC3339]` or the admin-only
+  `POST /api/v1/tokens/<name>/rotate` (optional `{"expires_at":"RFC3339"}`
+  body). Rotation replaces the value and the expiry under the same name
+  and role, keeps `created_at`, and prints the new value once; the old
+  value is `401 unauthorized` on its next request, with no grace period.
+  An omitted or null expiry leaves the rotated token without one, a given
+  expiry must be in the future, an expired token can be rotated and a
+  revoked one is refused with `409 conflict`.
+- Token creations, rotations and first revocations are recorded in an
+  append-only audit trail (RF-105 part 3, ADR-015): `GET
+  /api/v1/audit/tokens` (admin only, optional `name` and `limit`) or
+  `rustflow token audit [NAME] [--limit N]`. Each event carries the name,
+  `created`, `rotated` or `revoked`, the time, the role, the expiry at
+  that time and the actor (`api` or `cli`); never the value or its hash.
+  Revoking a token twice records one event, and tokens that existed
+  before migration 14 get events from their next change on.
 - The CLI commands (`status`, `cancel`, `logs`, `export`, `prune-logs`,
   `prune-history`, `backfill`, `variable`, `dataset`, `token`, `workers`, `db`) read and write the store
   directly and need no token. Whoever can read the state directory, or holds the PostgreSQL
@@ -184,6 +195,7 @@ rustflow dataset update warehouse/orders
 rustflow token create ci-deploy --role operator   # prints the value once
 rustflow token create ci-nightly --role operator --expires-at 2027-01-01T00:00:00Z
 rustflow token list
+rustflow token rotate ci-deploy --expires-at 2027-06-01T00:00:00Z  # new value, printed once
 rustflow token audit ci-deploy --limit 10
 rustflow token revoke ci-deploy
 ```

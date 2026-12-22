@@ -945,10 +945,11 @@ pub(crate) fn dataset(action: &DatasetAction, state_flag: Option<PathBuf>) -> Ou
 /// prints when `--limit` is not given.
 const TOKEN_AUDIT_DEFAULT_LIMIT: u32 = 50;
 
-/// `token list|create NAME --role ROLE [--expires-at TIMESTAMP]|revoke NAME|audit [NAME]`
-/// (RF-105 parts 1-3): named API tokens with roles, an optional expiry and
-/// their audit trail. Only the SHA-256 hash of a value is stored, so
-/// `create` prints the value once and `list` and `audit` never show it.
+/// `token list|create NAME --role ROLE [--expires-at TIMESTAMP]|rotate NAME
+/// [--expires-at TIMESTAMP]|revoke NAME|audit [NAME]` (RF-105 parts 1-4):
+/// named API tokens with roles, an optional expiry, rotation and their
+/// audit trail. Only the SHA-256 hash of a value is stored, so `create` and
+/// `rotate` print the value once and `list` and `audit` never show it.
 pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcome {
     match action {
         TokenAction::List => {
@@ -978,6 +979,28 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
                     ),
                 }
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        TokenAction::Rotate { name, expires_at } => {
+            let (_, mut store) = open_store(state_flag, "cli")?;
+            let value =
+                Token::generate().map_err(|e| failed(format!("cannot generate a token: {e}")))?;
+            let Some(t) = store
+                .rotate_token(name, value.expose(), *expires_at, now())
+                .map_err(|e| failed(format!("cannot rotate token {name}: {e}")))?
+            else {
+                return Err(failed(format!("token {name} not found")));
+            };
+            match t.expires_at {
+                Some(at) => say!(
+                    "token {} rotated (role {}, expires {})",
+                    t.name,
+                    t.role.as_str(),
+                    at.to_rfc3339()
+                ),
+                None => say!("token {} rotated (role {})", t.name, t.role.as_str()),
+            }
+            say!("{}", value.expose());
             Ok(ExitCode::SUCCESS)
         }
         TokenAction::Create {
