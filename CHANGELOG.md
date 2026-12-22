@@ -55,6 +55,13 @@ a minor version may change the pipeline format, the API or the store.
   `"bundle"` (a string or `null`) and `rustflow workers` prints `bundle L`
   between the pools and `slots=` when the worker has a label.
 
+- Variable last-used time (RF-116 part 4, ADR-023): the runner records when
+  a task last resolved a variable in the nullable `variable.last_used_at`
+  column (schema migration 18 on SQLite and PostgreSQL), at most once per
+  variable per minute and best effort, without adding a `variable_audit`
+  row. `GET /api/v1/variables` and `GET /api/v1/variables/<name>` carry
+  `"last_used_at"` (a time or `null`), and `rustflow variable list` prints
+  `last used <time>` or `never used`.
 
 ## [0.1.0] - 2026-12-20
 

@@ -136,11 +136,11 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (ADR-021's worker bundle label): drop the
-        // column and the version row.
+        // Undo the newest migration (RF-116 part 4's variable last-used
+        // column): drop the column and the version row.
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "ALTER TABLE worker DROP COLUMN bundle;
+            "ALTER TABLE variable DROP COLUMN last_used_at;
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

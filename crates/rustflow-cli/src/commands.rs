@@ -864,11 +864,16 @@ pub(crate) fn variable(action: &VariableAction, state_flag: Option<PathBuf>) -> 
                 .variables()
                 .map_err(|e| failed(format!("reading the store: {e}")))?;
             for v in vars {
+                let used = match v.last_used_at {
+                    Some(at) => format!("last used {}", at.to_rfc3339()),
+                    None => "never used".to_owned(),
+                };
                 say!(
-                    "{}={} (updated {})",
+                    "{}={} (updated {}, {})",
                     v.name,
                     v.value,
-                    v.updated_at.to_rfc3339()
+                    v.updated_at.to_rfc3339(),
+                    used
                 );
             }
             Ok(ExitCode::SUCCESS)

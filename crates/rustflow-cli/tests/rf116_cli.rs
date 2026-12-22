@@ -236,6 +236,11 @@ fn variable_commands_manage_the_store_and_the_pipeline_reads_the_value() {
         "{}",
         text(&o.stdout)
     );
+    assert!(
+        text(&o.stdout).contains("never used"),
+        "a variable no task read yet: {}",
+        text(&o.stdout)
+    );
 
     // The task sees the stored value.
     let o = cmd(&["run", pipeline.to_str().unwrap(), "--state-dir", &state])
@@ -251,6 +256,14 @@ fn variable_commands_manage_the_store_and_the_pipeline_reads_the_value() {
     let o = rustflow(&["logs", &run_id, "--state-dir", &state]);
     assert!(
         text(&o.stdout).contains("endpoint=https://v1.example"),
+        "{}",
+        text(&o.stdout)
+    );
+    // The run recorded that it resolved the variable; list shows the time.
+    let o = rustflow(&["variable", "list", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stdout).contains("last used ") && !text(&o.stdout).contains("never used"),
         "{}",
         text(&o.stdout)
     );

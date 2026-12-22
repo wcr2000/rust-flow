@@ -841,6 +841,7 @@ fn variable_json(v: &VariableRecord) -> String {
         .str("name", &v.name)
         .str("value", &v.value)
         .time("updated_at", v.updated_at)
+        .opt_time("last_used_at", v.last_used_at)
         .finish()
 }
 

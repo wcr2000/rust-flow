@@ -284,6 +284,12 @@ ALTER TABLE dataset_event ADD CONSTRAINT dataset_event_origin_all_or_none
 ALTER TABLE worker ADD COLUMN bundle TEXT COLLATE "C";
 "#,
     },
+    PgMigration {
+        version: 18,
+        sql: r#"
+ALTER TABLE variable ADD COLUMN last_used_at BIGINT;
+"#,
+    },
 ];
 
 #[cfg(test)]

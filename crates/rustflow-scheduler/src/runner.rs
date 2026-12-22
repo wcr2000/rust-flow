@@ -1155,8 +1155,9 @@ impl Runner {
         });
         // Stored variables are read in the attempt, after the claim and
         // before the process starts (RF-116); a missing one fails the
-        // attempt without starting anything.
-        let variables = self.variables(store, task)?;
+        // attempt without starting anything. A variable read here is
+        // recorded as used, best effort (RF-116 part 4).
+        let variables = self.variables(store, task, now)?;
         // Without an output directory the task still runs, only without
         // RUSTFLOW_OUTPUT_FILE; the attempt's log says why.
         let output_path = match self.outputs_dir() {
@@ -1375,17 +1376,25 @@ impl Runner {
     /// The values of the stored variables (RF-116 part 3) that `task`'s
     /// `{variable: NAME}` references name; `None` for a name that is not
     /// set. A store failure is an error of the step, not of the attempt.
+    /// Each name that resolved to a value is recorded as used at `now`
+    /// (RF-116 part 4); that write is best effort — a store that refuses it
+    /// still starts the task with the value it read.
     fn variables(
         &self,
         store: &Store,
         task: &TaskSpec,
+        now: UnixMillis,
     ) -> Result<BTreeMap<String, Option<String>>> {
         let mut out = BTreeMap::new();
         for value in task.env.values() {
             if let EnvValue::Variable(name) = value
                 && !out.contains_key(name)
             {
-                out.insert(name.clone(), store.variable(name)?.map(|v| v.value));
+                let value = store.variable(name)?.map(|v| v.value);
+                if value.is_some() {
+                    let _ = store.record_variable_use(name, now);
+                }
+                out.insert(name.clone(), value);
             }
         }
         Ok(out)

@@ -116,3 +116,82 @@ fn each_attempt_reads_the_variable_again() {
     assert_eq!(attempts[0].exit_code, Some(1));
     assert_eq!(attempts[1].exit_code, Some(0));
 }
+
+#[test]
+fn a_run_records_the_variables_it_resolved_and_only_those() {
+    let mut store = Store::open_for_tests().unwrap();
+    store.set_variable("used_var", "v", now()).unwrap();
+    store.set_variable("spare_var", "s", now()).unwrap();
+    let pipeline = "version: 1\nname: used\ntasks:\n  t:\n    command: [sh, -c, 'test \"$ENDPOINT\" = v']\n    env:\n      ENDPOINT: {variable: used_var}\n";
+    let (run_id, state) = run_pipeline(
+        &mut store,
+        pipeline,
+        RunnerConfig {
+            parallel: 1,
+            ..RunnerConfig::default()
+        },
+    );
+    assert_eq!(state, RunState::Succeeded);
+    let used = store.variable("used_var").unwrap().unwrap();
+    let last_used = used
+        .last_used_at
+        .expect("the resolved variable is recorded as used");
+    assert!(last_used.0 >= used.updated_at.0, "{last_used:?}");
+    assert_eq!(
+        store.variable("spare_var").unwrap().unwrap().last_used_at,
+        None,
+        "a variable no task read stays unused"
+    );
+    assert_eq!(
+        store.variable_audit(Some("used_var"), 10).unwrap().len(),
+        1,
+        "a recorded use adds no change-log row"
+    );
+    let _ = run_id;
+}
+
+#[test]
+fn a_store_that_refuses_the_use_write_still_starts_the_task() {
+    let db = std::env::temp_dir().join(format!(
+        "rustflow-rf116-use-{}-{}.db",
+        std::process::id(),
+        rustflow_core::random_hex(4)
+    ));
+    let mut store = Store::open(&db).unwrap();
+    store
+        .set_variable("endpoint", "still-there", now())
+        .unwrap();
+    // The store refuses only the last-used write; reads keep working.
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    raw.execute_batch(
+        "CREATE TRIGGER refuse_use BEFORE UPDATE OF last_used_at ON variable
+         BEGIN SELECT RAISE(ABORT, 'refusing the last-used write'); END;",
+    )
+    .unwrap();
+    drop(raw);
+    assert!(
+        store.record_variable_use("endpoint", now()).is_err(),
+        "the trigger refuses the write"
+    );
+    let pipeline = "version: 1\nname: best-effort\ntasks:\n  t:\n    command: [sh, -c, 'test \"$ENDPOINT\" = still-there']\n    env:\n      ENDPOINT: {variable: endpoint}\n";
+    let (run_id, state) = run_pipeline(
+        &mut store,
+        pipeline,
+        RunnerConfig {
+            parallel: 1,
+            ..RunnerConfig::default()
+        },
+    );
+    assert_eq!(
+        state,
+        RunState::Succeeded,
+        "recording the use is best effort; the task started with the value it read"
+    );
+    let attempt = store.attempts(&run_id).unwrap().pop().unwrap();
+    assert_eq!(attempt.exit_code, Some(0));
+    assert_eq!(
+        store.variable("endpoint").unwrap().unwrap().last_used_at,
+        None
+    );
+    let _ = std::fs::remove_file(&db);
+}
