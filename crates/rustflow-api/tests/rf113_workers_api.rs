@@ -43,25 +43,25 @@ fn no_workers_is_an_empty_list() {
 }
 
 #[test]
-fn registered_workers_are_listed_by_id_with_pools_slots_and_times() {
+fn registered_workers_are_listed_by_id_with_pools_bundle_slots_and_times() {
     let s = state();
     s.with_store(|st| {
-        st.register_worker("worker-b", &["big".to_owned()], 8, T0)
+        st.register_worker("worker-b", &["big".to_owned()], Some("v1.2.3"), 8, T0)
             .unwrap();
-        st.register_worker("worker-a", &[], 2, T0).unwrap();
+        st.register_worker("worker-a", &[], None, 2, T0).unwrap();
     });
     let r = call(&s, &req("GET", "/api/v1/workers"));
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(
         r.body.starts_with(
-            r#"{"workers":[{"worker_id":"worker-a","pools":[],"slots":2,"started_at":""#
+            r#"{"workers":[{"worker_id":"worker-a","pools":[],"bundle":null,"slots":2,"started_at":""#
         ),
         "{}",
         r.body
     );
     assert!(
         r.body.contains(
-            r#""stale":false},{"worker_id":"worker-b","pools":["big"],"slots":8,"started_at":""#
+            r#""stale":false},{"worker_id":"worker-b","pools":["big"],"bundle":"v1.2.3","slots":8,"started_at":""#
         ),
         "{}",
         r.body
@@ -80,7 +80,7 @@ fn registered_workers_are_listed_by_id_with_pools_slots_and_times() {
 fn a_worker_is_stale_past_the_limit_and_not_at_it() {
     let s = state();
     s.with_store(|st| {
-        st.register_worker("worker-a", &[], 2, T0).unwrap();
+        st.register_worker("worker-a", &[], None, 2, T0).unwrap();
     });
     let edge = handle(
         &s,

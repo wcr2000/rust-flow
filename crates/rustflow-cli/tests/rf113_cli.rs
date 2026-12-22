@@ -514,6 +514,8 @@ fn workers_lists_a_running_worker_until_it_stops() {
         "worker",
         "--pool",
         "big",
+        "--bundle",
+        "v1.2.3",
         "--parallel",
         "2",
         "--state-dir",
@@ -531,7 +533,10 @@ fn workers_lists_a_running_worker_until_it_stops() {
         assert!(Instant::now() < deadline, "{id} not listed: {out}");
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert!(line.contains("pools big slots=2 started="), "{line}");
+    assert!(
+        line.contains("pools big bundle v1.2.3 slots=2 started="),
+        "{line}"
+    );
     assert!(line.contains(" last_seen="), "{line}");
     assert!(!line.contains(" stale"), "{line}");
 

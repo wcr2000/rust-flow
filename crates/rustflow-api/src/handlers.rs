@@ -802,8 +802,9 @@ fn token_audit_json(e: &TokenAuditRecord) -> String {
 }
 
 /// Standing workers (RF-113, ADR-016): every registered worker with its
-/// pools, slots and when it was last heard; `stale` marks a worker nothing
-/// has been heard from for more than `WORKER_STALE_AFTER_MS`.
+/// pools, bundle label (ADR-021), slots and when it was last heard; `stale`
+/// marks a worker nothing has been heard from for more than
+/// `WORKER_STALE_AFTER_MS`.
 fn list_workers(state: &ApiState, now: UnixMillis) -> ApiResult {
     let workers = state.with_store(|st| st.workers())?;
     let items = workers.iter().map(|w| worker_json(w, now));
@@ -819,6 +820,7 @@ fn worker_json(w: &WorkerRecord, now: UnixMillis) -> String {
     Obj::new()
         .str("worker_id", &w.worker_id)
         .raw("pools", &pools)
+        .opt_str("bundle", w.bundle.as_deref())
         .int("slots", i64::from(w.slots))
         .time("started_at", w.started_at)
         .time("last_seen_at", w.last_seen_at)

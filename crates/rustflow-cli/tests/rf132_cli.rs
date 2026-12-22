@@ -136,21 +136,11 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-121's external dataset events): put
-        // back the NOT NULL origin columns and drop the version row.
+        // Undo the newest migration (ADR-021's worker bundle label): drop the
+        // column and the version row.
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "CREATE TABLE dataset_event_old (
-                 event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
-                 dataset    TEXT NOT NULL CHECK (length(dataset) BETWEEN 1 AND 200),
-                 workflow   TEXT NOT NULL,
-                 run_id     TEXT NOT NULL,
-                 task_id    TEXT NOT NULL,
-                 created_at INTEGER NOT NULL
-             );
-             DROP TABLE dataset_event;
-             ALTER TABLE dataset_event_old RENAME TO dataset_event;
-             CREATE INDEX dataset_event_by_name ON dataset_event (dataset, event_id);
+            "ALTER TABLE worker DROP COLUMN bundle;
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

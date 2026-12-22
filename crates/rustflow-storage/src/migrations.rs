@@ -454,10 +454,21 @@ CREATE INDEX dataset_event_by_name ON dataset_event (dataset, event_id);
 "#,
         rebuilds_tables: true,
     },
+    Migration {
+        version: 17,
+        name: "worker registry bundle label",
+        sql: r#"
+-- RF-113 (ADR-021): a runner started with --bundle serves one bundle label;
+-- the registry records it so an operator sees which labels are up. NULL
+-- means the runner has no label.
+ALTER TABLE worker ADD COLUMN bundle TEXT;
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 16;
+pub const LATEST_SCHEMA_VERSION: u32 = 17;
 
 #[cfg(test)]
 mod tests {

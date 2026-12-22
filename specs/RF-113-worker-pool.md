@@ -2,7 +2,9 @@
 
 Status: implemented (on several hosts with the PostgreSQL store, RF-101);
 the worker registry ships per `docs/adr/ADR-016-worker-registry.md`;
-versioned task bundles ship per `docs/adr/ADR-020-versioned-task-bundles.md`.
+versioned task bundles and the registry's bundle label ship per
+`docs/adr/ADR-020-versioned-task-bundles.md` and
+`docs/adr/ADR-021-worker-registry-bundle-label.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #25); no Airflow code was consulted.
 Builds on: RF-003 (claims, fences, leases), RF-004 (executor), RF-005
@@ -157,9 +159,9 @@ not stop running tasks.
 ## Worker registry
 
 Every runner that starts tasks (`serve` unless it is `--no-execute`, and
-`worker`) records itself in the store's `worker` table (ADR-016): its
-runner ID, the pools it serves, its slots, when it first registered and
-when it was last heard. It writes the row on its first step, refreshes it
+`worker`) records itself in the store's `worker` table (ADR-016, ADR-021):
+its runner ID, the pools it serves, the bundle label it serves, its slots,
+when it first registered and when it was last heard. It writes the row on its first step, refreshes it
 at most every 5 seconds, keeps it fresh while it drains, and removes it
 when it stops normally. `rustflow run` and `serve --no-execute` never
 register. A failed registry write never fails a step; it is tried again on
@@ -169,6 +171,7 @@ the next step.
 |---|---|---|
 | `worker_id` | string | the runner's ID, also recorded on its claims |
 | `pools` | list of strings | pools it serves; empty means every pool |
+| `bundle` | string or null | bundle label it serves (`--bundle`, ADR-021); null when it has none |
 | `slots` | number | `--parallel` of the runner |
 | `started_at` | RFC 3339 | first registration |
 | `last_seen_at` | RFC 3339 | last heartbeat |
@@ -179,10 +182,13 @@ the next step.
 prints one line per worker:
 
 ```
-worker-4711-9f3a pools big slots=8 started=2026-12-21T10:00:00Z last_seen=2026-12-21T10:00:05Z
+worker-4711-9f3a pools big bundle v1.2.3 slots=8 started=2026-12-21T10:00:00Z last_seen=2026-12-21T10:00:05Z
 ```
 
-`stale` is appended to the line of a worker that is no longer heard. A
+`bundle L` appears between the pools and `slots=` only when the worker has a
+label; a worker started without `--bundle` prints no `bundle` segment and
+shows `"bundle":null` in the API. `stale` is appended to the line of a
+worker that is no longer heard. A
 worker that crashes leaves its row behind and it reads `stale` after 15
 seconds; the row is removed only when that worker stops normally. Stale
 rows are not pruned.
@@ -220,9 +226,10 @@ for a native binary, and would give up crash and memory isolation.
 - Per-task memory limits inside a shared worker (cgroups); route heavy tasks
   to a pool on a bigger host or to containers (RF-120).
 - Versioned task bundles recorded on the run; deploy task binaries so that a
-  path keeps meaning the same program while runs use it. (The label and its
-  routing shipped per ADR-020; the worker registry does not record a
-  runner's bundle yet, and the label is not a content hash.)
+  path keeps meaning the same program while runs use it. (The label, its
+  routing and the registry's `bundle` column shipped per ADR-020 and
+  ADR-021; the label is not a content hash, and nothing warns yet when no
+  runner serves the label a task wants.)
 - No warning when a task waits for a pool no worker serves (for example a
   misspelled pool name); `status` shows it as `ready`.
 - With tick and claims in separate processes, each dependency adds up to two

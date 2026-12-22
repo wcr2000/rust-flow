@@ -72,6 +72,29 @@ fn shutdown_removes_the_row_and_a_later_step_registers_again() {
 }
 
 #[test]
+fn a_runner_records_the_bundle_label_it_serves_and_a_plain_one_records_none() {
+    let mut store = Store::open_for_tests().unwrap();
+    let mut labelled = Runner::new(RunnerConfig {
+        worker_id: "worker-b".to_owned(),
+        bundle: Some("v1.2.3".to_owned()),
+        ..RunnerConfig::default()
+    });
+    labelled.step(&mut store, at(0)).unwrap();
+    assert_eq!(
+        store.workers().unwrap()[0].bundle.as_deref(),
+        Some("v1.2.3")
+    );
+    labelled.shutdown(&mut store, at(1_000)).unwrap();
+
+    let mut plain = runner("worker-a", &[], false);
+    plain.step(&mut store, at(2_000)).unwrap();
+    let listed = store.workers().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].worker_id, "worker-a");
+    assert_eq!(listed[0].bundle, None);
+}
+
+#[test]
 fn an_only_run_runner_never_registers() {
     let mut store = Store::open_for_tests().unwrap();
     let run = create_manual_run_with_params(&mut store, ONE_TASK, None, ParamInput::None, at(0))

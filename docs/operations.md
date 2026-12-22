@@ -186,9 +186,9 @@ rustflow token revoke ci-deploy
 ## Monitoring
 
 - `GET /api/v1/workers`: the standing workers that registered themselves, with
-  their pools, slots, start and last heartbeat, and `stale` when nothing was
-  heard for more than 15 seconds (RF-113, ADR-016); `rustflow workers` prints
-  the same rows from the state directory. A worker that crashes keeps its row
+  their pools, bundle label (ADR-021), slots, start and last heartbeat, and
+  `stale` when nothing was heard for more than 15 seconds (RF-113, ADR-016);
+  `rustflow workers` prints the same rows from the state directory. A worker that crashes keeps its row
   and turns stale; there is no pruning yet.
 - `GET /api/v1/health/live`: the process answers.
 - `GET /api/v1/health/ready`: the store answers and its schema is the one

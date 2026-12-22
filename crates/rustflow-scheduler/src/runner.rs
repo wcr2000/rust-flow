@@ -550,7 +550,8 @@ impl Runner {
     }
 
     /// Write this runner's row in the worker registry (RF-113, ADR-016) at
-    /// its first step, then at most every [`WORKER_HEARTBEAT_MS`]. A runner
+    /// its first step, then at most every [`WORKER_HEARTBEAT_MS`], with the
+    /// pools it serves, its bundle label (ADR-021) and its slots. A runner
     /// with `only_run` (`rustflow run`) and one that was draining from its
     /// first step (`serve --no-execute`) never registers; one that has
     /// registered keeps its row fresh while it drains, until
@@ -568,6 +569,7 @@ impl Runner {
         let registered = store.register_worker(
             &self.config.worker_id,
             &self.config.pools,
+            self.config.bundle.as_deref(),
             self.config.parallel,
             now,
         );
