@@ -316,8 +316,9 @@ fn drain(runner: &mut Runner, store: &mut Store, seconds: u32) {
 }
 
 /// `workers` (RF-113, ADR-016): the standing workers registered in the
-/// store, one line each, marked `stale` when nothing has been heard from a
-/// worker for more than `WORKER_STALE_AFTER_MS`.
+/// store, one line each, with `bundle L` when the worker was started with
+/// `--bundle` (ADR-021) and marked `stale` when nothing has been heard from
+/// it for more than `WORKER_STALE_AFTER_MS`.
 pub(crate) fn workers(state_flag: Option<PathBuf>) -> Outcome {
     let store = open_existing_store(state_flag)?;
     let workers = store
@@ -334,8 +335,12 @@ pub(crate) fn workers(state_flag: Option<PathBuf>) -> Outcome {
         } else {
             format!("pools {}", w.pools.join(","))
         };
+        let bundle = match &w.bundle {
+            Some(b) => format!(" bundle {b}"),
+            None => String::new(),
+        };
         say!(
-            "{} {pools} slots={} started={} last_seen={}{}",
+            "{} {pools}{bundle} slots={} started={} last_seen={}{}",
             w.worker_id,
             w.slots,
             w.started_at.to_rfc3339(),

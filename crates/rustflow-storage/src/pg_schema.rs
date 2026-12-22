@@ -278,6 +278,12 @@ ALTER TABLE dataset_event ADD CONSTRAINT dataset_event_origin_all_or_none
        AND (workflow IS NULL) = (task_id IS NULL));
 "#,
     },
+    PgMigration {
+        version: 17,
+        sql: r#"
+ALTER TABLE worker ADD COLUMN bundle TEXT COLLATE "C";
+"#,
+    },
 ];
 
 #[cfg(test)]

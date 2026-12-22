@@ -1,5 +1,5 @@
 //! The standing-worker registry (RF-113, ADR-016): which workers are up, the
-//! pools each one serves and when it was last heard.
+//! pools and bundle label each one serves and when it was last heard.
 //!
 //! A runner that starts tasks (`rustflow worker`, or `serve` unless it is
 //! `--no-execute`) writes its own row at its first step and refreshes
@@ -27,6 +27,9 @@ pub struct WorkerRecord {
     pub worker_id: String,
     /// Pools it serves; empty means every pool.
     pub pools: Vec<String>,
+    /// Bundle label it serves (ADR-021); `None` when it was started without
+    /// `--bundle` and so runs only pipelines that name no bundle.
+    pub bundle: Option<String>,
     /// Task slots it runs at once (`--parallel`).
     pub slots: u32,
     /// When it first registered.
@@ -71,9 +74,10 @@ fn pools_from_text(text: &str) -> Vec<String> {
 fn worker_from_row(r: &Row<'_>) -> crate::db::Result<WorkerRecord> {
     let worker_id: String = r.get(0)?;
     let pools: String = r.get(1)?;
-    let slots: i64 = r.get(2)?;
-    let started_at: i64 = r.get(3)?;
-    let last_seen_at: i64 = r.get(4)?;
+    let bundle: Option<String> = r.get(2)?;
+    let slots: i64 = r.get(3)?;
+    let started_at: i64 = r.get(4)?;
+    let last_seen_at: i64 = r.get(5)?;
     let slots = u32::try_from(slots)
         .ok()
         .filter(|s| *s >= 1)
@@ -81,37 +85,50 @@ fn worker_from_row(r: &Row<'_>) -> crate::db::Result<WorkerRecord> {
     Ok(WorkerRecord {
         worker_id,
         pools: pools_from_text(&pools),
+        bundle,
         slots,
         started_at: UnixMillis(started_at),
         last_seen_at: UnixMillis(last_seen_at),
     })
 }
 
-const WORKER_SELECT: &str = "SELECT worker_id, pools, slots, started_at, last_seen_at FROM worker";
+const WORKER_SELECT: &str =
+    "SELECT worker_id, pools, bundle, slots, started_at, last_seen_at FROM worker";
 
 impl Store {
     /// Register a standing worker, or refresh the row of one already
-    /// registered: `pools` and `slots` are taken from this call,
+    /// registered: `pools`, `bundle` and `slots` are taken from this call,
     /// `started_at` stays the time of the first registration and
-    /// `last_seen_at` becomes `now`. `slots` is at least 1.
+    /// `last_seen_at` becomes `now`. `slots` is at least 1. `bundle` is the
+    /// runner's bundle label (ADR-021), `None` when it has none; an empty
+    /// label is stored as `None`.
     pub fn register_worker(
         &mut self,
         worker_id: &str,
         pools: &[String],
+        bundle: Option<&str>,
         slots: usize,
         now: UnixMillis,
     ) -> Result<WorkerRecord> {
         check_worker_id(worker_id)?;
+        let bundle = bundle.filter(|b| !b.is_empty());
         let slots = u32::try_from(slots.max(1))
             .map_err(|_| StoreError::Invalid("worker slots are out of range".to_owned()))?;
         self.conn.execute(
-            "INSERT INTO worker (worker_id, pools, slots, started_at, last_seen_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)
+            "INSERT INTO worker (worker_id, pools, bundle, slots, started_at, last_seen_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5)
              ON CONFLICT (worker_id) DO UPDATE SET
                  pools = excluded.pools,
+                 bundle = excluded.bundle,
                  slots = excluded.slots,
                  last_seen_at = excluded.last_seen_at",
-            params![worker_id, pools_text(pools), i64::from(slots), now.0],
+            params![
+                worker_id,
+                pools_text(pools),
+                bundle,
+                i64::from(slots),
+                now.0
+            ],
         )?;
         Ok(self.conn.query_row(
             &format!("{WORKER_SELECT} WHERE worker_id = ?1"),

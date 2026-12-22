@@ -169,8 +169,8 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
-    /// `workers` (RF-113, ADR-016): the standing workers registered in the
-    /// store, live or stale.
+    /// `workers` (RF-113, ADR-016, ADR-021): the standing workers registered
+    /// in the store, live or stale, with the bundle label each one serves.
     Workers {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
@@ -352,7 +352,7 @@ Commands:
   worker    run ready tasks of the runs in the state directory, next to a
             `serve --no-execute` (default drain 60 seconds)
   workers   list the standing workers registered in the store, with their
-            pools, slots and when each was last heard (RF-113)
+            pools, bundle label, slots and when each was last heard (RF-113)
   prune-logs  remove stored output of runs that ended more than N days ago
   prune-history  delete finished runs that ended more than N days ago (the
             newest run of each pipeline is kept)

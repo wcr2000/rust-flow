@@ -15,6 +15,7 @@ source:
     - docs/adr/ADR-004-local-process-execution.md
     - docs/adr/ADR-016-worker-registry.md
     - docs/adr/ADR-020-versioned-task-bundles.md
+    - docs/adr/ADR-021-worker-registry-bundle-label.md
     - issue #25 (RustFlow P1 pilot track requirements)
   license_evidence: []
   spdx: null
@@ -25,6 +26,7 @@ derived_code: none
 destination_paths:
   - docs/adr/ADR-016-worker-registry.md
   - docs/adr/ADR-020-versioned-task-bundles.md
+  - docs/adr/ADR-021-worker-registry-bundle-label.md
   - docs/pipeline-reference.md
   - docs/operations.md
   - crates/rustflow-dag/tests/rf113_bundle.rs
