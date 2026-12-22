@@ -1,7 +1,8 @@
 # RF-113 — Standing workers, pools, draining and native Rust tasks
 
 Status: implemented (on several hosts with the PostgreSQL store, RF-101);
-the worker registry ships per `docs/adr/ADR-016-worker-registry.md`.
+the worker registry ships per `docs/adr/ADR-016-worker-registry.md`;
+versioned task bundles ship per `docs/adr/ADR-020-versioned-task-bundles.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #25); no Airflow code was consulted.
 Builds on: RF-003 (claims, fences, leases), RF-004 (executor), RF-005
@@ -26,6 +27,7 @@ Tasks that need their own image or node go to the container mode (RF-120).
 rustflow serve --pipelines dags --no-execute --state-dir /var/lib/rustflow
 rustflow worker --parallel 16 --state-dir /var/lib/rustflow
 rustflow worker --pool big --parallel 2 --state-dir /var/lib/rustflow
+rustflow worker --bundle v1.2.3 --parallel 16 --state-dir /var/lib/rustflow
 ```
 
 With the SQLite store all processes must be on one host and share the state
@@ -98,6 +100,36 @@ tasks:
 
 `--parallel N` is the number of task slots per runner (RF-007 default).
 
+## Versioned task bundles
+
+A pipeline may name the bundle of task programs it runs from (ADR-020):
+
+| Key | Where | Type | Default |
+|---|---|---|---|
+| `bundle` | pipeline | 1–64 characters of `[A-Za-z0-9._-]` | none |
+
+A runner given `--bundle LABEL` (on `serve` or `worker`) serves one bundle:
+
+- a pipeline with `bundle: L` runs only on a runner started with `--bundle L`;
+- a pipeline without `bundle` runs on any runner, with or without a label;
+- a runner without `--bundle` runs only pipelines without `bundle`.
+
+A task must match both its pool and its bundle; a task whose bundle no
+running runner serves stays `ready`, like a pool no worker serves.
+
+```yaml
+bundle: v1.2.3
+tasks:
+  extract:
+    command: [/opt/tasks/extract]
+```
+
+The label is stored in the pipeline version the run was created from, so
+every task of a run goes to a runner of that bundle even if the pipeline
+file changes later. The label is not a content hash: deploying a new
+program under the same label is the operator's risk. `rustflow run` runs a
+pipeline in place and ignores `bundle`.
+
 ## Draining
 
 On SIGTERM or SIGINT a runner stops claiming, lets running tasks go on for
@@ -115,7 +147,7 @@ retries an `idempotent` one while the first may still be running. Prefer
 waiting for the drain, and keep tasks that must never run twice
 non-idempotent.
 
-`serve --no-execute` cannot be combined with `--pool`, `--parallel` or
+`serve --no-execute` cannot be combined with `--pool`, `--bundle`, `--parallel` or
 `--drain-seconds`.
 
 On Kubernetes, set the pod's termination grace period longer than
@@ -177,6 +209,7 @@ for a native binary, and would give up crash and memory isolation.
 | worker stopped, drain too short | remaining tasks are stopped: retried if `idempotent`, else `needs_review` |
 | worker crashes | leases expire; `serve` recovers them as above |
 | no worker serves a pool | its tasks stay `ready` |
+| no runner serves a task's bundle | its tasks stay `ready` |
 | `serve` stopped while workers run | workers finish what they started; nothing new becomes `ready` until `serve` is back |
 | worker crashes, is killed or loses the store | its row stays and reads `stale` after 15 seconds; its leases expire and `serve` recovers them as above |
 | worker stops normally | shutdown removes its row; the registry no longer lists it |
@@ -187,7 +220,9 @@ for a native binary, and would give up crash and memory isolation.
 - Per-task memory limits inside a shared worker (cgroups); route heavy tasks
   to a pool on a bigger host or to containers (RF-120).
 - Versioned task bundles recorded on the run; deploy task binaries so that a
-  path keeps meaning the same program while runs use it.
+  path keeps meaning the same program while runs use it. (The label and its
+  routing shipped per ADR-020; the worker registry does not record a
+  runner's bundle yet, and the label is not a content hash.)
 - No warning when a task waits for a pool no worker serves (for example a
   misspelled pool name); `status` shows it as `ready`.
 - With tick and claims in separate processes, each dependency adds up to two

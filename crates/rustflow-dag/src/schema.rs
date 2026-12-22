@@ -498,6 +498,18 @@ pub fn is_pool_name(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
 }
 
+/// Most a bundle label may be (RF-113, ADR-020).
+pub const MAX_BUNDLE_LABEL_LEN: usize = 64;
+
+/// Whether `s` is a valid task bundle label (RF-113, ADR-020): 1 to 64
+/// characters of `[A-Za-z0-9._-]`.
+pub fn is_bundle_label(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_BUNDLE_LABEL_LEN
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
 /// Most datasets one task may produce (RF-121).
 pub const MAX_PRODUCES: usize = 16;
 /// Most datasets one pipeline may wait for (RF-121).
@@ -579,6 +591,10 @@ pub struct PipelineSpec {
     /// Also create the run for the interval that contains registration time
     /// (RF-102). Off by default.
     pub run_immediately: bool,
+    /// Task bundle label the pipeline's tasks are deployed from (RF-113,
+    /// ADR-020): only a runner started with the same `--bundle` starts them.
+    /// `None` means no bundle, and only a runner without one runs it.
+    pub bundle: Option<String>,
     /// Most runs of this pipeline active (`running` or `needs_review`) at
     /// once (RF-115). `None` means no limit.
     pub max_active_runs: Option<u32>,
@@ -608,6 +624,7 @@ const TOP_FIELDS: &[&str] = &[
     "schedule",
     "timezone",
     "catchup",
+    "bundle",
     "start_date",
     "run_immediately",
     "max_active_runs",
@@ -1006,6 +1023,21 @@ impl Decoder {
                 None
             }
         };
+        let bundle = f.get("bundle").map(|v| {
+            let s = self.non_blank_string(v, "bundle")?;
+            if is_bundle_label(&s) {
+                Some(s)
+            } else {
+                self.push(
+                    K::InvalidValue,
+                    "bundle",
+                    format!(
+                        "`{s}` is not a valid bundle label ([A-Za-z0-9._-], 1-{MAX_BUNDLE_LABEL_LEN} characters)"
+                    ),
+                );
+                None
+            }
+        });
 
         let max_active_runs = f.get("max_active_runs").map(|v| {
             self.int_in_range(v, "max_active_runs", 1, i64::from(MAX_ACTIVE_RUNS_LIMIT))
@@ -1051,6 +1083,7 @@ impl Decoder {
             catchup: catchup?,
             start_date: start_date.flatten(),
             run_immediately: run_immediately?,
+            bundle: bundle.flatten(),
             max_active_runs: max_active_runs.flatten(),
             defaults: defaults?,
             params: params?,

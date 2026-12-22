@@ -120,10 +120,11 @@ pub fn run(args: &[String]) -> ExitCode {
         Command::Worker {
             parallel,
             pools,
+            bundle,
             drain_seconds,
             container,
             state_dir,
-        } => commands::worker(parallel, pools, drain_seconds, container, state_dir),
+        } => commands::worker(parallel, pools, bundle, drain_seconds, container, state_dir),
         Command::PruneHistory {
             older_than_days,
             dry_run,

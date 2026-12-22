@@ -41,6 +41,13 @@ a minor version may change the pipeline format, the API or the store.
   `valueFrom.secretKeyRef` so the kubelet injects the value and the worker
   never holds it. Refused, before the task starts, on process tasks and on
   the `docker` and `podman` backends. No schema or storage change.
+- Versioned task bundles (RF-113, ADR-020): a pipeline's `bundle` label names
+  the deployment its task programs come from; `rustflow worker --bundle LABEL`
+  and `rustflow serve --bundle LABEL` start a runner that runs only pipelines
+  with that label, pipelines without `bundle` run on any runner, and a runner
+  without `--bundle` runs only unversioned pipelines. The label is part of the
+  immutable pipeline version a run was created from. No schema or storage change.
+
 
 ## [0.1.0] - 2026-12-20
 

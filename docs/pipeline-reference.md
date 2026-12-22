@@ -133,6 +133,7 @@ rejects dependency cycles and tasks that depend on themselves (RF-002).
 | `timezone` | string | no | `UTC` | IANA name; only with `schedule` | zone the cron fields are read in | RF-006 |
 | `catchup` | boolean | no | `false` | only with `schedule` | run every missed interval, not only the latest | RF-006 |
 | `run_immediately` | boolean | no | `false` | only with `schedule` | also create the interval containing registration at once | RF-102 |
+| `bundle` | string | no | none (runs on any runner) | 1–64 characters of `[A-Za-z0-9._-]` | task bundle label; only a runner with `--bundle` of the same label starts it | RF-113 |
 | `start_date` | string | no | none (registration) | `YYYY-MM-DD` or an RFC 3339 timestamp with `Z` or an offset; only with `schedule` | earliest instant a data interval may start at | RF-102 |
 | `max_active_runs` | integer | no | no limit | 1–1000 | most runs of this pipeline `running` or `needs_review` at once | RF-115 |
 | `defaults` | mapping | no | none | keys below | task settings for every task that does not set them | RF-115 |
@@ -495,6 +496,16 @@ A task's `pool` (default `default`) chooses which runners start it: a
 runner given `--pool NAME` starts only tasks of those pools; without
 `--pool` it starts every pool. A task whose pool no running worker serves
 stays `ready`, with no warning.
+
+## Versioned task bundles (RF-113, ADR-020)
+
+A pipeline's `bundle` names the deployment its task programs come from.
+A runner given `--bundle LABEL` (on `serve` or `worker`) starts only
+pipelines with that label; a pipeline without `bundle` runs on any runner; a
+runner without `--bundle` starts only pipelines without one. The label is
+kept in the pipeline version the run was created from, so a run's tasks
+always go to a runner of that bundle. `rustflow run` ignores it. The label
+is not a content hash.
 
 ## Container tasks (RF-120)
 
