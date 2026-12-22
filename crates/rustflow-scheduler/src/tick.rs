@@ -54,6 +54,9 @@ pub struct TickReport {
     pub skipped_runs: Vec<(String, String)>,
     /// Queued runs that were not admitted this tick (RF-115), with why.
     pub waiting: Vec<(String, WaitReason)>,
+    /// Runs whose run timeout fired this tick (RF-003, ADR-027), in the
+    /// order they were made.
+    pub timed_out: Vec<String>,
 }
 
 /// Validate `pipeline` (schema and DAG) and create a run for it, with every
@@ -380,6 +383,7 @@ fn tick_run(
 ) -> Result<()> {
     let run_id = run.run_id.as_str();
     let max_active_runs = specs.get(store, run_id)?.max_active_runs;
+    let run_timeout_seconds = specs.get(store, run_id)?.run_timeout_seconds;
     let deps: BTreeMap<String, (TriggerRule, Vec<String>)> = specs
         .get(store, run_id)?
         .tasks
@@ -417,7 +421,19 @@ fn tick_run(
         records.into_iter().map(|t| (t.task_id, t.state)).collect();
 
     // 2.1 Cancellation of work that has not started.
-    if run.cancel_requested {
+    let mut cancel_requested = run.cancel_requested;
+    if run.state == RunState::Running
+        && !cancel_requested
+        && let (Some(limit), Some(started)) = (run_timeout_seconds, run.started_at)
+        && i128::from(now.0) - i128::from(started.0) >= i128::from(limit) * 1000
+    {
+        let detail = format!("run timeout {limit}s exceeded");
+        if store.request_timeout(run_id, now, &detail)? {
+            cancel_requested = true;
+            report.timed_out.push(run_id.to_owned());
+        }
+    }
+    if cancel_requested {
         let waiting: Vec<(String, TaskState)> = states
             .iter()
             .filter(|(_, s)| {
@@ -448,7 +464,7 @@ fn tick_run(
 
     // 2.1b Admission (RF-115): a queued run starts only within its
     // pipeline's `max_active_runs`; until then its tasks stay pending.
-    if run.state == RunState::Queued && !run.cancel_requested {
+    if run.state == RunState::Queued && !cancel_requested {
         if admit_only.is_some_and(|only| only != run_id) {
             return Ok(());
         }
@@ -650,7 +666,12 @@ fn tick_run(
             }
         })
         .collect();
-    let target = aggregate_run(&all);
+    let mut target = aggregate_run(&all);
+    if target == RunState::Canceled && store.timed_out(run_id)? {
+        // A run whose timeout fired ends `failed`, not `canceled`
+        // (RF-003, ADR-027).
+        target = RunState::Failed;
+    }
     let Some(current) = store.run(run_id)?.map(|r| r.state) else {
         return Ok(());
     };

@@ -427,8 +427,7 @@ fn dispatch(
         ["runs", id] => {
             only(req, "GET")?;
             no_query(query)?;
-            let run = get_run(state, id)?;
-            Ok((200, run_json(&run)))
+            get_run_detail(state, id)
         }
         ["runs", id, "graph"] => {
             only(req, "GET")?;
@@ -1200,12 +1199,6 @@ fn list_runs(state: &ApiState, workflow: Option<&str>, limit: u32) -> ApiResult 
     Ok((200, Obj::new().raw("runs", &array(items)).finish()))
 }
 
-fn get_run(state: &ApiState, id: &str) -> Result<RunRecord, ApiError> {
-    state
-        .with_store(|st| st.run(id))?
-        .ok_or_else(|| ApiError::not_found(format!("run `{id}`")))
-}
-
 fn list_tasks(state: &ApiState, id: &str) -> ApiResult {
     let (tasks, attempts) = state.with_store(|st| -> Result<_, ApiError> {
         if st.run(id)?.is_none() {
@@ -1230,7 +1223,7 @@ fn list_tasks(state: &ApiState, id: &str) -> ApiResult {
 }
 
 fn cancel_run(state: &ApiState, id: &str, now: UnixMillis) -> ApiResult {
-    let run = state.with_store(|st| -> Result<_, ApiError> {
+    let body = state.with_store(|st| -> Result<String, ApiError> {
         if st.run(id)?.is_none() {
             return Err(ApiError::not_found(format!("run `{id}`")));
         }
@@ -1239,10 +1232,12 @@ fn cancel_run(state: &ApiState, id: &str, now: UnixMillis) -> ApiResult {
                 "run `{id}` has already finished"
             )));
         }
-        st.run(id)?
-            .ok_or_else(|| ApiError::not_found(format!("run `{id}`")))
+        let run = st
+            .run(id)?
+            .ok_or_else(|| ApiError::not_found(format!("run `{id}`")))?;
+        Ok(run_detail_json(st, &run)?)
     })?;
-    Ok((202, run_json(&run)))
+    Ok((202, body))
 }
 
 fn decide(
@@ -1371,6 +1366,30 @@ fn task_output(state: &ApiState, run_id: &str, task_id: &str) -> ApiResult {
             .finish(),
     };
     Ok((200, body))
+}
+
+/// `GET /runs/{id}`: the run's fields plus `cancel_reason` (RF-003,
+/// ADR-027): `"timeout"` when its run timeout fired, `"request"` when an
+/// operator asked to cancel it, `null` when no cancel was requested.
+fn get_run_detail(state: &ApiState, id: &str) -> ApiResult {
+    let body = state.with_store(|st| -> Result<String, ApiError> {
+        let run = st
+            .run(id)?
+            .ok_or_else(|| ApiError::not_found(format!("run `{id}`")))?;
+        Ok(run_detail_json(st, &run)?)
+    })?;
+    Ok((200, body))
+}
+
+fn run_detail_json(store: &Store, r: &RunRecord) -> Result<String, StoreError> {
+    let reason = if !r.cancel_requested {
+        None
+    } else if store.timed_out(&r.run_id)? {
+        Some("timeout")
+    } else {
+        Some("request")
+    };
+    Ok(run_obj(r).opt_str("cancel_reason", reason).finish())
 }
 
 fn run_json(r: &RunRecord) -> String {

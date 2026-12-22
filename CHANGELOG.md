@@ -9,6 +9,13 @@ a minor version may change the pipeline format, the API or the store.
 
 ### Added
 
+- Run-level wall-clock timeout (RF-003, ADR-027): a pipeline's top-level
+  `run_timeout_seconds` (integer, at least 1) bounds a whole run from the
+  moment it starts. On the first scheduler tick past the limit its waiting
+  tasks are canceled and the run ends `failed`, with one `run_timeout` event;
+  `rustflow status RUN_ID` shows `(timed out)` and `GET /api/v1/runs/{id}`
+  (and the cancel response) carries `cancel_reason` (`"timeout"` or
+  `"request"`). No schema change.
 - Named API tokens with roles (`viewer`, `operator`, `admin`) and
   immediate revocation (RF-105 part 1): admin-only `/api/v1/tokens`
   endpoints and `rustflow token list|create|revoke`. Only a SHA-256 hash

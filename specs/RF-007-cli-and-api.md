@@ -219,9 +219,9 @@ else (including percent-encoding) is 400.
 | `PUT /variables/{name}` | Body `{"value": "…"}`; sets or replaces the variable and returns `{name, value, updated_at}`; 400 for an invalid name or value (RF-116) |
 | `DELETE /variables/{name}` | 200 `{"name", "deleted": true}`; 404 if no variable has that name (RF-116) |
 | `GET /runs?workflow=NAME&limit=N` | 200 `{"runs":[…]}`, newest first; limit 1–1000, default 50 |
-| `GET /runs/{id}` | 200 run: `run_id, workflow, run_key, trigger, state, cancel_requested, logical_start, logical_end, created_at, started_at, ended_at` |
+| `GET /runs/{id}` | 200 run: `run_id, workflow, run_key, trigger, state, cancel_requested, cancel_reason, logical_start, logical_end, created_at, started_at, ended_at`; `cancel_reason` is `"timeout"`, `"request"` or null (RF-003, ADR-027) |
 | `GET /runs/{id}/tasks` | 200 `{"tasks":[{task_id, state, attempts, max_attempts, eligible_at, attempt_history:[…]}]}` |
-| `POST /runs/{id}/cancel` | 202 `{"run_id", "cancel_requested": true}`; 409 if the run is finished |
+| `POST /runs/{id}/cancel` | 202 run (same fields as `GET /runs/{id}`, so `cancel_reason` is `"request"` or `"timeout"`); 409 if the run is finished |
 | `POST /runs/{id}/tasks/{task}/retry` | Operator decision on a `needs_review` task: back to `ready`. 409 if the task is not in `needs_review` or has no attempts left |
 | `POST /runs/{id}/tasks/{task}/mark-succeeded` | `needs_review` → `succeeded`; 409 otherwise |
 | `POST /runs/{id}/tasks/{task}/mark-failed` | `needs_review` → `failed`; 409 otherwise |

@@ -251,7 +251,8 @@ pub struct EventRecord {
     /// Who made the change.
     pub actor: String,
     /// Kind: `run_created`, `run_state`, `task_state`, `claim`,
-    /// `attempt_finished`, `stale_result` or `cancel_requested`.
+    /// `attempt_finished`, `stale_result`, `cancel_requested` or
+    /// `run_timeout` (ADR-027).
     pub kind: String,
     /// Previous state, for state changes.
     pub from_state: Option<String>,
@@ -1639,6 +1640,52 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Durably start a run's timeout (RF-003, ADR-027). Only a `running`
+    /// run with no cancel request yet gets the flag and a `run_timeout`
+    /// event; returns `false` otherwise, changing nothing.
+    pub fn request_timeout(&mut self, run_id: &str, now: UnixMillis, detail: &str) -> Result<bool> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let state = current_run_state(&tx, run_id)?;
+        if state != RunState::Running {
+            return Ok(false);
+        }
+        let requested: bool = tx.query_row(
+            "SELECT cancel_requested FROM run WHERE run_id = ?1",
+            [run_id],
+            |r| r.get::<_, i64>(0),
+        )? != 0;
+        if requested {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE run SET cancel_requested = 1 WHERE run_id = ?1",
+            [run_id],
+        )?;
+        insert_event(
+            &tx,
+            &EventInput {
+                kind: "run_timeout",
+                detail: Some(detail),
+                ..EventInput::new(run_id, &self.actor, now)
+            },
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Whether a run's timeout fired: a `run_timeout` event is recorded
+    /// (RF-003, ADR-027).
+    pub fn timed_out(&self, run_id: &str) -> Result<bool> {
+        let found: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM event WHERE run_id = ?1 AND kind = 'run_timeout')",
+            [run_id],
+            |r| r.get(0),
+        )?;
+        Ok(found)
     }
 }
 

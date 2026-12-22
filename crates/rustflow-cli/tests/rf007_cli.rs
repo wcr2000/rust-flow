@@ -122,6 +122,7 @@ const OK: &str = "version: 1\nname: hello\ntasks:\n  greet:\n    command: [sh, -
 const FAIL: &str =
     "version: 1\nname: broken_run\ntasks:\n  bad:\n    command: [sh, -c, 'exit 7']\n";
 const SLOW: &str = "version: 1\nname: slow\ntasks:\n  wait:\n    command: [sleep, '30']\n";
+const SLOW_TIMEOUT: &str = "version: 1\nname: slow_timeout\nrun_timeout_seconds: 1\ntasks:\n  wait:\n    command: [sleep, '30']\n";
 const INVALID: &str = "version: 1\nname: cyc\ntasks:\n  a:\n    command: [x]\n    depends_on: [b]\n  b:\n    command: [x]\n    depends_on: [a]\n";
 
 // ---- basics ----
@@ -287,6 +288,30 @@ fn cancel_from_another_process_stops_a_foreground_run() {
     assert!(started.elapsed() < Duration::from_secs(20));
     let s = text(&rustflow(&["status", &run_id, "--state-dir", &state]).stdout);
     assert!(s.contains("canceled"), "{s}");
+}
+
+#[test]
+fn a_run_past_its_timeout_ends_failed_and_says_timed_out() {
+    let d = TempDir::new("cli-timeout");
+    let p = d.write("timeout.yaml", SLOW_TIMEOUT);
+    let state = d.state();
+    let started = Instant::now();
+    let o = rustflow(&["run", p.to_str().unwrap(), "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "the run stopped for its timeout, not the task's own 30 s"
+    );
+    let out = text(&o.stdout);
+    let run_id = out
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("run ")
+        .to_owned();
+    assert!(out.contains("failed"), "{out}");
+    let s = text(&rustflow(&["status", &run_id, "--state-dir", &state]).stdout);
+    assert!(s.contains("failed (timed out)"), "{s}");
 }
 
 #[test]

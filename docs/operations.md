@@ -179,6 +179,11 @@ rustflow variable list
 rustflow variable delete api_endpoint
 ```
 
+- A run can have a wall-time limit (RF-003, ADR-027): `run_timeout_seconds`
+  on the pipeline makes a run that is still `running` that long after it
+  started cancel its waiting tasks and end `failed`. `rustflow status
+  RUN_ID` shows `(timed out)` and `GET /api/v1/runs/{id}` reports
+  `"cancel_reason": "timeout"`; a run in `needs_review` is not timed out.
 - Datasets can also be updated from outside RustFlow (RF-121, ADR-017): a
   system that is not a RustFlow task posts
   `POST /api/v1/datasets/events` with `{"dataset": "warehouse/orders"}`

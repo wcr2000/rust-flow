@@ -7,11 +7,15 @@ source:
   references:
     - docs/sop/RUSTFLOW_PRD.md
     - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-003-run-persistence.md
+    - docs/adr/ADR-002-sqlite-state-and-claims.md
+    - docs/adr/ADR-027-run-timeout.md
+    - https://github.com/apache/airflow/issues/79494 (metadata only: title and URL from the 2026-12-22 upstream triage; an open issue with no merged fix; no Airflow code, docs or tests consulted)
   license_evidence: []
   spdx: null
   copyright_notices: []
-method: independent_behavior
-source_exposure: none # Airflow source, docs, schema and tests were not consulted for this feature
+method: specification_based # run timeout (ADR-027) from a triage signal; the rest is independent behaviour (PRD RF-003)
+source_exposure: metadata # run timeout (ADR-027): upstream issue 79494 title and URL only, recorded as a triage signal; no Airflow source, docs, tests or body text were used
 derived_code: none
 destination_paths:
   - crates/rustflow-core/src/lib.rs
@@ -23,8 +27,20 @@ destination_paths:
   - crates/rustflow-storage/src/error.rs
   - crates/rustflow-storage/src/migrations.rs
   - crates/rustflow-storage/tests/rf003_store.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/tests/rf003_run_timeout.rs
+  - crates/rustflow-scheduler/src/tick.rs
+  - crates/rustflow-scheduler/tests/rf003_run_timeout.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf007_api.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf007_cli.rs
   - specs/RF-003-run-persistence.md
+  - specs/RF-007-cli-and-api.md
+  - docs/pipeline-reference.md
+  - docs/operations.md
   - docs/adr/ADR-002-sqlite-state-and-claims.md
+  - docs/adr/ADR-027-run-timeout.md
 dependencies:
   - name: rusqlite
     version: "0.44"
