@@ -48,6 +48,13 @@ a minor version may change the pipeline format, the API or the store.
   without `--bundle` runs only unversioned pipelines. The label is part of the
   immutable pipeline version a run was created from. No schema or storage change.
 
+- Worker registry bundle label (RF-113, ADR-021): the runner heartbeat writes
+  the `--bundle` label a worker serves into the nullable `worker.bundle`
+  column (schema migration 17 on SQLite and PostgreSQL); a refresh replaces
+  it and an empty label is stored as `null`. `GET /api/v1/workers` returns
+  `"bundle"` (a string or `null`) and `rustflow workers` prints `bundle L`
+  between the pools and `slots=` when the worker has a label.
+
 
 ## [0.1.0] - 2026-12-20
 
