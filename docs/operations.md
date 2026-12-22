@@ -195,6 +195,10 @@ rustflow token revoke ci-deploy
   `stale` when nothing was heard for more than 15 seconds (RF-113, ADR-016);
   `rustflow workers` prints the same rows from the state directory. A worker that crashes keeps its row
   and turns stale; there is no pruning yet.
+- `GET /api/v1/workers/unserved`: the pool and bundle that ready tasks in
+  open runs need and no live (non-stale) worker serves, with `ready_tasks`
+  per pool and bundle (RF-113, ADR-024). `rustflow workers` prints one
+  `warning:` line per unserved requirement after the worker lines.
 - `GET /api/v1/health/live`: the process answers.
 - `GET /api/v1/health/ready`: the store answers and its schema is the one
   this build expects. Use it as the readiness check.

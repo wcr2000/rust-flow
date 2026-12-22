@@ -63,6 +63,12 @@ a minor version may change the pipeline format, the API or the store.
   `"last_used_at"` (a time or `null`), and `rustflow variable list` prints
   `last used <time>` or `never used`.
 
+- Unserved requirements (RF-113, ADR-024): `GET /api/v1/workers/unserved`
+  (any valid token) lists the pool and bundle that ready tasks in open runs
+  need and no live (non-stale) worker serves, with `ready_tasks` counted
+  per pool and bundle; `rustflow workers` prints a `warning:` line per
+  unserved requirement after the worker lines. No schema change.
+
 ## [0.1.0] - 2026-12-20
 
 First pilot release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).

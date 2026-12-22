@@ -16,6 +16,7 @@ source:
     - docs/adr/ADR-016-worker-registry.md
     - docs/adr/ADR-020-versioned-task-bundles.md
     - docs/adr/ADR-021-worker-registry-bundle-label.md
+    - docs/adr/ADR-024-unserved-requirements.md
     - issue #25 (RustFlow P1 pilot track requirements)
   license_evidence: []
   spdx: null
@@ -27,6 +28,7 @@ destination_paths:
   - docs/adr/ADR-016-worker-registry.md
   - docs/adr/ADR-020-versioned-task-bundles.md
   - docs/adr/ADR-021-worker-registry-bundle-label.md
+  - docs/adr/ADR-024-unserved-requirements.md
   - docs/pipeline-reference.md
   - docs/operations.md
   - crates/rustflow-dag/tests/rf113_bundle.rs
@@ -48,6 +50,9 @@ destination_paths:
   - crates/rustflow-dag/src/lib.rs
   - crates/rustflow-dag/src/schema.rs
   - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-scheduler/src/unserved.rs
+  - crates/rustflow-scheduler/tests/rf113_unserved.rs
+  - crates/rustflow-core/src/workers.rs
   - crates/rustflow-scheduler/tests/rf113_pools.rs
   - crates/rustflow-cli/src/args.rs
   - crates/rustflow-cli/src/commands.rs

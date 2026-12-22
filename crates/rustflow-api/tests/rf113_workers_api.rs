@@ -5,6 +5,7 @@
 
 use rustflow_api::{ApiState, Request, Response, Token, handle};
 use rustflow_core::UnixMillis;
+use rustflow_scheduler::tick;
 use rustflow_storage::{Store, WORKER_STALE_AFTER_MS};
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
@@ -148,4 +149,81 @@ fn a_viewer_token_reads_the_registry() {
     let r = call(&s, &read);
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.body, r#"{"workers":[]}"#);
+}
+
+const POOLED: &str = "version: 1\nname: p\ntasks:\n  light:\n    command: [\"true\"]\n  heavy:\n    pool: big\n    command: [\"true\"]\n";
+const BUNDLED: &str = "version: 1\nname: q\nbundle: v1\ntasks:\n  t:\n    command: [\"true\"]\n";
+
+fn with_runs() -> ApiState {
+    let s = state();
+    let mut w = std::collections::BTreeMap::new();
+    w.insert("p".to_owned(), POOLED.to_owned());
+    w.insert("q".to_owned(), BUNDLED.to_owned());
+    s.set_workflows(w);
+    for name in ["p", "q"] {
+        let r = call(&s, &req("POST", &format!("/api/v1/workflows/{name}/runs")));
+        assert_eq!(r.status, 201, "{}", r.body);
+    }
+    s.with_store(|st| tick(st, T0).unwrap());
+    s
+}
+
+#[test]
+fn unserved_lists_ready_tasks_no_live_worker_serves() {
+    let s = state();
+    let r = call(&s, &req("GET", "/api/v1/workers/unserved"));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"unserved":[]}"#);
+
+    let s = with_runs();
+    let r = call(&s, &req("GET", "/api/v1/workers/unserved"));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        r#"{"unserved":[{"pool":"big","bundle":null,"ready_tasks":1},{"pool":"default","bundle":null,"ready_tasks":1},{"pool":"default","bundle":"v1","ready_tasks":1}]}"#
+    );
+
+    // A live worker for pool big with bundle v1 serves the big task; the
+    // default pool still waits.
+    s.with_store(|st| {
+        st.register_worker("w-big", &["big".to_owned()], Some("v1"), 4, T0)
+            .unwrap();
+    });
+    let r = call(&s, &req("GET", "/api/v1/workers/unserved"));
+    assert_eq!(
+        r.body,
+        r#"{"unserved":[{"pool":"default","bundle":null,"ready_tasks":1},{"pool":"default","bundle":"v1","ready_tasks":1}]}"#
+    );
+
+    // A worker nothing has been heard from for longer than the staleness
+    // limit serves nothing.
+    s.with_store(|st| {
+        st.register_worker(
+            "w-big",
+            &["big".to_owned()],
+            Some("v1"),
+            4,
+            UnixMillis(T0.0 - WORKER_STALE_AFTER_MS - 1),
+        )
+        .unwrap();
+    });
+    let r = call(&s, &req("GET", "/api/v1/workers/unserved"));
+    assert_eq!(
+        r.body,
+        r#"{"unserved":[{"pool":"big","bundle":null,"ready_tasks":1},{"pool":"default","bundle":null,"ready_tasks":1},{"pool":"default","bundle":"v1","ready_tasks":1}]}"#
+    );
+}
+
+#[test]
+fn the_unserved_endpoint_is_get_only_takes_no_query_and_needs_a_token() {
+    let s = state();
+    let r = call(&s, &req("POST", "/api/v1/workers/unserved"));
+    assert_eq!(r.status, 405, "{}", r.body);
+    assert_eq!(
+        call(&s, &req("GET", "/api/v1/workers/unserved?x=1")).status,
+        400
+    );
+    let mut anon = req("GET", "/api/v1/workers/unserved");
+    anon.headers.clear();
+    assert_eq!(call(&s, &anon).status, 401);
 }

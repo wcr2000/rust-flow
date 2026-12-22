@@ -318,34 +318,50 @@ fn drain(runner: &mut Runner, store: &mut Store, seconds: u32) {
 /// `workers` (RF-113, ADR-016): the standing workers registered in the
 /// store, one line each, with `bundle L` when the worker was started with
 /// `--bundle` (ADR-021) and marked `stale` when nothing has been heard from
-/// it for more than `WORKER_STALE_AFTER_MS`.
+/// it for more than `WORKER_STALE_AFTER_MS`. Then one `warning:` line per
+/// pool and bundle that ready tasks need and no live worker serves
+/// (ADR-024).
 pub(crate) fn workers(state_flag: Option<PathBuf>) -> Outcome {
     let store = open_existing_store(state_flag)?;
     let workers = store
         .workers()
         .map_err(|e| failed(format!("reading the store: {e}")))?;
+    let t = now();
     if workers.is_empty() {
         say!("no workers registered");
-        return Ok(ExitCode::SUCCESS);
+    } else {
+        for w in workers {
+            let pools = if w.pools.is_empty() {
+                "every pool".to_owned()
+            } else {
+                format!("pools {}", w.pools.join(","))
+            };
+            let bundle = match &w.bundle {
+                Some(b) => format!(" bundle {b}"),
+                None => String::new(),
+            };
+            say!(
+                "{} {pools}{bundle} slots={} started={} last_seen={}{}",
+                w.worker_id,
+                w.slots,
+                w.started_at.to_rfc3339(),
+                w.last_seen_at.to_rfc3339(),
+                if w.is_stale(t) { " stale" } else { "" }
+            );
+        }
     }
-    let t = now();
-    for w in workers {
-        let pools = if w.pools.is_empty() {
-            "every pool".to_owned()
-        } else {
-            format!("pools {}", w.pools.join(","))
-        };
-        let bundle = match &w.bundle {
+    let unserved = rustflow_scheduler::unserved_requirements(&store, t)
+        .map_err(|e| failed(format!("reading the store: {e}")))?;
+    for u in unserved {
+        let bundle = match &u.bundle {
             Some(b) => format!(" bundle {b}"),
             None => String::new(),
         };
         say!(
-            "{} {pools}{bundle} slots={} started={} last_seen={}{}",
-            w.worker_id,
-            w.slots,
-            w.started_at.to_rfc3339(),
-            w.last_seen_at.to_rfc3339(),
-            if w.is_stale(t) { " stale" } else { "" }
+            "warning: {} {} pool {}{bundle}, no live worker serves it",
+            plural(u.ready_tasks, "ready task"),
+            if u.ready_tasks == 1 { "needs" } else { "need" },
+            u.pool
         );
     }
     Ok(ExitCode::SUCCESS)
