@@ -31,6 +31,7 @@ destination_paths:
   - crates/rustflow-storage/src/migrations.rs
   - crates/rustflow-storage/src/pg_schema.rs
   - crates/rustflow-storage/tests/rf116_variables_store.rs
+  - crates/rustflow-storage/tests/rf121_dataset_events.rs
   - crates/rustflow-scheduler/src/runner.rs
   - crates/rustflow-scheduler/src/secrets.rs
   - crates/rustflow-scheduler/src/lib.rs
