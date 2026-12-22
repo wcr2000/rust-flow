@@ -1,12 +1,14 @@
-//! Named API tokens, their roles, expiry, revocation and change history
-//! (RF-105 parts 1-3). See `specs/RF-105-auth-and-roles.md`.
+//! Named API tokens, their roles, expiry, revocation, rotation and change
+//! history (RF-105 parts 1-4). See `specs/RF-105-auth-and-roles.md`.
 //!
 //! The bootstrap token (`serve --token-file` / `RUSTFLOW_API_TOKEN`) keeps
 //! working and acts as `admin`. Additional tokens live in the `api_token`
 //! table: only the SHA-256 hash of a token value is stored, each token has a
 //! role, and revoking it takes effect on the next request without a restart.
-//! Every creation and every first revocation is recorded in `token_audit`
-//! with its actor (ADR-015); the value and its hash never are.
+//! Rotating a token replaces its value and expiry under the same name.
+//! Every creation, rotation and first revocation is recorded in
+//! `token_audit` with its actor (ADR-015, ADR-026); the value and its hash
+//! never are.
 
 use rustflow_core::UnixMillis;
 
@@ -79,13 +81,15 @@ pub struct TokenRecord {
     pub revoked_at: Option<UnixMillis>,
 }
 
-/// What a token audit row records (RF-105 part 3, ADR-015).
+/// What a token audit row records (RF-105 part 3, ADR-015; part 4, ADR-026).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TokenAuditAction {
     /// A named token was created.
     Created,
     /// A named token was revoked for the first time.
     Revoked,
+    /// A named token's value and expiry were replaced under the same name.
+    Rotated,
 }
 
 impl TokenAuditAction {
@@ -94,6 +98,7 @@ impl TokenAuditAction {
         match self {
             Self::Created => "created",
             Self::Revoked => "revoked",
+            Self::Rotated => "rotated",
         }
     }
 
@@ -102,14 +107,15 @@ impl TokenAuditAction {
         match s {
             "created" => Some(Self::Created),
             "revoked" => Some(Self::Revoked),
+            "rotated" => Some(Self::Rotated),
             _ => None,
         }
     }
 }
 
-/// One recorded token-management event: a creation or the first revocation
-/// of a named token, who did it and the role and expiry it had then. The
-/// token value and its hash are never part of it.
+/// One recorded token-management event: a creation, a rotation or the
+/// first revocation of a named token, who did it and the role and expiry it
+/// had then. The token value and its hash are never part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenAuditRecord {
     /// Row ID, ascending in event order.
@@ -385,6 +391,80 @@ impl Store {
             record.revoked_at = Some(now);
         }
         tx.commit()?;
+        Ok(Some(record))
+    }
+
+    /// Rotate a token (RF-105 part 4, ADR-026): replace its value with the
+    /// hash of `value` and its expiry with `expires_at` under the same name.
+    /// The role and creation time do not change. Returns the record, or
+    /// `None` when no token has that name. A revoked token cannot be
+    /// rotated (`Conflict`); an expired one can. An expiry at or before
+    /// `now` is refused as invalid; `None` means the rotated token does not
+    /// expire. The old value stops working on the next bearer lookup.
+    pub fn rotate_token(
+        &mut self,
+        name: &str,
+        value: &str,
+        expires_at: Option<UnixMillis>,
+        now: UnixMillis,
+    ) -> Result<Option<TokenRecord>> {
+        check_name(name)?;
+        check_value(value)?;
+        if let Some(at) = expires_at
+            && at.0 <= now.0
+        {
+            return Err(StoreError::Invalid(
+                "token expiry must be in the future".to_owned(),
+            ));
+        }
+        let hash = hash_token(value);
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<TokenRecord> = tx
+            .query_row(
+                &format!("{TOKEN_SELECT} WHERE name = ?1"),
+                params![name],
+                token_from_row,
+            )
+            .optional()?;
+        let Some(mut record) = existing else {
+            return Ok(None);
+        };
+        if record.revoked_at.is_some() {
+            return Err(StoreError::Conflict(format!(
+                "token `{name}` is revoked and cannot be rotated"
+            )));
+        }
+        let value_taken: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM api_token WHERE token_hash = ?1 AND name <> ?2",
+                params![hash, name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if value_taken.is_some() {
+            return Err(StoreError::Conflict(
+                "this token value is already registered".to_owned(),
+            ));
+        }
+        tx.execute(
+            "UPDATE api_token SET token_hash = ?1, expires_at = ?2 WHERE name = ?3",
+            params![hash, expires_at.map(|at| at.0), name],
+        )?;
+        tx.execute(
+            "INSERT INTO token_audit (name, action, at, actor, role, expires_at)
+             VALUES (?1, 'rotated', ?2, ?3, ?4, ?5)",
+            params![
+                name,
+                now.0,
+                self.actor.as_str(),
+                record.role.as_str(),
+                expires_at.map(|at| at.0)
+            ],
+        )?;
+        tx.commit()?;
+        record.expires_at = expires_at;
         Ok(Some(record))
     }
 

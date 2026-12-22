@@ -39,6 +39,7 @@ destination_paths:
   - docs/adr/ADR-013-auth-roles-and-tokens.md
   - docs/adr/ADR-014-token-expiry.md
   - docs/adr/ADR-015-token-audit-trail.md
+  - docs/adr/ADR-026-token-rotation.md
   - docs/operations.md
   - README.md
   - CHANGELOG.md

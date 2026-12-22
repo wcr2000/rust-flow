@@ -379,6 +379,11 @@ fn dispatch(
                 }
             }
         }
+        ["tokens", name, "rotate"] => {
+            only(req, "POST")?;
+            no_query(query)?;
+            rotate_token(state, req, name, now)
+        }
         ["tokens", name] => {
             only(req, "DELETE")?;
             no_query(query)?;
@@ -770,6 +775,64 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
             .opt_time("expires_at", record.expires_at)
             .finish(),
     ))
+}
+
+/// Replace a token's value and expiry under the same name (RF-105 part 4,
+/// ADR-026). The body is optional: an empty body or `{}` rotated it without
+/// an expiry; otherwise it is a JSON object with only `expires_at`. Only
+/// the response carries the new value.
+fn rotate_token(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+    let body = std::str::from_utf8(&req.body)
+        .map_err(|_| ApiError::bad("the request body is not UTF-8"))?
+        .trim();
+    let expires_at = if body.is_empty() {
+        None
+    } else {
+        let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
+        let Json::Object(members) = &doc else {
+            return Err(ApiError::bad("the request body must be a JSON object"));
+        };
+        if let Some((k, _)) = members
+            .iter()
+            .find(|(k, _)| !matches!(k.as_str(), "expires_at"))
+        {
+            return Err(ApiError::bad(format!(
+                "unknown field `{k}` in the request body; expected `expires_at`"
+            )));
+        }
+        match doc.get("expires_at") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(s)) => match parse_timestamp(s) {
+                Some(ParsedTimestamp::Instant(at)) => Some(at),
+                _ => {
+                    return Err(ApiError::bad(
+                        "`expires_at` must be an RFC 3339 timestamp with a `Z` or `±HH:MM` offset",
+                    ));
+                }
+            },
+            Some(_) => {
+                return Err(ApiError::bad(
+                    "`expires_at` must be a string (an RFC 3339 timestamp) or null",
+                ));
+            }
+        }
+    };
+    let value =
+        Token::generate().map_err(|_| ApiError::new(500, "internal", "cannot generate a token"))?;
+    match state.with_store(|st| st.rotate_token(name, value.expose(), expires_at, now))? {
+        Some(record) => Ok((
+            200,
+            Obj::new()
+                .str("name", &record.name)
+                .str("role", record.role.as_str())
+                .str("token", value.expose())
+                .time("created_at", record.created_at)
+                .opt_time("expires_at", record.expires_at)
+                .time("rotated_at", now)
+                .finish(),
+        )),
+        None => Err(ApiError::not_found(format!("token `{name}`"))),
+    }
 }
 
 fn revoke_token(state: &ApiState, name: &str, now: UnixMillis) -> ApiResult {

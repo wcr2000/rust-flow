@@ -290,6 +290,14 @@ ALTER TABLE worker ADD COLUMN bundle TEXT COLLATE "C";
 ALTER TABLE variable ADD COLUMN last_used_at BIGINT;
 "#,
     },
+    PgMigration {
+        version: 19,
+        sql: r#"
+ALTER TABLE token_audit DROP CONSTRAINT token_audit_action_check;
+ALTER TABLE token_audit ADD CONSTRAINT token_audit_action_check
+    CHECK (action IN ('created', 'revoked', 'rotated'));
+"#,
+    },
 ];
 
 #[cfg(test)]

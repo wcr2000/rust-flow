@@ -478,3 +478,194 @@ fn token_audit_shows_creations_and_revocations_without_values() {
         assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
     }
 }
+
+#[test]
+fn token_rotate_prints_a_new_value_once_and_invalidates_the_old_one() {
+    let d = TempDir::new("rf105-rotate");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+    // A time after 2030-01-01 and before 2031-06-01.
+    const IN_2030: UnixMillis = UnixMillis(1_900_000_000_000);
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--expires-at",
+        "2030-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let first = text(&o.stdout).lines().nth(1).unwrap().trim().to_owned();
+    let created_at = {
+        let store = Store::open(&db).unwrap();
+        store.token("ci").unwrap().unwrap().created_at
+    };
+
+    // Rotating without an expiry prints the new value once and the role it
+    // keeps; the old expiry does not carry over.
+    let o = rustflow(&["token", "rotate", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(lines[0], "token ci rotated (role operator)");
+    let second = lines[1].trim().to_owned();
+    assert_eq!(second.len(), 64, "{out}");
+    assert_ne!(second, first);
+    assert!(!out.contains(&first), "{out}");
+
+    // Rotating with an expiry shows it and keeps name, role and creation time.
+    let o = rustflow(&[
+        "token",
+        "rotate",
+        "ci",
+        "--expires-at",
+        "2031-06-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(
+        lines[0], "token ci rotated (role operator, expires 2031-06-01T00:00:00.000Z)",
+        "{out}"
+    );
+    let third = lines[1].trim().to_owned();
+    assert_ne!(third, second);
+
+    {
+        let store = Store::open(&db).unwrap();
+        let record = store.token("ci").unwrap().unwrap();
+        assert_eq!(record.name, "ci");
+        assert_eq!(record.role, Role::Operator);
+        assert_eq!(record.created_at, created_at);
+        assert_eq!(record.revoked_at, None);
+        assert_eq!(
+            record.expires_at,
+            Some(UnixMillis(1_935_825_600_000)),
+            "2031-06-01T00:00:00Z"
+        );
+        assert!(store.token_for_bearer(&first, IN_2030).unwrap().is_none());
+        assert!(store.token_for_bearer(&second, IN_2030).unwrap().is_none());
+        assert_eq!(
+            store
+                .token_for_bearer(&third, IN_2030)
+                .unwrap()
+                .unwrap()
+                .role,
+            Role::Operator
+        );
+        assert_eq!(store.tokens().unwrap().len(), 1);
+        assert_eq!(
+            store
+                .token_for_bearer(&third, UnixMillis(1_935_825_600_000))
+                .unwrap(),
+            None
+        );
+    }
+
+    // The list keeps the single record and never shows a value; the audit
+    // trail records both rotations without any value.
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(listed.contains("name=ci"), "{listed}");
+    for value in [&first, &second, &third] {
+        assert!(!listed.contains(value), "{listed}");
+    }
+    let o = rustflow(&["token", "audit", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let audited = text(&o.stdout);
+    let lines: Vec<&str> = audited.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 3, "{audited}");
+    assert!(
+        lines[0].contains(" created ci role=operator by=cli "),
+        "{audited}"
+    );
+    assert_eq!(
+        lines[1]
+            .matches(" rotated ci role=operator by=cli expires=no")
+            .count(),
+        1,
+        "{audited}"
+    );
+    assert!(
+        lines[2].contains(" rotated ci role=operator by=cli expires=2031-06-01T00:00:00.000Z"),
+        "{audited}"
+    );
+    for value in [&first, &second, &third] {
+        assert!(!audited.contains(value), "{audited}");
+        assert!(!audited.contains(&hash_token(value)), "{audited}");
+    }
+
+    // Unknown names and a past expiry fail (exit 1) and change nothing.
+    let o = rustflow(&["token", "rotate", "nope", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("not found"), "{}", text(&o.stderr));
+    let o = rustflow(&[
+        "token",
+        "rotate",
+        "ci",
+        "--expires-at",
+        "2020-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("must be in the future"),
+        "{}",
+        text(&o.stderr)
+    );
+    {
+        let store = Store::open(&db).unwrap();
+        assert_eq!(
+            store
+                .token_for_bearer(&third, IN_2030)
+                .unwrap()
+                .unwrap()
+                .name,
+            "ci",
+            "a refused rotation leaves the last value in place"
+        );
+        assert_eq!(store.token_audit(Some("ci"), 10).unwrap().len(), 3);
+    }
+
+    // Revocation is terminal: rotating a revoked token fails (exit 1) and
+    // records nothing beyond the revocation itself.
+    let o = rustflow(&["token", "revoke", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let o = rustflow(&["token", "rotate", "ci", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("revoked"), "{}", text(&o.stderr));
+    {
+        let store = Store::open(&db).unwrap();
+        assert!(store.token_for_bearer(&third, IN_2030).unwrap().is_none());
+        assert_eq!(store.token_audit(Some("ci"), 10).unwrap().len(), 4);
+    }
+
+    // A missing name or a malformed expiry is a usage error (exit 2).
+    for args in [
+        vec!["token", "rotate"],
+        vec!["token", "rotate", "ci", "--expires-at", "2030-01-01"],
+        vec!["token", "rotate", "ci", "--expires-at", "tomorrow"],
+        vec!["token", "list", "--expires-at", "2030-01-01T00:00:00Z"],
+        vec![
+            "token",
+            "revoke",
+            "ci",
+            "--expires-at",
+            "2030-01-01T00:00:00Z",
+        ],
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+    }
+}

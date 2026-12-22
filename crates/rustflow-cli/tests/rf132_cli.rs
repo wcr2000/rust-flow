@@ -136,11 +136,26 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-116 part 4's variable last-used
-        // column): drop the column and the version row.
+        // Undo the newest migration (RF-105 part 4's `rotated` audit
+        // action): rebuild token_audit with the older two-action check and
+        // drop the version row.
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "ALTER TABLE variable DROP COLUMN last_used_at;
+            "CREATE TABLE token_audit_old (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL,
+                 action TEXT NOT NULL CHECK (action IN ('created', 'revoked')),
+                 at INTEGER NOT NULL,
+                 actor TEXT NOT NULL,
+                 role TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+                 expires_at INTEGER
+             );
+             INSERT INTO token_audit_old (id, name, action, at, actor, role, expires_at)
+                 SELECT id, name, action, at, actor, role, expires_at
+                 FROM token_audit ORDER BY id;
+             DROP TABLE token_audit;
+             ALTER TABLE token_audit_old RENAME TO token_audit;
+             CREATE INDEX token_audit_by_name ON token_audit (name, id);
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

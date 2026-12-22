@@ -475,10 +475,36 @@ ALTER TABLE variable ADD COLUMN last_used_at INTEGER;
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 19,
+        name: "token audit rotation action",
+        sql: r#"
+-- RF-105 part 4 (ADR-026): a rotation is recorded in token_audit as
+-- `rotated`. SQLite cannot change a CHECK constraint in place, so rebuild
+-- the table keeping every row and its id; the fact it was a rebuild also
+-- lets this run again on a database already in the new shape.
+CREATE TABLE token_audit_new (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    action     TEXT NOT NULL CHECK (action IN ('created', 'revoked', 'rotated')),
+    at         INTEGER NOT NULL,
+    actor      TEXT NOT NULL,
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+    expires_at INTEGER
+);
+INSERT INTO token_audit_new (id, name, action, at, actor, role, expires_at)
+    SELECT id, name, action, at, actor, role, expires_at
+    FROM token_audit ORDER BY id;
+DROP TABLE token_audit;
+ALTER TABLE token_audit_new RENAME TO token_audit;
+CREATE INDEX token_audit_by_name ON token_audit (name, id);
+"#,
+        rebuilds_tables: true,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 18;
+pub const LATEST_SCHEMA_VERSION: u32 = 19;
 
 #[cfg(test)]
 mod tests {

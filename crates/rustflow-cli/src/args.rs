@@ -196,8 +196,8 @@ pub enum DatasetAction {
     },
 }
 
-/// What `rustflow token` does (RF-105 parts 1-3): list, create, revoke
-/// or read the audit trail.
+/// What `rustflow token` does (RF-105 parts 1-4): list, create, rotate,
+/// revoke or read the audit trail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenAction {
     /// `token list`: print every named token without its value or hash.
@@ -210,6 +210,14 @@ pub enum TokenAction {
         /// What the token may do.
         role: Role,
         /// When the token stops authenticating; `None` means never.
+        expires_at: Option<UnixMillis>,
+    },
+    /// `token rotate NAME [--expires-at TIMESTAMP]`: replace the value and
+    /// expiry of a named token and print the new value once.
+    Rotate {
+        /// Token name.
+        name: String,
+        /// When the rotated token stops authenticating; `None` means never.
         expires_at: Option<UnixMillis>,
     },
     /// `token revoke NAME`: stop a token from authenticating.
@@ -336,8 +344,8 @@ Usage:
   rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
   rustflow dataset update NAME [--state-dir DIR]
   rustflow token list|create NAME --role admin|operator|viewer
-                  [--expires-at TIMESTAMP]|revoke NAME|audit [NAME] [--limit N]
-                  [--state-dir DIR]
+                  [--expires-at TIMESTAMP]|rotate NAME [--expires-at TIMESTAMP]
+                  |revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
 
@@ -363,8 +371,8 @@ Commands:
             {variable: NAME} when a task starts
   dataset   record that a dataset was updated from outside RustFlow, for
             pipelines with a dataset trigger (RF-121)
-  token     list, create, revoke or audit named API tokens and their roles
-            (the value is printed once at creation)
+  token     list, create, rotate, revoke or audit named API tokens and
+            their roles (the value is printed once at creation or rotation)
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -476,6 +484,22 @@ fn at_most_one(p: &Parsed, what: &str) -> Result<Option<String>, UsageError> {
 
 fn exactly_one(p: &Parsed, cmd: &str, what: &str) -> Result<String, UsageError> {
     at_most_one(p, what)?.ok_or_else(|| usage(format!("{cmd} needs {what}")))
+}
+
+/// `token create|rotate --expires-at TIMESTAMP`, when given: an RFC 3339
+/// timestamp with an explicit offset (RF-105 part 2).
+fn parse_expires_at(p: &Parsed) -> Result<Option<UnixMillis>, UsageError> {
+    match p.value("--expires-at") {
+        None => Ok(None),
+        Some(text) => match parse_timestamp(text) {
+            Some(ParsedTimestamp::Instant(at)) => Ok(Some(at)),
+            _ => Err(usage(format!(
+                "--expires-at must be an RFC 3339 timestamp with a Z or \
+                 +HH:MM offset, not `{}`",
+                text.escape_default()
+            ))),
+        },
+    }
 }
 
 fn parallel(p: &Parsed) -> Result<Option<usize>, UsageError> {
@@ -1022,6 +1046,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         .ok_or_else(|| usage("--limit must be an integer from 1 to 1000"))?,
                 ),
             };
+            let expires_at = parse_expires_at(&p)?;
             let action = match words.as_slice() {
                 ["list"] => TokenAction::List,
                 ["create", name] => {
@@ -1034,25 +1059,16 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                             role.escape_default()
                         ))
                     })?;
-                    let expires_at = match p.value("--expires-at") {
-                        None => None,
-                        Some(text) => match parse_timestamp(text) {
-                            Some(ParsedTimestamp::Instant(at)) => Some(at),
-                            _ => {
-                                return Err(usage(format!(
-                                    "--expires-at must be an RFC 3339 timestamp with a Z or \
-                                     +HH:MM offset, not `{}`",
-                                    text.escape_default()
-                                )));
-                            }
-                        },
-                    };
                     TokenAction::Create {
                         name: (*name).to_owned(),
                         role,
                         expires_at,
                     }
                 }
+                ["rotate", name] => TokenAction::Rotate {
+                    name: (*name).to_owned(),
+                    expires_at,
+                },
                 ["revoke", name] => TokenAction::Revoke {
                     name: (*name).to_owned(),
                 },
@@ -1062,24 +1078,36 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                     limit,
                 },
                 ["create", ..] => return Err(usage("token create needs NAME")),
+                ["rotate", ..] => return Err(usage("token rotate needs NAME")),
                 ["revoke", ..] => return Err(usage("token revoke needs NAME")),
                 ["list", ..] => return Err(usage("token list takes no other arguments")),
                 ["audit", ..] => return Err(usage("token audit takes at most one NAME")),
                 [other, ..] => {
                     return Err(usage(format!(
-                        "token needs list, create NAME --role ROLE, revoke NAME or audit [NAME], \
-                         not `{}`",
+                        "token needs list, create NAME --role ROLE, rotate NAME, revoke NAME or \
+                         audit [NAME], not `{}`",
                         other.escape_default()
                     )));
                 }
                 _ => {
                     return Err(usage(
-                        "token needs list, create NAME --role ROLE, revoke NAME or audit [NAME]",
+                        "token needs list, create NAME --role ROLE, rotate NAME, revoke NAME or \
+                         audit [NAME]",
                     ));
                 }
             };
             if limit.is_some() && !matches!(action, TokenAction::Audit { .. }) {
                 return Err(usage("--limit is only valid for token audit"));
+            }
+            if expires_at.is_some()
+                && !matches!(
+                    action,
+                    TokenAction::Create { .. } | TokenAction::Rotate { .. }
+                )
+            {
+                return Err(usage(
+                    "--expires-at is only valid for token create and token rotate",
+                ));
             }
             Ok(Command::Token {
                 action,

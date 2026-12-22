@@ -664,3 +664,233 @@ fn admin_reads_the_token_audit_trail_and_other_roles_cannot() {
     let r = call(&s, &req_with("GET", "/api/v1/audit/other", Some(BOOT), ""));
     assert_eq!(r.status, 404, "{}", r.body);
 }
+
+#[test]
+fn admin_rotates_a_token_and_the_old_value_stops_working() {
+    let s = state();
+    let old = create_token(&s, BOOT, "ci", "operator");
+    let expires = UnixMillis(T0.0 + 3_600_000);
+    let body = format!(r#"{{"expires_at":"{}"}}"#, expires.to_rfc3339());
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/tokens/ci/rotate", Some(BOOT), &body),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let new = json_field(&r.body, "token");
+    assert_ne!(new, old);
+    assert_eq!(new.len(), 64);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci","role":"operator","token":"{new}","created_at":"{}","expires_at":"{}","rotated_at":"{}"}}"#,
+            T0.to_rfc3339(),
+            expires.to_rfc3339(),
+            T0.to_rfc3339()
+        )
+    );
+
+    // The old value is unauthorized on the next request; the new one works
+    // with the same role.
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&old), ""));
+    assert_eq!(r.status, 401, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&new), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Still one record, same name, role and creation time, new expiry; the
+    // list never carries a value.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"tokens":[{{"name":"ci","role":"operator","created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
+            T0.to_rfc3339(),
+            expires.to_rfc3339()
+        )
+    );
+    assert!(
+        !r.body.contains(&new) && !r.body.contains(&old),
+        "{}",
+        r.body
+    );
+
+    // The audit trail records the rotation with the role and the new expiry.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/audit/tokens?name=ci", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""action":"created""#), "{}", r.body);
+    assert!(r.body.contains(r#""action":"rotated""#), "{}", r.body);
+    assert!(
+        r.body
+            .contains(&format!(r#""expires_at":"{}""#, expires.to_rfc3339())),
+        "{}",
+        r.body
+    );
+    assert!(
+        !r.body.contains(&new) && !r.body.contains(&old),
+        "{}",
+        r.body
+    );
+
+    // An empty body rotates without an expiry: the old expiry does not carry over.
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/tokens/ci/rotate", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let newest = json_field(&r.body, "token");
+    assert_ne!(newest, new);
+    assert!(r.body.contains(r#""expires_at":null"#), "{}", r.body);
+    assert!(
+        r.body
+            .contains(&format!(r#""created_at":"{}""#, T0.to_rfc3339())),
+        "{}",
+        r.body
+    );
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&new), ""));
+    assert_eq!(r.status, 401, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&newest), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // `{}` and a null expiry mean the same as an empty body.
+    for body in ["{}", r#"{"expires_at":null}"#] {
+        let r = call(
+            &s,
+            &req_with("POST", "/api/v1/tokens/ci/rotate", Some(BOOT), body),
+        );
+        assert_eq!(r.status, 200, "{body}: {}", r.body);
+        assert!(
+            r.body.contains(r#""expires_at":null"#),
+            "{body}: {}",
+            r.body
+        );
+    }
+}
+
+#[test]
+fn rotation_is_validated_and_refused_for_revoked_unknown_and_low_roles() {
+    let s = state();
+    let viewer = create_token(&s, BOOT, "viewer-one", "viewer");
+    let operator = create_token(&s, BOOT, "operator-one", "operator");
+    let _ = create_token(&s, BOOT, "revoked-one", "viewer");
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/revoked-one", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Only an admin rotates.
+    for token in [&viewer, &operator] {
+        let r = call(
+            &s,
+            &req_with(
+                "POST",
+                "/api/v1/tokens/operator-one/rotate",
+                Some(token),
+                "",
+            ),
+        );
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains(r#""code":"forbidden""#), "{}", r.body);
+    }
+
+    // Unknown name: not found.
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/tokens/missing/rotate", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(r.body.contains(r#""code":"not_found""#), "{}", r.body);
+
+    // Revoked is terminal: conflict, and the audit trail gains nothing.
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/tokens/revoked-one/rotate", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains(r#""code":"conflict""#), "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            "/api/v1/audit/tokens?name=revoked-one",
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert!(!r.body.contains(r#""action":"rotated""#), "{}", r.body);
+
+    // Bad bodies and bad expiries are refused and change nothing.
+    for body in [
+        "not json",
+        "[]",
+        r#"{"extra":true}"#,
+        r#"{"expires_at":1893456000000}"#,
+        r#"{"expires_at":"tomorrow"}"#,
+        r#"{"expires_at":"2030-01-01"}"#,
+    ] {
+        let r = call(
+            &s,
+            &req_with(
+                "POST",
+                "/api/v1/tokens/operator-one/rotate",
+                Some(BOOT),
+                body,
+            ),
+        );
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"invalid_request""#),
+            "{body}: {}",
+            r.body
+        );
+    }
+    let past = format!(r#"{{"expires_at":"{}"}}"#, T0.to_rfc3339());
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/tokens/operator-one/rotate",
+            Some(BOOT),
+            &past,
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+
+    // The operator token still works and no rotation was recorded for it.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/variables", Some(&operator), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            "/api/v1/audit/tokens?name=operator-one",
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert!(r.body.contains(r#""action":"created""#), "{}", r.body);
+    assert!(!r.body.contains(r#""action":"rotated""#), "{}", r.body);
+
+    // Wrong method and query parameters are refused.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/tokens/operator-one/rotate", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 405, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/tokens/operator-one/rotate?force=1",
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+}
