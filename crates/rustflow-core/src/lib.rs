@@ -6,6 +6,7 @@ mod id;
 pub mod json;
 mod state;
 mod time;
+mod workers;
 
 pub use id::{new_run_id, random_hex};
 pub use json::{Json, JsonError};
@@ -33,3 +34,4 @@ pub use time::{
     Clock, ManualClock, ParsedTimestamp, SystemClock, UnixMillis, civil_from_days, days_from_civil,
     parse_timestamp,
 };
+pub use workers::{LiveWorker, UnservedRequirement, unserved_requirements, worker_serves};

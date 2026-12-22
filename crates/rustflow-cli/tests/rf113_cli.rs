@@ -12,6 +12,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rustflow_cli::{Command as Parsed, Execution, parse_invocation};
+use rustflow_core::{Clock, SystemClock};
+use rustflow_scheduler::{ParamInput, create_manual_run_with_params, tick};
+use rustflow_storage::Store;
 
 const BIN: &str = env!("CARGO_BIN_EXE_rustflow");
 const TOKEN: &str = "0123456789abcdef0123456789abcdef-rf113";
@@ -565,4 +568,23 @@ fn workers_lists_a_running_worker_until_it_stops() {
         .output()
         .unwrap();
     assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+}
+
+#[test]
+fn workers_warns_about_ready_tasks_no_live_worker_serves() {
+    let d = TempDir::new("rf113-unserved");
+    let pipeline = "version: 1\nname: p\ntasks:\n  light:\n    command: [\"true\"]\n  heavy:\n    pool: big\n    command: [\"true\"]\n";
+    std::fs::create_dir_all(d.path("state")).unwrap();
+    {
+        let mut store = Store::open(d.path("state").join("rustflow.db")).unwrap();
+        let t = SystemClock.now();
+        create_manual_run_with_params(&mut store, pipeline, None, ParamInput::None, t).unwrap();
+        tick(&mut store, t).unwrap();
+    }
+    let (code, out, err) = workers_cmd(&d);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        out.trim(),
+        "no workers registered\nwarning: 1 ready task needs pool big, no live worker serves it\nwarning: 1 ready task needs pool default, no live worker serves it"
+    );
 }

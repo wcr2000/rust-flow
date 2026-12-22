@@ -8,7 +8,7 @@ use rustflow_dag::{PipelineSpec, load_pipeline};
 use rustflow_scheduler::{
     BackfillReport, BackfillRequest, MAX_BACKFILL_RUNS, ParamInput, Resolution, ResumeOutcome,
     SchedulerError, backfill_schedule, create_manual_run_with_params, pause_dataset_trigger,
-    pause_schedule, resolve_task, resume_dataset_trigger, resume_schedule,
+    pause_schedule, resolve_task, resume_dataset_trigger, resume_schedule, unserved_requirements,
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, Role, RunRecord, Store,
@@ -351,6 +351,11 @@ fn dispatch(
             only(req, "POST")?;
             no_query(query)?;
             record_dataset_event(state, req, now)
+        }
+        ["workers", "unserved"] => {
+            only(req, "GET")?;
+            no_query(query)?;
+            unserved_workers(state, now)
         }
         ["workers"] => {
             only(req, "GET")?;
@@ -809,6 +814,24 @@ fn list_workers(state: &ApiState, now: UnixMillis) -> ApiResult {
     let workers = state.with_store(|st| st.workers())?;
     let items = workers.iter().map(|w| worker_json(w, now));
     Ok((200, Obj::new().raw("workers", &array(items)).finish()))
+}
+
+/// Ready tasks no live worker serves (RF-113, ADR-024): the pool and bundle
+/// each group needs and how many ready tasks wait on it, ordered by pool and
+/// then bundle with no bundle first.
+fn unserved_workers(state: &ApiState, now: UnixMillis) -> ApiResult {
+    let unserved = state.with_store(|st| unserved_requirements(st, now))?;
+    let items = unserved.iter().map(|u| {
+        Obj::new()
+            .str("pool", &u.pool)
+            .opt_str("bundle", u.bundle.as_deref())
+            .int(
+                "ready_tasks",
+                i64::try_from(u.ready_tasks).unwrap_or(i64::MAX),
+            )
+            .finish()
+    });
+    Ok((200, Obj::new().raw("unserved", &array(items)).finish()))
 }
 
 fn worker_json(w: &WorkerRecord, now: UnixMillis) -> String {

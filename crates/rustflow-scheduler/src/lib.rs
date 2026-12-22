@@ -23,6 +23,7 @@ pub mod schedule;
 mod secrets;
 mod tick;
 pub mod tz;
+mod unserved;
 
 pub use backfill::{
     BackfillReport, BackfillRequest, BackfillRun, MAX_BACKFILL_RUNS, MAX_BACKFILL_TRUNCATED,
@@ -60,3 +61,4 @@ pub use tick::{
     RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result,
     record_result_with_output, tick, tick_scoped,
 };
+pub use unserved::unserved_requirements;

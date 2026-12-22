@@ -4,7 +4,8 @@ Status: implemented (on several hosts with the PostgreSQL store, RF-101);
 the worker registry ships per `docs/adr/ADR-016-worker-registry.md`;
 versioned task bundles and the registry's bundle label ship per
 `docs/adr/ADR-020-versioned-task-bundles.md` and
-`docs/adr/ADR-021-worker-registry-bundle-label.md`.
+`docs/adr/ADR-021-worker-registry-bundle-label.md`; unserved requirements
+are reported per `docs/adr/ADR-024-unserved-requirements.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #25); no Airflow code was consulted.
 Builds on: RF-003 (claims, fences, leases), RF-004 (executor), RF-005
@@ -193,6 +194,49 @@ worker that crashes leaves its row behind and it reads `stale` after 15
 seconds; the row is removed only when that worker stops normally. Stale
 rows are not pruned.
 
+## Unserved requirements
+
+A task stays `ready` while no live worker serves both its pool and its
+bundle (ADR-020). To show that case without joining the registry and the
+ready tasks by hand, RustFlow compares the requirements of ready tasks in
+open runs with the live workers in the registry (ADR-024):
+
+- a worker is live when its row is not `stale` at the time of the read; a
+  stale row serves nothing;
+- a worker with no pools serves every pool, and a worker with a bundle
+  label still serves pipelines that name no bundle (ADR-020);
+- a task whose pool and bundle no live worker serves is *unserved*; ready
+  tasks with the same pool and bundle are counted together, and a mapped
+  copy (`task[0]`) needs what its base task needs.
+
+`GET /api/v1/workers/unserved` (any valid token; `GET` only, no query
+parameters) lists the unserved requirements, ordered by pool and then
+bundle with no bundle first:
+
+| Key (API) | Type | Meaning |
+|---|---|---|
+| `pool` | string | the pool the tasks need |
+| `bundle` | string or null | the bundle label their pipeline names, or null |
+| `ready_tasks` | number | how many ready tasks wait on it |
+
+```json
+{"unserved":[{"pool":"big","bundle":null,"ready_tasks":1},{"pool":"default","bundle":"v1","ready_tasks":2}]}
+```
+
+`rustflow workers` prints one `warning:` line per unserved requirement
+after the worker lines, or after `no workers registered` when the registry
+is empty:
+
+```
+no workers registered
+warning: 1 ready task needs pool big, no live worker serves it
+warning: 2 ready tasks need pool default bundle v1, no live worker serves it
+```
+
+The answer is a read of the moment, like the registry itself. `rustflow
+run` runs a pipeline in place and never registers, so tasks it is running
+can appear here while no standing worker exists.
+
 ## Native Rust tasks
 
 A task is any executable. The `rustflow-task` crate saves boilerplate for
@@ -214,8 +258,8 @@ for a native binary, and would give up crash and memory isolation.
 | worker stopped with enough drain time | running tasks finish and are recorded; nothing is stopped |
 | worker stopped, drain too short | remaining tasks are stopped: retried if `idempotent`, else `needs_review` |
 | worker crashes | leases expire; `serve` recovers them as above |
-| no worker serves a pool | its tasks stay `ready` |
-| no runner serves a task's bundle | its tasks stay `ready` |
+| no worker serves a pool | its tasks stay `ready`; `rustflow workers` and `GET /api/v1/workers/unserved` report them as unserved (ADR-024) |
+| no runner serves a task's bundle | its tasks stay `ready`; reported as unserved like an unserved pool (ADR-024) |
 | `serve` stopped while workers run | workers finish what they started; nothing new becomes `ready` until `serve` is back |
 | worker crashes, is killed or loses the store | its row stays and reads `stale` after 15 seconds; its leases expire and `serve` recovers them as above |
 | worker stops normally | shutdown removes its row; the registry no longer lists it |
