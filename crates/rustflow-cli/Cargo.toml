@@ -23,6 +23,7 @@ rustflow-dag.workspace = true
 rustflow-executor.workspace = true
 rustflow-scheduler.workspace = true
 rustflow-storage.workspace = true
+rustflow-observability.workspace = true
 nix.workspace = true
 
 [dev-dependencies]

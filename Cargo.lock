@@ -147,6 +147,7 @@ dependencies = [
  "rustflow-core",
  "rustflow-dag",
  "rustflow-executor",
+ "rustflow-observability",
  "rustflow-pg",
  "rustflow-scheduler",
  "rustflow-storage",

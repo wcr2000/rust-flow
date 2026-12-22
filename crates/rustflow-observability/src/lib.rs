@@ -4,6 +4,9 @@
 //! `docs/adr/ADR-005-log-retention-and-redaction.md`. Output is redacted line
 //! by line before it is stored: [`Redactor`] holds the rules and redacts one
 //! line, [`LineRedactor`] buffers one stream until its lines end.
+//! [`sink`] carries the processes' own log lines to a UDP collector (RF-106).
+
+pub mod sink;
 
 use std::sync::Arc;
 

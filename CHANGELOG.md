@@ -69,6 +69,14 @@ a minor version may change the pipeline format, the API or the store.
   per pool and bundle; `rustflow workers` prints a `warning:` line per
   unserved requirement after the worker lines. No schema change.
 
+- Log sink (RF-106, ADR-025): with `RUSTFLOW_LOG_SINK=udp://HOST:PORT`
+  set, `serve` and `worker` also send every line they print as one syslog
+  (RFC 5424) UDP datagram — warning severity for a line that reports a
+  problem, informational otherwise, with the printed text as the message.
+  A bad value is a usage error at startup; a sink that is down drops
+  datagrams without affecting the command. No schema change and no new
+  dependency.
+
 ## [0.1.0] - 2026-12-20
 
 First pilot release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
