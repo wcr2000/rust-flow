@@ -547,7 +547,7 @@ fn token_rotate_prints_a_new_value_once_and_invalidates_the_old_one() {
         assert_eq!(record.revoked_at, None);
         assert_eq!(
             record.expires_at,
-            Some(UnixMillis(1_935_825_600_000)),
+            Some(UnixMillis(1_938_038_400_000)),
             "2031-06-01T00:00:00Z"
         );
         assert!(store.token_for_bearer(&first, IN_2030).unwrap().is_none());
@@ -563,7 +563,7 @@ fn token_rotate_prints_a_new_value_once_and_invalidates_the_old_one() {
         assert_eq!(store.tokens().unwrap().len(), 1);
         assert_eq!(
             store
-                .token_for_bearer(&third, UnixMillis(1_935_825_600_000))
+                .token_for_bearer(&third, UnixMillis(1_938_038_400_000))
                 .unwrap(),
             None
         );
