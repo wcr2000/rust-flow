@@ -574,7 +574,7 @@ fn token_rotate_prints_a_new_value_once_and_invalidates_the_old_one() {
     let o = rustflow(&["token", "list", "--state-dir", &state]);
     assert!(o.status.success(), "{}", text(&o.stderr));
     let listed = text(&o.stdout);
-    assert!(listed.contains("name=ci"), "{listed}");
+    assert!(listed.contains("ci role=operator created="), "{listed}");
     for value in [&first, &second, &third] {
         assert!(!listed.contains(value), "{listed}");
     }
