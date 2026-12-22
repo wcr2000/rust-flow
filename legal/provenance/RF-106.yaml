@@ -1,0 +1,41 @@
+id: RF-106
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-106-log-sink.md
+    - specs/RF-131-metrics-and-logs.md
+    - specs/RF-008-logs-and-dashboard.md
+    - docs/adr/ADR-005-log-retention-and-redaction.md
+    - docs/adr/ADR-025-log-sink.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (PRD RF-106, architecture log-sink note)
+derived_code: none
+destination_paths:
+  - docs/adr/ADR-025-log-sink.md
+  - specs/RF-106-log-sink.md
+  - docs/operations.md
+  - CHANGELOG.md
+  - crates/rustflow-observability/src/lib.rs
+  - crates/rustflow-observability/src/sink.rs
+  - crates/rustflow-observability/tests/rf106_log_sink.rs
+  - crates/rustflow-cli/Cargo.toml
+  - crates/rustflow-cli/src/log.rs
+  - crates/rustflow-cli/tests/rf106_cli.rs
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

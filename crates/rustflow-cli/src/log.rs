@@ -1,28 +1,39 @@
 //! Output of the long-running commands (`serve`, `worker`): plain lines by
 //! default, or one JSON object per line with `RUSTFLOW_LOG_FORMAT=json`
-//! (RF-131). See `specs/RF-131-metrics-and-logs.md`.
+//! (RF-131), and a copy of every line sent to a UDP collector with
+//! `RUSTFLOW_LOG_SINK=udp://HOST:PORT` (RF-106, ADR-025). See
+//! `specs/RF-131-metrics-and-logs.md` and `specs/RF-106-log-sink.md`.
 
 use std::io::Write;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustflow_core::{Clock, SystemClock};
+use rustflow_observability::sink::LogSink;
 
 static JSON: AtomicBool = AtomicBool::new(false);
+static SINK: OnceLock<LogSink> = OnceLock::new();
 
-/// Switch to JSON lines if `RUSTFLOW_LOG_FORMAT` says so. Called by `serve`
-/// and `worker` only, so other commands always print plain output.
+/// Switch to JSON lines if `RUSTFLOW_LOG_FORMAT` says so, and open the log
+/// sink if `RUSTFLOW_LOG_SINK` is set. Called by `serve` and `worker` only,
+/// so other commands always print plain output and ship nothing.
 pub(crate) fn configure() -> Result<(), String> {
     match std::env::var("RUSTFLOW_LOG_FORMAT").as_deref() {
-        Err(_) | Ok("" | "text") => Ok(()),
-        Ok("json") => {
-            JSON.store(true, Ordering::SeqCst);
-            Ok(())
+        Err(_) | Ok("" | "text") => {}
+        Ok("json") => JSON.store(true, Ordering::SeqCst),
+        Ok(other) => {
+            return Err(format!(
+                "RUSTFLOW_LOG_FORMAT must be `text` or `json`, not `{}`",
+                other.escape_default()
+            ));
         }
-        Ok(other) => Err(format!(
-            "RUSTFLOW_LOG_FORMAT must be `text` or `json`, not `{}`",
-            other.escape_default()
-        )),
     }
+    let spec = std::env::var("RUSTFLOW_LOG_SINK").unwrap_or_default();
+    if !spec.is_empty() {
+        let sink = LogSink::open(&spec)?;
+        let _ = SINK.set(sink);
+    }
+    Ok(())
 }
 
 /// Words that mark a stderr line as a problem (`warn`); other stderr lines
@@ -50,18 +61,22 @@ fn level(to_stderr: bool, message: &str) -> &'static str {
 
 /// One line: stdout for progress, stderr for notices and problems. In JSON
 /// mode `level` is `warn` for a line that reports a problem, else `info`.
+/// With a sink open, the same text is also sent to it as a syslog message.
 pub(crate) fn line(to_stderr: bool, message: &str) {
+    let ts = SystemClock.now().to_rfc3339();
+    let lvl = level(to_stderr, message);
     let text = if JSON.load(Ordering::SeqCst) {
         format!(
-            "{{\"ts\":\"{}\",\"level\":\"{}\",\"pid\":{},\"msg\":{}}}",
-            SystemClock.now().to_rfc3339(),
-            level(to_stderr, message),
+            "{{\"ts\":\"{ts}\",\"level\":\"{lvl}\",\"pid\":{},\"msg\":{}}}",
             std::process::id(),
             json_string(message)
         )
     } else {
         message.to_owned()
     };
+    if let Some(sink) = SINK.get() {
+        let _ = sink.line(lvl == "warn", &ts, std::process::id(), &text);
+    }
     if to_stderr {
         let mut e = std::io::stderr().lock();
         let _ = writeln!(e, "{text}");

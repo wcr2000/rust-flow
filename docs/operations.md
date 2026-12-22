@@ -225,6 +225,15 @@ with the keys `ts`, `level`, `pid` and `msg`, for a log collector. What tasks pr
 not in these logs; it is stored per attempt and read with
 `rustflow logs RUN_ID`, the API or the dashboard.
 
+To ship those lines to a collector, set `RUSTFLOW_LOG_SINK=udp://HOST:PORT`:
+every line `serve` or `worker` prints is also sent as one syslog (RFC 5424)
+UDP datagram, severity `warning` for a line that reports a problem and
+`informational` otherwise, with the printed text as the message. A bad value
+stops the command at startup with a usage error; sending is best effort —
+a sink that is down drops datagrams and never slows the command. Task output
+is not sent. Details: `specs/RF-106-log-sink.md` and
+`docs/adr/ADR-025-log-sink.md`.
+
 ## Upgrades
 
 `serve`, `worker` and `run` upgrade the store's schema when they open it.
