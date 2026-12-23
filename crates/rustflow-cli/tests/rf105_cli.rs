@@ -669,3 +669,156 @@ fn token_rotate_prints_a_new_value_once_and_invalidates_the_old_one() {
         assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
     }
 }
+
+#[test]
+fn token_role_changes_a_role_in_place_and_records_it() {
+    let d = TempDir::new("rf105-role");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+    // A time before the 2030-01-01 expiry the token is created with.
+    const BEFORE_2030: UnixMillis = UnixMillis(1_800_000_000_000);
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--expires-at",
+        "2030-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let value = text(&o.stdout).lines().nth(1).unwrap().trim().to_owned();
+    let created_at = {
+        let store = Store::open(&db).unwrap();
+        store.token("ci").unwrap().unwrap().created_at
+    };
+
+    // The role changes; the same value now carries the new role and the
+    // record keeps its name, expiry and creation time.
+    let o = rustflow(&[
+        "token",
+        "role",
+        "ci",
+        "--role",
+        "admin",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout).trim(), "token ci role set to admin");
+    {
+        let store = Store::open(&db).unwrap();
+        let record = store.token("ci").unwrap().unwrap();
+        assert_eq!(record.role, Role::Admin);
+        assert_eq!(record.created_at, created_at);
+        assert_eq!(
+            record.expires_at,
+            Some(UnixMillis(1_893_456_000_000)),
+            "2030-01-01T00:00:00Z"
+        );
+        assert_eq!(record.revoked_at, None);
+        let bearer = store
+            .token_for_bearer(&value, BEFORE_2030)
+            .unwrap()
+            .unwrap();
+        assert_eq!(bearer.role, Role::Admin);
+    }
+
+    // Setting the role it already has succeeds and records nothing.
+    let o = rustflow(&[
+        "token",
+        "role",
+        "ci",
+        "--role",
+        "admin",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout).trim(), "token ci role set to admin");
+
+    // The list shows the new role and never the value; the audit trail
+    // records one role_changed row with the new role and the expiry kept.
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(listed.contains("ci role=admin created="), "{listed}");
+    assert!(
+        listed.contains("expires=2030-01-01T00:00:00.000Z"),
+        "{listed}"
+    );
+    assert!(!listed.contains(&value), "{listed}");
+    let o = rustflow(&["token", "audit", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let audited = text(&o.stdout);
+    let lines: Vec<&str> = audited.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "{audited}");
+    assert!(
+        lines[0].contains(" created ci role=operator by=cli "),
+        "{audited}"
+    );
+    assert!(
+        lines[1].contains(" role_changed ci role=admin by=cli expires=2030-01-01T00:00:00.000Z"),
+        "{audited}"
+    );
+    assert!(!audited.contains(&value), "{audited}");
+    assert!(!audited.contains(&hash_token(&value)), "{audited}");
+
+    // Unknown names and a revoked token fail (exit 1) and change nothing.
+    let o = rustflow(&[
+        "token",
+        "role",
+        "nope",
+        "--role",
+        "admin",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("not found"), "{}", text(&o.stderr));
+    let o = rustflow(&["token", "revoke", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let o = rustflow(&[
+        "token",
+        "role",
+        "ci",
+        "--role",
+        "viewer",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("revoked"), "{}", text(&o.stderr));
+    {
+        let store = Store::open(&db).unwrap();
+        assert_eq!(store.token("ci").unwrap().unwrap().role, Role::Admin);
+        assert_eq!(store.token_audit(Some("ci"), 10).unwrap().len(), 3);
+    }
+
+    // A missing name, a missing or unknown role and extra arguments are
+    // usage errors (exit 2).
+    for args in [
+        vec!["token", "role"],
+        vec!["token", "role", "ci"],
+        vec!["token", "role", "ci", "--role", "root"],
+        vec!["token", "role", "ci", "--role"],
+        vec!["token", "role", "ci", "--role", "admin", "extra"],
+        vec![
+            "token",
+            "role",
+            "ci",
+            "--role",
+            "admin",
+            "--expires-at",
+            "2030-01-01T00:00:00Z",
+        ],
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+    }
+}

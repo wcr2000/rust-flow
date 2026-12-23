@@ -894,3 +894,210 @@ fn rotation_is_validated_and_refused_for_revoked_unknown_and_low_roles() {
     );
     assert_eq!(r.status, 400, "{}", r.body);
 }
+
+#[test]
+fn admin_changes_a_token_role_in_place_and_the_audit_records_it() {
+    let s = state();
+    let value = create_token(&s, BOOT, "ci", "operator");
+
+    // The role changes; the record keeps name, creation time and expiry.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci","role":"admin","created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    assert!(!r.body.contains(&value), "{}", r.body);
+
+    // The same value now does what an admin may do: it can list the tokens.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(&value), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Setting the role it already has is a no-op that adds no audit row.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // The audit trail records one role_changed row with the new role and the
+    // expiry the token kept; never a value.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/audit/tokens?name=ci", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""action":"created""#), "{}", r.body);
+    assert_eq!(
+        r.body.matches(r#""action":"role_changed""#).count(),
+        1,
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains(&format!(
+            r#""action":"role_changed","at":"{}","actor":"api","role":"admin","expires_at":null"#,
+            T0.to_rfc3339()
+        )),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains(&value), "{}", r.body);
+}
+
+#[test]
+fn role_change_is_validated_and_refused_for_revoked_unknown_and_low_roles() {
+    let s = state();
+    let viewer = create_token(&s, BOOT, "viewer-one", "viewer");
+    let operator = create_token(&s, BOOT, "operator-one", "operator");
+    let _ = create_token(&s, BOOT, "revoked-one", "viewer");
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/revoked-one", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Only an admin changes a role.
+    for token in [&viewer, &operator] {
+        let r = call(
+            &s,
+            &req_with(
+                "PATCH",
+                "/api/v1/tokens/operator-one",
+                Some(token),
+                r#"{"role":"admin"}"#,
+            ),
+        );
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains(r#""code":"forbidden""#), "{}", r.body);
+    }
+
+    // Unknown name: not found.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/missing",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(r.body.contains(r#""code":"not_found""#), "{}", r.body);
+
+    // Revoked is terminal: conflict.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/revoked-one",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains(r#""code":"conflict""#), "{}", r.body);
+
+    // Bad bodies are refused and change nothing.
+    for body in [
+        "not json",
+        "[]",
+        "",
+        r#"{}"#,
+        r#"{"extra":true}"#,
+        r#"{"role":"root"}"#,
+        r#"{"role":1}"#,
+        r#"{"role":"admin","name":"x"}"#,
+    ] {
+        let r = call(
+            &s,
+            &req_with("PATCH", "/api/v1/tokens/operator-one", Some(BOOT), body),
+        );
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"invalid_request""#),
+            "{body}: {}",
+            r.body
+        );
+    }
+
+    // A bad name in the path is invalid, and a query string is refused.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/bad.name",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/operator-one?force=1",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+
+    // Wrong method: refused with the allowed pair.
+    let r = call(
+        &s,
+        &req_with(
+            "PUT",
+            "/api/v1/tokens/operator-one",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 405, "{}", r.body);
+    assert!(
+        r.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("allow") && v == "DELETE, PATCH"),
+        "{:?}",
+        r.headers
+    );
+
+    // Nothing was changed: the operator token still cannot manage tokens and
+    // the audit trail holds no role_changed row.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(&operator), ""));
+    assert_eq!(r.status, 403, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert!(
+        r.body
+            .contains(r#""name":"operator-one","role":"operator""#),
+        "{}",
+        r.body
+    );
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            "/api/v1/audit/tokens?name=operator-one",
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert!(r.body.contains(r#""action":"created""#), "{}", r.body);
+    assert!(!r.body.contains(r#""action":"role_changed""#), "{}", r.body);
+}

@@ -298,6 +298,14 @@ ALTER TABLE token_audit ADD CONSTRAINT token_audit_action_check
     CHECK (action IN ('created', 'revoked', 'rotated'));
 "#,
     },
+    PgMigration {
+        version: 20,
+        sql: r#"
+ALTER TABLE token_audit DROP CONSTRAINT token_audit_action_check;
+ALTER TABLE token_audit ADD CONSTRAINT token_audit_action_check
+    CHECK (action IN ('created', 'revoked', 'rotated', 'role_changed'));
+"#,
+    },
 ];
 
 #[cfg(test)]

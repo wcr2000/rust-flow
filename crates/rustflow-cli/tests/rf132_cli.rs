@@ -136,15 +136,15 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-105 part 4's `rotated` audit
-        // action): rebuild token_audit with the older two-action check and
+        // Undo the newest migration (RF-105 part 5's `role_changed` audit
+        // action): rebuild token_audit with the older three-action check and
         // drop the version row.
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
             "CREATE TABLE token_audit_old (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  name TEXT NOT NULL,
-                 action TEXT NOT NULL CHECK (action IN ('created', 'revoked')),
+                 action TEXT NOT NULL CHECK (action IN ('created', 'revoked', 'rotated')),
                  at INTEGER NOT NULL,
                  actor TEXT NOT NULL,
                  role TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),

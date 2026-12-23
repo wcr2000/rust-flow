@@ -385,9 +385,21 @@ fn dispatch(
             rotate_token(state, req, name, now)
         }
         ["tokens", name] => {
-            only(req, "DELETE")?;
             no_query(query)?;
-            revoke_token(state, name, now)
+            match req.method.as_str() {
+                "DELETE" => revoke_token(state, name, now),
+                "PATCH" => set_token_role(state, req, name, now),
+                _ => {
+                    let mut e = ApiError::new(
+                        405,
+                        "method_not_allowed",
+                        "this endpoint accepts DELETE and PATCH only",
+                    );
+                    e.extra_headers
+                        .push(("Allow".to_owned(), "DELETE, PATCH".to_owned()));
+                    Err(e)
+                }
+            }
         }
         ["audit", "tokens"] => {
             only(req, "GET")?;
@@ -830,6 +842,33 @@ fn rotate_token(state: &ApiState, req: &Request, name: &str, now: UnixMillis) ->
                 .time("rotated_at", now)
                 .finish(),
         )),
+        None => Err(ApiError::not_found(format!("token `{name}`"))),
+    }
+}
+
+/// Change the role of a named token in place (RF-105 part 5, ADR-029). The
+/// body is a JSON object with only `role`; the token's value, expiry,
+/// creation time and name stay, and a role it already has writes nothing.
+fn set_token_role(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+    let body = std::str::from_utf8(&req.body)
+        .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
+    let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
+    let Json::Object(members) = &doc else {
+        return Err(ApiError::bad("the request body must be a JSON object"));
+    };
+    if let Some((k, _)) = members.iter().find(|(k, _)| !matches!(k.as_str(), "role")) {
+        return Err(ApiError::bad(format!(
+            "unknown field `{k}` in the request body; expected `role`"
+        )));
+    }
+    let role = match doc.get("role") {
+        Some(Json::String(s)) => Role::parse(s)
+            .ok_or_else(|| ApiError::bad("`role` must be `admin`, `operator` or `viewer`"))?,
+        Some(_) => return Err(ApiError::bad("`role` must be a string")),
+        None => return Err(ApiError::bad("`role` is required")),
+    };
+    match state.with_store(|st| st.set_token_role(name, role, now))? {
+        Some(record) => Ok((200, token_json(&record))),
         None => Err(ApiError::not_found(format!("token `{name}`"))),
     }
 }

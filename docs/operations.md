@@ -106,7 +106,7 @@ Details: `specs/RF-130-scheduler-failover.md`.
   SSO proxy if you need more.
 - Manage named tokens with `rustflow token` or the admin endpoints
   `GET /api/v1/tokens`, `POST /api/v1/tokens`,
-  `POST /api/v1/tokens/<name>/rotate` and
+  `POST /api/v1/tokens/<name>/rotate`, `PATCH /api/v1/tokens/<name>` and
   `DELETE /api/v1/tokens/<name>`. Only the SHA-256 hash of a token value
   is stored: the value is shown once when it is created and cannot be read
   back. Revocation takes effect on the next request without a restart, and
@@ -133,11 +133,20 @@ Details: `specs/RF-130-scheduler-failover.md`.
   An omitted or null expiry leaves the rotated token without one, a given
   expiry must be in the future, an expired token can be rotated and a
   revoked one is refused with `409 conflict`.
-- Token creations, rotations and first revocations are recorded in an
+- A named token's role can be changed in place (RF-105 part 5, ADR-029):
+  `rustflow token role NAME --role ROLE` or the admin-only
+  `PATCH /api/v1/tokens/<name>` with `{"role":"admin|operator|viewer"}`.
+  The name, value, expiry and creation time stay and the existing value
+  carries the new role from its next request; setting the role it already
+  has is a no-op, a revoked token is refused with `409 conflict`, and an
+  expired token can still change role.
+- Token creations, rotations, role changes and first revocations are
+  recorded in an
   append-only audit trail (RF-105 part 3, ADR-015): `GET
   /api/v1/audit/tokens` (admin only, optional `name` and `limit`) or
   `rustflow token audit [NAME] [--limit N]`. Each event carries the name,
-  `created`, `rotated` or `revoked`, the time, the role, the expiry at
+  `created`, `rotated`, `role_changed` or `revoked`, the time, the role,
+  the expiry at
   that time and the actor (`api` or `cli`); never the value or its hash.
   Revoking a token twice records one event, and tokens that existed
   before migration 14 get events from their next change on.
@@ -205,6 +214,7 @@ rustflow token create ci-deploy --role operator   # prints the value once
 rustflow token create ci-nightly --role operator --expires-at 2027-01-01T00:00:00Z
 rustflow token list
 rustflow token rotate ci-deploy --expires-at 2027-06-01T00:00:00Z  # new value, printed once
+rustflow token role ci-nightly --role admin
 rustflow token audit ci-deploy --limit 10
 rustflow token revoke ci-deploy
 ```
