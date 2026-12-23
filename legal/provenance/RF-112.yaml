@@ -27,6 +27,8 @@ destination_paths:
   - crates/rustflow-scheduler/src/tick.rs
   - crates/rustflow-scheduler/src/policy.rs
   - crates/rustflow-scheduler/tests/rf112_hooks.rs
+  - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-scheduler/tests/rf112_hooks_run.rs
   - specs/RF-112-trigger-rules.md
   - docs/adr/ADR-032-pipeline-hooks.md
   - docs/pipeline-reference.md

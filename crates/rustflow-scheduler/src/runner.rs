@@ -16,7 +16,10 @@ use std::path::PathBuf;
 
 use rustflow_core::{Json, TaskState, UnixMillis, random_hex};
 use rustflow_dag::template::{Lookup, Piece, parse_template, render, resolve_output};
-use rustflow_dag::{EnvValue, ParamValue, PipelineSpec, SecretRef, TaskSpec, load_pipeline};
+use rustflow_dag::{
+    EnvValue, HookSpec, ParamValue, PipelineSpec, SecretRef, TaskSpec, TriggerRule,
+    is_hook_task_id, load_pipeline,
+};
 use rustflow_executor::{
     CancelToken, ChunkData, Executor, OutputChunk, ProcessEnd, ProcessSpec, TaskHandle,
 };
@@ -376,6 +379,38 @@ fn task_id_base(task_id: &str) -> String {
     base_task_id(task_id).to_owned()
 }
 
+/// The task-like spec a hook runs with (RF-112, ADR-032): the hook's
+/// command, settings and env, with no dependency, map, container or sensor.
+fn hook_task(hook: &HookSpec) -> TaskSpec {
+    TaskSpec {
+        command: hook.command.clone(),
+        depends_on: Vec::new(),
+        timeout_seconds: hook.timeout_seconds,
+        max_attempts: hook.max_attempts,
+        retry_delay_seconds: hook.retry_delay_seconds,
+        idempotent: hook.idempotent,
+        env: hook.env.clone(),
+        max_concurrency: None,
+        trigger_rule: TriggerRule::AllSuccess,
+        allow_failure: false,
+        map: None,
+        produces: Vec::new(),
+        pool: None,
+        container: None,
+        sensor: None,
+    }
+}
+
+/// The file name of a run's hook summary (FNV-1a, 64 bits, hex).
+fn summary_file(run_id: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in run_id.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("run-summary-{h:016x}.json")
+}
+
 /// Whether any command element or literal env value of `task` has a
 /// placeholder.
 fn uses_placeholders(task: &TaskSpec) -> bool {
@@ -483,6 +518,8 @@ pub struct Runner {
     limited: BTreeSet<String>,
     /// Parsed lists that mapped tasks map over, by run and task (RF-117).
     map_lists: HashMap<(String, String), Json>,
+    /// Where each run's hook summary was written, by run (RF-112, ADR-032).
+    hook_summaries: HashMap<String, PathBuf>,
     /// Draining (RF-113): no new tasks start; running ones are supervised
     /// and recorded as usual.
     draining: bool,
@@ -524,6 +561,7 @@ impl Runner {
             outputs_dir: None,
             limited: BTreeSet::new(),
             map_lists: HashMap::new(),
+            hook_summaries: HashMap::new(),
             draining: false,
             last_heartbeat: None,
             registered: false,
@@ -610,6 +648,78 @@ impl Runner {
             .map_err(|e| format!("could not create the task output directory: {e}"))?;
         self.outputs_dir = Some(dir.clone());
         Ok(dir)
+    }
+
+    /// The run summary file a hook attempt gets in `RUSTFLOW_RUN_SUMMARY`
+    /// (RF-112, ADR-032): written once per run into the runner's private
+    /// directory, then the same path for every attempt of every hook of
+    /// that run. It holds the run's identity and state and every task's ID,
+    /// state and attempts; no params, environment or secrets.
+    fn hook_summary(
+        &mut self,
+        store: &Store,
+        run_id: &str,
+    ) -> std::result::Result<PathBuf, String> {
+        if let Some(path) = self.hook_summaries.get(run_id) {
+            return Ok(path.clone());
+        }
+        let run = store
+            .run(run_id)
+            .map_err(|e| format!("could not read run {run_id} for the hook summary: {e}"))?
+            .ok_or_else(|| format!("run {run_id} is gone; the hook was not started"))?;
+        let rows = store
+            .tasks(run_id)
+            .map_err(|e| format!("could not read the tasks for the hook summary: {e}"))?;
+        let tasks: Vec<Json> = rows
+            .into_iter()
+            .filter(|t| !is_hook_task_id(&t.task_id))
+            .map(|t| {
+                Json::Object(vec![
+                    ("id".to_owned(), Json::String(t.task_id)),
+                    (
+                        "state".to_owned(),
+                        Json::String(t.state.as_str().to_owned()),
+                    ),
+                    ("attempts".to_owned(), Json::Number(t.attempts.to_string())),
+                ])
+            })
+            .collect();
+        let ms = |t: Option<UnixMillis>| t.map_or(Json::Null, |t| Json::Number(t.0.to_string()));
+        let summary = Json::Object(vec![
+            ("run_id".to_owned(), Json::String(run.run_id)),
+            ("key".to_owned(), Json::String(run.run_key)),
+            ("pipeline".to_owned(), Json::String(run.workflow)),
+            (
+                "state".to_owned(),
+                Json::String(run.state.as_str().to_owned()),
+            ),
+            (
+                "trigger".to_owned(),
+                Json::String(run.trigger.as_str().to_owned()),
+            ),
+            ("logical_start".to_owned(), ms(run.logical_start)),
+            ("logical_end".to_owned(), ms(run.logical_end)),
+            ("tasks".to_owned(), Json::Array(tasks)),
+        ]);
+        let dir = self.outputs_dir()?;
+        let path = dir.join(summary_file(run_id));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                use std::io::Write as _;
+                file.write_all(summary.to_json().as_bytes())
+                    .map_err(|e| format!("could not write the run summary: {e}"))?;
+            }
+            // A retry or another worker of the run got there first; the
+            // summary is the same: the run's state and tasks no longer change.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("could not create the run summary: {e}")),
+        }
+        self.hook_summaries.insert(run_id.to_owned(), path.clone());
+        Ok(path)
     }
 
     /// Attempts started and not yet recorded: running processes and
@@ -1003,9 +1113,13 @@ impl Runner {
                 let stop = match canceled_runs.get(&a.run_id) {
                     Some(v) => *v,
                     None => {
-                        let v = store
-                            .run(&a.run_id)?
-                            .is_none_or(|r| r.cancel_requested || r.state.is_terminal());
+                        // A hook process legitimately runs in a run that has
+                        // already ended (RF-112, ADR-032); it is stopped only
+                        // when the run was canceled.
+                        let v = store.run(&a.run_id)?.is_none_or(|r| {
+                            r.cancel_requested
+                                || (r.state.is_terminal() && !is_hook_task_id(&a.task_id))
+                        });
                         canceled_runs.insert(a.run_id.clone(), v);
                         v
                     }
@@ -1108,6 +1222,48 @@ impl Runner {
                 self.start(store, &run.run_id, &task_id, &task, now, report)?;
             }
         }
+        // Hooks of runs that have ended (RF-112, ADR-032): a ready hook row
+        // starts as a process from its hook's spec, like a task of its own.
+        for run in store.open_hook_runs()? {
+            if self
+                .config
+                .only_run
+                .as_ref()
+                .is_some_and(|only| *only != run.run_id)
+            {
+                continue;
+            }
+            if self.active.len() >= self.config.parallel {
+                return Ok(());
+            }
+            if self.config.only_run.is_none() {
+                let required = self
+                    .spec(store, &run.run_id)?
+                    .and_then(|s| s.bundle.clone());
+                if required.is_some_and(|b| self.config.bundle.as_deref() != Some(b.as_str())) {
+                    continue;
+                }
+            }
+            let hooks: Vec<String> = store
+                .tasks(&run.run_id)?
+                .into_iter()
+                .filter(|t| t.state == TaskState::Ready && is_hook_task_id(&t.task_id))
+                .map(|t| t.task_id)
+                .collect();
+            for task_id in hooks {
+                if self.active.len() >= self.config.parallel {
+                    return Ok(());
+                }
+                let Some(hook) = self
+                    .spec(store, &run.run_id)?
+                    .and_then(|s| s.hook(&task_id).cloned())
+                else {
+                    continue;
+                };
+                let task = hook_task(&hook);
+                self.start(store, &run.run_id, &task_id, &task, now, report)?;
+            }
+        }
         Ok(())
     }
 
@@ -1158,17 +1314,23 @@ impl Runner {
         // attempt without starting anything. A variable read here is
         // recorded as used, best effort (RF-116 part 4).
         let variables = self.variables(store, task, now)?;
+        let hook = is_hook_task_id(task_id);
         // Without an output directory the task still runs, only without
-        // RUSTFLOW_OUTPUT_FILE; the attempt's log says why.
-        let output_path = match self.outputs_dir() {
-            Ok(dir) => Some(dir.join(format!("attempt-{}.json", claim.attempt_id))),
-            Err(message) => {
-                self.store_output_later(
-                    claim.attempt_id,
-                    format!("{message}; the task runs without RUSTFLOW_OUTPUT_FILE").as_bytes(),
-                    now,
-                );
-                None
+        // RUSTFLOW_OUTPUT_FILE; the attempt's log says why. A hook has no
+        // output file (RF-112, ADR-032).
+        let output_path = if hook {
+            None
+        } else {
+            match self.outputs_dir() {
+                Ok(dir) => Some(dir.join(format!("attempt-{}.json", claim.attempt_id))),
+                Err(message) => {
+                    self.store_output_later(
+                        claim.attempt_id,
+                        format!("{message}; the task runs without RUSTFLOW_OUTPUT_FILE").as_bytes(),
+                        now,
+                    );
+                    None
+                }
             }
         };
         let prepared = values
@@ -1192,6 +1354,16 @@ impl Runner {
                 }
                 (spec, secret_texts)
             });
+        // Every attempt of every hook of the run gets the run summary file
+        // (RF-112, ADR-032); a hook without a writable summary does not start.
+        let prepared = prepared.and_then(|(mut spec, secret_texts)| {
+            if hook {
+                let path = self.hook_summary(store, run_id)?;
+                spec.env
+                    .insert("RUSTFLOW_RUN_SUMMARY".into(), path.display().to_string());
+            }
+            Ok((spec, secret_texts))
+        });
         let prepared = match &task.container {
             None => prepared,
             Some(c) => prepared.and_then(|(spec, secret_texts)| {

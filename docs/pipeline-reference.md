@@ -141,7 +141,7 @@ rejects dependency cycles and tasks that depend on themselves (RF-002).
 | `params` | mapping | no | none | at most 64 entries | run parameters, by name | RF-119 (in RF-111 spec) |
 | `tasks` | mapping | yes | — | at least one task; keys are task IDs | the tasks | RF-001 |
 | `trigger` | mapping | no | none | keys below | start runs when datasets are updated | RF-121 |
-| `on_success` | mapping | no | none | keys below | hook command run once when a run ends `succeeded`; the hook row is recorded, its process starts in the next RF-112 slice | RF-112 |
+| `on_success` | mapping | no | none | keys below | hook command run once when a run ends `succeeded` | RF-112 |
 | `on_failure` | mapping | no | none | keys below | hook command run once when a run ends `failed` | RF-112 |
 | `on_finish` | mapping | no | none | keys below | hook command run once when a run ends, succeeded or failed | RF-112 |
 
@@ -555,11 +555,16 @@ Placeholders in a hook are `${params.NAME}` and `${run.FIELD}` only;
 `on_finish`; a `canceled` run fires neither; a failed hook never changes
 the run's outcome.
 
-Schema support ships, and so does the hook record: when a run's outcome is
-final the scheduler records the hook it fires as a task-like row
-(`@on_success`, `@on_failure`, `@on_finish`; a `hook` event), starts
-`@on_finish` only after the outcome hook has ended, records nothing for a
-`canceled` run, and starts a hook retry when its delay has passed. The hook
-process itself — starting the row on a runner with `RUSTFLOW_RUN_SUMMARY` —
-ships in the next RF-112 slice, so until then a fired hook has its row and
-is not run.
+When a run's outcome is final the scheduler records the hook it fires as a
+task-like row (`@on_success`, `@on_failure`, `@on_finish`; a `hook` event),
+starts `@on_finish` only after the outcome hook has ended, records nothing
+for a `canceled` run, and starts a hook retry when its delay has passed. A
+runner claims a ready hook row like a task and runs the hook's command as a
+process: the hook's own timeout, retry settings and env, `${params.NAME}`
+and `${run.FIELD}` resolved, no output file, and `RUSTFLOW_RUN_SUMMARY` —
+the path of a JSON file the worker writes once per run: `run_id`, `key`,
+`pipeline`, `state`, `trigger`, `logical_start`, `logical_end` and `tasks`
+(`id`, `state`, `attempts` of every task of the run, ordered by ID; hooks
+left out, and no params, env or secrets). The same file serves every
+attempt and both hooks of the run. The `hooks` split in `rustflow status`,
+the API, export and retention is the next RF-112 slice.

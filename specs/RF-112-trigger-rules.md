@@ -2,9 +2,9 @@
 
 Status: part implemented — trigger rules, `skipped` and `allow_failure`
 ship; pipeline hooks (`on_success`, `on_failure`, `on_finish`) ship their
-schema and the hook record here (ADR-032); starting a hook row as a
-process is the next slice (see "Pipeline hooks" and
-`docs/adr/ADR-032-pipeline-hooks.md`)
+schema, their record and their process here (ADR-032); the `hooks` split
+in `rustflow status`, the API, export and retention is the next slice
+(see "Pipeline hooks" and `docs/adr/ADR-032-pipeline-hooks.md`)
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #24); no Airflow code was consulted.
 Builds on: RF-003 (states), RF-005 (tick, failure propagation).
@@ -150,9 +150,17 @@ hooks a run fires — the outcome hook and `@on_finish` become task-like rows
 (`hook` events) once the run's outcome is final, `@on_finish` waits
 `pending` until the outcome hook has ended, a canceled run records none, a
 hook retry starts when its delay has passed, and a hook row never changes
-the run's outcome. Slice 2 starts the rows as processes on a runner with
-`RUSTFLOW_RUN_SUMMARY`; the `hooks` split in `rustflow status`, the API,
-export and retention follows in slice 3.
+the run's outcome. Slice 2 starts the rows as processes: a runner claims
+a ready hook row like a task and runs the hook's command with the hook's
+timeout, retry settings and env, `${params.NAME}` and `${run.FIELD}`
+resolved, no output file, and `RUSTFLOW_RUN_SUMMARY` — the path of a JSON
+file the worker writes once per run into its private directory with
+`run_id`, `key`, `pipeline`, `state`, `trigger`, `logical_start`,
+`logical_end` and `tasks` (`id`, `state`, `attempts` for every task of the
+run, ordered by ID; hook rows left out, and no params, env or secrets).
+The same file serves every attempt and both hooks of the run. The `hooks`
+split in `rustflow status`, the API, export and retention follows in
+slice 3.
 
 ## Storage
 
@@ -204,4 +212,9 @@ open it, not while they are running.
   waits for the outcome hook; a hook that fails never changes the run; a
   hook retry starts after its delay; `@on_finish` alone starts at once; a
   canceled run records none; no hook, no row; a row is recorded once.
+- `crates/rustflow-scheduler/tests/rf112_hooks_run.rs`: a succeeded run
+  runs `@on_success` then `@on_finish` as processes, each with the run
+  summary file; a failed run runs `@on_failure` and `@on_finish` and its
+  summary says `failed`; `@on_finish` starts after the outcome hook has
+  ended; a hook retry is started and sees the same summary file.
 - Storage unit test: migration 4 on a version-3 database with data.
