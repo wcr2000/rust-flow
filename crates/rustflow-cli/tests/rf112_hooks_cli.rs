@@ -142,8 +142,17 @@ fn prune_history_counts_hook_instances_apart_from_task_instances() {
     ]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o.stderr));
     let msg = text(&o.stdout);
+    let conn = rusqlite::Connection::open(d.path("state/rustflow.db")).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT run_id, task_id, state FROM task_instance ORDER BY run_id, task_id")
+        .unwrap();
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
     assert!(
         msg.starts_with("would delete 1 runs, 1 task instances, 2 hook instances, 3 attempts, "),
-        "{msg}"
+        "{msg}\nold={old} newest={newest}\nrows={rows:?}"
     );
 }

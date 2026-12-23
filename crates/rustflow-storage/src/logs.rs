@@ -257,10 +257,10 @@ impl Store {
         let report = HistoryReport {
             runs: 1,
             task_instances: count(
-                "SELECT COUNT(*) FROM task_instance WHERE run_id = ?1 AND task_id NOT LIKE '@%'",
+                "SELECT COUNT(*) FROM task_instance WHERE run_id = ?1 AND substr(task_id, 1, 1) <> '@'",
             )?,
             hooks: count(
-                "SELECT COUNT(*) FROM task_instance WHERE run_id = ?1 AND task_id LIKE '@%'",
+                "SELECT COUNT(*) FROM task_instance WHERE run_id = ?1 AND substr(task_id, 1, 1) = '@'",
             )?,
             attempts: count("SELECT COUNT(*) FROM attempt WHERE run_id = ?1")?,
             events: count("SELECT COUNT(*) FROM event WHERE run_id = ?1")?,
