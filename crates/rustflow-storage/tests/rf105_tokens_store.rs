@@ -571,3 +571,115 @@ fn role_changes_are_refused_for_revoked_or_unknown_tokens_and_same_role_writes_n
     assert_eq!(events.len(), 2);
     assert_eq!(events[1].action, TokenAuditAction::Revoked);
 }
+
+#[test]
+fn renaming_a_token_keeps_value_role_expiry_and_records_a_renamed_row() {
+    let mut s = store();
+    s.set_actor("api");
+    let expires = at(3600);
+    s.create_token_with_expiry("ci", Role::Operator, &value('a'), Some(expires), T0)
+        .unwrap();
+
+    s.set_actor("cli");
+    let renamed = s.rename_token("ci", "ci-deploy", at(10)).unwrap().unwrap();
+    assert_eq!(renamed.name, "ci-deploy");
+    assert_eq!(renamed.role, Role::Operator);
+    assert_eq!(renamed.created_at, T0);
+    assert_eq!(renamed.expires_at, Some(expires));
+    assert_eq!(renamed.revoked_at, None);
+    assert!(s.token("ci").unwrap().is_none());
+    assert_eq!(s.token("ci-deploy").unwrap(), Some(renamed));
+    assert_eq!(s.tokens().unwrap().len(), 1);
+
+    // The same value authenticates under the new name with its old role and
+    // expiry.
+    let bearer = s.token_for_bearer(&value('a'), at(11)).unwrap().unwrap();
+    assert_eq!(bearer.name, "ci-deploy");
+    assert_eq!(bearer.role, Role::Operator);
+    assert_eq!(bearer.expires_at, Some(expires));
+
+    // Audit: the created row stays under the old name and the renamed row is
+    // recorded under the new name with the role and expiry it kept.
+    assert_eq!(TokenAuditAction::Renamed.as_str(), "renamed");
+    assert_eq!(
+        TokenAuditAction::parse("renamed"),
+        Some(TokenAuditAction::Renamed)
+    );
+    let old = s.token_audit(Some("ci"), 10).unwrap();
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].action, TokenAuditAction::Created);
+    let events = s.token_audit(Some("ci-deploy"), 10).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].action, TokenAuditAction::Renamed);
+    assert_eq!(events[0].at, at(10));
+    assert_eq!(events[0].actor, "cli");
+    assert_eq!(events[0].role, Role::Operator);
+    assert_eq!(events[0].expires_at, Some(expires));
+    let all = s.token_audit(None, 10).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].action, TokenAuditAction::Created);
+    assert_eq!(all[1].action, TokenAuditAction::Renamed);
+}
+
+#[test]
+fn rename_refuses_bad_taken_and_revoked_names_and_same_name_writes_nothing() {
+    let mut s = store();
+    s.set_actor("cli");
+    s.create_token("ci", Role::Operator, &value('a'), T0)
+        .unwrap();
+    s.create_token("other", Role::Viewer, &value('b'), T0)
+        .unwrap();
+
+    // Renaming to the name it already has returns the record and writes no
+    // audit row.
+    let same = s.rename_token("ci", "ci", at(1)).unwrap().unwrap();
+    assert_eq!(same.name, "ci");
+    assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 1);
+
+    // Unknown old name: no record. Bad old or new name: invalid.
+    assert!(s.rename_token("missing", "x", at(2)).unwrap().is_none());
+    let e = s.rename_token("bad name", "x", at(2)).unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+    let e = s.rename_token("ci", "bad name", at(2)).unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+
+    // A live token's name cannot be taken.
+    let e = s.rename_token("ci", "other", at(3)).unwrap_err();
+    assert!(matches!(e, StoreError::Conflict(_)), "{e}");
+    assert_eq!(s.token("ci").unwrap().unwrap().name, "ci");
+    assert_eq!(s.token_audit(None, 10).unwrap().len(), 2);
+
+    // A revoked token cannot be renamed and its name stays reserved.
+    s.revoke_token("other", at(4)).unwrap();
+    let e = s.rename_token("ci", "other", at(5)).unwrap_err();
+    assert!(matches!(e, StoreError::Conflict(_)), "{e}");
+    let e = s.rename_token("other", "x", at(5)).unwrap_err();
+    assert!(matches!(e, StoreError::Conflict(_)), "{e}");
+    assert_eq!(s.token("ci").unwrap().unwrap().name, "ci");
+    assert!(s.token("x").unwrap().is_none());
+
+    // A rename frees the old name: a new token may take it while the renamed
+    // token keeps its value under the new name.
+    let renamed = s.rename_token("ci", "ci-new", at(6)).unwrap().unwrap();
+    assert_eq!(renamed.name, "ci-new");
+    let fresh = s
+        .create_token("ci", Role::Viewer, &value('c'), at(7))
+        .unwrap();
+    assert_eq!(fresh.name, "ci");
+    assert_eq!(
+        s.token_for_bearer(&value('a'), at(8))
+            .unwrap()
+            .unwrap()
+            .name,
+        "ci-new"
+    );
+    assert_eq!(
+        s.token_for_bearer(&value('c'), at(8))
+            .unwrap()
+            .unwrap()
+            .name,
+        "ci"
+    );
+    assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 2);
+    assert_eq!(s.token_audit(Some("ci-new"), 10).unwrap().len(), 1);
+}

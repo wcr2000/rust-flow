@@ -545,10 +545,36 @@ CREATE TABLE run_dataset_event (
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 22,
+        name: "token audit rename action",
+        sql: r#"
+-- RF-105 part 6 (ADR-031): a rename is recorded in token_audit as
+-- `renamed`. SQLite cannot change a CHECK constraint in place, so rebuild
+-- the table keeping every row and its id; the fact it was a rebuild also
+-- lets this run again on a database already in the new shape.
+CREATE TABLE token_audit_new (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    action     TEXT NOT NULL CHECK (action IN ('created', 'revoked', 'rotated', 'role_changed', 'renamed')),
+    at         INTEGER NOT NULL,
+    actor      TEXT NOT NULL,
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+    expires_at INTEGER
+);
+INSERT INTO token_audit_new (id, name, action, at, actor, role, expires_at)
+    SELECT id, name, action, at, actor, role, expires_at
+    FROM token_audit ORDER BY id;
+DROP TABLE token_audit;
+ALTER TABLE token_audit_new RENAME TO token_audit;
+CREATE INDEX token_audit_by_name ON token_audit (name, id);
+"#,
+        rebuilds_tables: true,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 21;
+pub const LATEST_SCHEMA_VERSION: u32 = 22;
 
 #[cfg(test)]
 mod tests {

@@ -9,6 +9,16 @@ a minor version may change the pipeline format, the API or the store.
 
 ### Added
 
+- In-place rename for named API tokens (RF-105 part 6, ADR-031):
+  `PATCH /api/v1/tokens/<name>` with `{"name":"NEW"}` or
+  `rustflow token rename NAME NEW_NAME` changes a token's name while its
+  value, role, expiry and creation time stay, so the same value
+  authenticates under the new name; the old name is freed for a new token,
+  renaming to the name it already has writes nothing, a revoked token or a
+  name already held is refused with `409 conflict`, and each rename
+  records one `renamed` audit row under the new name. The `PATCH` body
+  takes `role` or `name`, not both. Schema migration 22 widens the
+  `token_audit` action check on SQLite and PostgreSQL.
 - A dataset-triggered run records the events that started it (RF-121,
   ADR-030): `rustflow status RUN_ID` prints a `dataset event <id> <dataset>
   <time>` line for each, and `GET /api/v1/runs/{id}` (and the cancel

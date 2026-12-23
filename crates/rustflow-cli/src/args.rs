@@ -228,6 +228,14 @@ pub enum TokenAction {
         /// What the token may do from now on.
         role: Role,
     },
+    /// `token rename NAME NEW_NAME`: change a named token's name, keeping
+    /// its value, role and expiry.
+    Rename {
+        /// Token name now.
+        name: String,
+        /// Name the token has from now on.
+        new_name: String,
+    },
     /// `token revoke NAME`: stop a token from authenticating.
     Revoke {
         /// Token name.
@@ -353,7 +361,7 @@ Usage:
   rustflow dataset update NAME [--state-dir DIR]
   rustflow token list|create NAME --role admin|operator|viewer
                   [--expires-at TIMESTAMP]|rotate NAME [--expires-at TIMESTAMP]
-                  |role NAME --role admin|operator|viewer
+                  |role NAME --role admin|operator|viewer|rename NAME NEW_NAME
                   |revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
@@ -380,8 +388,9 @@ Commands:
             {variable: NAME} when a task starts
   dataset   record that a dataset was updated from outside RustFlow, for
             pipelines with a dataset trigger (RF-121)
-  token     list, create, rotate, change the role of, revoke or audit named
-            API tokens (the value is printed once at creation or rotation)
+  token     list, create, rotate, change the role of, rename, revoke or
+            audit named API tokens (the value prints once at creation or
+            rotation)
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -1093,6 +1102,10 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         role,
                     }
                 }
+                ["rename", name, new_name] => TokenAction::Rename {
+                    name: (*name).to_owned(),
+                    new_name: (*new_name).to_owned(),
+                },
                 ["revoke", name] => TokenAction::Revoke {
                     name: (*name).to_owned(),
                 },
@@ -1104,20 +1117,21 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 ["create", ..] => return Err(usage("token create needs NAME")),
                 ["rotate", ..] => return Err(usage("token rotate needs NAME")),
                 ["role", ..] => return Err(usage("token role needs NAME")),
+                ["rename", ..] => return Err(usage("token rename needs NAME and NEW_NAME")),
                 ["revoke", ..] => return Err(usage("token revoke needs NAME")),
                 ["list", ..] => return Err(usage("token list takes no other arguments")),
                 ["audit", ..] => return Err(usage("token audit takes at most one NAME")),
                 [other, ..] => {
                     return Err(usage(format!(
                         "token needs list, create NAME --role ROLE, rotate NAME, role NAME \
-                         --role ROLE, revoke NAME or audit [NAME], not `{}`",
+                         --role ROLE, rename NAME NEW_NAME, revoke NAME or audit [NAME], not `{}`",
                         other.escape_default()
                     )));
                 }
                 _ => {
                     return Err(usage(
                         "token needs list, create NAME --role ROLE, rotate NAME, role NAME \
-                         --role ROLE, revoke NAME or audit [NAME]",
+                         --role ROLE, rename NAME NEW_NAME, revoke NAME or audit [NAME]",
                     ));
                 }
             };

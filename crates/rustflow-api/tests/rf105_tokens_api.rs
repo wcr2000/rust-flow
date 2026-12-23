@@ -1101,3 +1101,273 @@ fn role_change_is_validated_and_refused_for_revoked_unknown_and_low_roles() {
     assert!(r.body.contains(r#""action":"created""#), "{}", r.body);
     assert!(!r.body.contains(r#""action":"role_changed""#), "{}", r.body);
 }
+
+#[test]
+fn admin_renames_a_token_in_place_and_the_same_value_keeps_working() {
+    let s = state();
+    let value = create_token(&s, BOOT, "ci", "operator");
+
+    // The name changes; the record keeps role, creation time and expiry, and
+    // the response never carries the value or its hash.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci",
+            Some(BOOT),
+            r#"{"name":"ci-deploy"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-deploy","role":"operator","created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    assert!(!r.body.contains(&value), "{}", r.body);
+
+    // The list shows only the new name, and the old path no longer exists.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""name":"ci-deploy""#), "{}", r.body);
+    assert!(!r.body.contains(r#""name":"ci""#), "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci",
+            Some(BOOT),
+            r#"{"role":"viewer"}"#,
+        ),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+
+    // The existing value authenticates as its role under the new name.
+    let r = call(&s, &req_with("GET", "/api/v1/variables", Some(&value), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Renaming to the name it already has is a no-op; a second rename records
+    // one renamed row under the newer name.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci-deploy",
+            Some(BOOT),
+            r#"{"name":"ci-deploy"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci-deploy",
+            Some(BOOT),
+            r#"{"name":"ci-nightly"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""name":"ci-nightly""#), "{}", r.body);
+
+    // Audit: the created row stays under the old name, the first rename is
+    // recorded under the intermediate name and the second under the newest.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/audit/tokens?name=ci", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body.matches(r#""action":"created""#).count(),
+        1,
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        r.body.matches(r#""action":"renamed""#).count(),
+        0,
+        "{}",
+        r.body
+    );
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/audit/tokens?name=ci-deploy", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body.matches(r#""action":"renamed""#).count(),
+        1,
+        "{}",
+        r.body
+    );
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            "/api/v1/audit/tokens?name=ci-nightly",
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body.matches(r#""action":"renamed""#).count(),
+        1,
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains(&format!(
+            r#""action":"renamed","at":"{}","actor":"api","role":"operator","expires_at":null"#,
+            T0.to_rfc3339()
+        )),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains(&value), "{}", r.body);
+}
+
+#[test]
+fn rename_is_validated_and_refused_for_taken_revoked_unknown_and_low_roles() {
+    let s = state();
+    let viewer = create_token(&s, BOOT, "viewer-one", "viewer");
+    let operator = create_token(&s, BOOT, "operator-one", "operator");
+    let _ = create_token(&s, BOOT, "revoked-one", "viewer");
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/tokens/revoked-one", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Only an admin renames.
+    for token in [&viewer, &operator] {
+        let r = call(
+            &s,
+            &req_with(
+                "PATCH",
+                "/api/v1/tokens/operator-one",
+                Some(token),
+                r#"{"name":"renamed"}"#,
+            ),
+        );
+        assert_eq!(r.status, 403, "{}", r.body);
+        assert!(r.body.contains(r#""code":"forbidden""#), "{}", r.body);
+    }
+
+    // Unknown old name: not found. A taken name and a revoked token: conflict.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/missing",
+            Some(BOOT),
+            r#"{"name":"x"}"#,
+        ),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(r.body.contains(r#""code":"not_found""#), "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/operator-one",
+            Some(BOOT),
+            r#"{"name":"viewer-one"}"#,
+        ),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains(r#""code":"conflict""#), "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/operator-one",
+            Some(BOOT),
+            r#"{"name":"revoked-one"}"#,
+        ),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/revoked-one",
+            Some(BOOT),
+            r#"{"name":"x"}"#,
+        ),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+
+    // Bad bodies and invalid names are refused.
+    for body in [
+        r#"{"role":"admin","name":"x"}"#,
+        r#"{"name":1}"#,
+        r#"{"name":null}"#,
+        r#"{"name":""}"#,
+        r#"{"name":"bad name"}"#,
+        r#"{"other":true}"#,
+    ] {
+        let r = call(
+            &s,
+            &req_with("PATCH", "/api/v1/tokens/operator-one", Some(BOOT), body),
+        );
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"invalid_request""#),
+            "{body}: {}",
+            r.body
+        );
+    }
+    let long_name = "n".repeat(rustflow_storage::MAX_TOKEN_NAME_LEN + 1);
+    let body = format!(r#"{{"name":"{long_name}"}}"#);
+    let r = call(
+        &s,
+        &req_with("PATCH", "/api/v1/tokens/operator-one", Some(BOOT), &body),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+
+    // Query strings and wrong methods are refused.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/operator-one?force=1",
+            Some(BOOT),
+            r#"{"name":"x"}"#,
+        ),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "PUT",
+            "/api/v1/tokens/operator-one",
+            Some(BOOT),
+            r#"{"name":"x"}"#,
+        ),
+    );
+    assert_eq!(r.status, 405, "{}", r.body);
+
+    // Nothing changed: names, roles and the audit trail are as they were.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert!(
+        r.body
+            .contains(r#""name":"operator-one","role":"operator""#),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains(r#""name":"x""#), "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            "/api/v1/audit/tokens?name=operator-one",
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert!(r.body.contains(r#""action":"created""#), "{}", r.body);
+    assert!(!r.body.contains(r#""action":"renamed""#), "{}", r.body);
+}

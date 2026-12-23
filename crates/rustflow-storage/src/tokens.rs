@@ -94,6 +94,8 @@ pub enum TokenAuditAction {
     Rotated,
     /// A named token's role was replaced under the same name.
     RoleChanged,
+    /// A named token was renamed under a new name.
+    Renamed,
 }
 
 impl TokenAuditAction {
@@ -104,6 +106,7 @@ impl TokenAuditAction {
             Self::Revoked => "revoked",
             Self::Rotated => "rotated",
             Self::RoleChanged => "role_changed",
+            Self::Renamed => "renamed",
         }
     }
 
@@ -114,6 +117,7 @@ impl TokenAuditAction {
             "revoked" => Some(Self::Revoked),
             "rotated" => Some(Self::Rotated),
             "role_changed" => Some(Self::RoleChanged),
+            "renamed" => Some(Self::Renamed),
             _ => None,
         }
     }
@@ -529,7 +533,74 @@ impl Store {
         Ok(Some(record))
     }
 
-    /// Token-management events recorded for `name`, or for every token when
+    /// Rename a token in place, keeping its value, hash, role, expiry and
+    /// creation time (RF-105 part 6, ADR-031). Returns the record under the
+    /// new name, or `None` when no token has the old name. Renaming to the
+    /// name it already has changes nothing and records no audit row; a
+    /// revoked token or a name already in use is refused with conflict. The
+    /// old name is freed by the rename.
+    pub fn rename_token(
+        &mut self,
+        name: &str,
+        new_name: &str,
+        now: UnixMillis,
+    ) -> Result<Option<TokenRecord>> {
+        check_name(name)?;
+        check_name(new_name)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<TokenRecord> = tx
+            .query_row(
+                &format!("{TOKEN_SELECT} WHERE name = ?1"),
+                params![name],
+                token_from_row,
+            )
+            .optional()?;
+        let Some(mut record) = existing else {
+            return Ok(None);
+        };
+        if record.revoked_at.is_some() {
+            return Err(StoreError::Conflict(format!(
+                "token `{name}` is revoked and cannot be renamed"
+            )));
+        }
+        if name == new_name {
+            return Ok(Some(record));
+        }
+        let taken: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM api_token WHERE name = ?1",
+                params![new_name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if taken.is_some() {
+            return Err(StoreError::Conflict(format!(
+                "token `{new_name}` already exists"
+            )));
+        }
+        tx.execute(
+            "UPDATE api_token SET name = ?1 WHERE name = ?2",
+            params![new_name, name],
+        )?;
+        tx.execute(
+            "INSERT INTO token_audit (name, action, at, actor, role, expires_at)
+             VALUES (?1, 'renamed', ?2, ?3, ?4, ?5)",
+            params![
+                new_name,
+                now.0,
+                self.actor.as_str(),
+                record.role.as_str(),
+                record.expires_at.map(|at| at.0)
+            ],
+        )?;
+        tx.commit()?;
+        record.name = new_name.to_owned();
+        Ok(Some(record))
+    }
+
+    /// Token-management events recorded for `name`,
     /// `name` is `None`, oldest first, at most `limit` rows (RF-105 part 3,
     /// ADR-015). Never carries a token value or hash.
     pub fn token_audit(&self, name: Option<&str>, limit: u32) -> Result<Vec<TokenAuditRecord>> {
