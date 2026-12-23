@@ -218,6 +218,7 @@ impl Store {
             let one = self.delete_run(&run_id, ended_before, dry_run)?;
             report.runs += one.runs;
             report.task_instances += one.task_instances;
+            report.hooks += one.hooks;
             report.attempts += one.attempts;
             report.events += one.events;
             report.outputs += one.outputs;
