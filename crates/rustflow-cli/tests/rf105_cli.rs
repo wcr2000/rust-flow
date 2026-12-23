@@ -720,7 +720,10 @@ fn token_role_changes_a_role_in_place_and_records_it() {
             "2030-01-01T00:00:00Z"
         );
         assert_eq!(record.revoked_at, None);
-        let bearer = store.token_for_bearer(&value, BEFORE_2030).unwrap().unwrap();
+        let bearer = store
+            .token_for_bearer(&value, BEFORE_2030)
+            .unwrap()
+            .unwrap();
         assert_eq!(bearer.role, Role::Admin);
     }
 
