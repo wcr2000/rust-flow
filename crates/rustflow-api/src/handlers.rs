@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use rustflow_core::{Json, ParsedTimestamp, UnixMillis, parse_timestamp, random_hex};
-use rustflow_dag::{PipelineSpec, load_pipeline};
+use rustflow_dag::{PipelineSpec, is_hook_task_id, load_pipeline};
 use rustflow_scheduler::{
     BackfillReport, BackfillRequest, MAX_BACKFILL_RUNS, ParamInput, Resolution, ResumeOutcome,
     SchedulerError, backfill_schedule, create_manual_run_with_params, pause_dataset_trigger,
@@ -1271,20 +1271,31 @@ fn list_tasks(state: &ApiState, id: &str) -> ApiResult {
         }
         Ok((st.tasks(id)?, st.attempts(id)?))
     })?;
-    let items = tasks.iter().map(|t| {
-        let history = attempts
-            .iter()
-            .filter(|a| a.task_id == t.task_id)
-            .map(attempt_json);
-        task_obj(t).raw("attempt_history", &array(history)).finish()
-    });
+    let (hooks, tasks): (Vec<TaskRecord>, Vec<TaskRecord>) =
+        tasks.into_iter().partition(|t| is_hook_task_id(&t.task_id));
     Ok((
         200,
         Obj::new()
             .str("run_id", id)
-            .raw("tasks", &array(items))
+            .raw("tasks", &array(task_rows(&tasks, &attempts)))
+            .raw("hooks", &array(task_rows(&hooks, &attempts)))
             .finish(),
     ))
+}
+
+/// Task objects with their attempt history, in the order given (RF-112:
+/// hook rows go under `hooks`, task rows under `tasks`).
+fn task_rows(tasks: &[TaskRecord], attempts: &[AttemptRecord]) -> Vec<String> {
+    tasks
+        .iter()
+        .map(|t| {
+            let history = attempts
+                .iter()
+                .filter(|a| a.task_id == t.task_id)
+                .map(attempt_json);
+            task_obj(t).raw("attempt_history", &array(history)).finish()
+        })
+        .collect()
 }
 
 fn cancel_run(state: &ApiState, id: &str, now: UnixMillis) -> ApiResult {
@@ -1379,24 +1390,21 @@ pub fn run_export_json(store: &Store, run_id: &str) -> Result<Option<String>, St
     let Some(run) = store.run(run_id)? else {
         return Ok(None);
     };
-    let tasks = store.tasks(run_id)?;
+    let (hooks, tasks): (Vec<TaskRecord>, Vec<TaskRecord>) = store
+        .tasks(run_id)?
+        .into_iter()
+        .partition(|t| is_hook_task_id(&t.task_id));
     let attempts = store.attempts(run_id)?;
     let graph = store
         .snapshot(run_id)?
         .and_then(|text| load_pipeline(&text).ok())
         .map_or_else(|| "[]".to_owned(), |spec| graph_json(&spec));
-    let items = tasks.iter().map(|t| {
-        let history = attempts
-            .iter()
-            .filter(|a| a.task_id == t.task_id)
-            .map(attempt_json);
-        task_obj(t).raw("attempt_history", &array(history)).finish()
-    });
     let events = dataset_events_json(store, &run.run_id)?;
     Ok(Some(
         run_obj(&run)
             .raw("dataset_events", &events)
-            .raw("tasks", &array(items))
+            .raw("tasks", &array(task_rows(&tasks, &attempts)))
+            .raw("hooks", &array(task_rows(&hooks, &attempts)))
             .raw("graph", &graph)
             .finish(),
     ))

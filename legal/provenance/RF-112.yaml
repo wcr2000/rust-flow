@@ -29,9 +29,17 @@ destination_paths:
   - crates/rustflow-scheduler/tests/rf112_hooks.rs
   - crates/rustflow-scheduler/src/runner.rs
   - crates/rustflow-scheduler/tests/rf112_hooks_run.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf112_hooks_api.rs
+  - crates/rustflow-storage/src/logs.rs
+  - crates/rustflow-storage/tests/rf118_history.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf112_hooks_cli.rs
+  - crates/rustflow-cli/tests/rf118_cli.rs
   - specs/RF-112-trigger-rules.md
   - docs/adr/ADR-032-pipeline-hooks.md
   - docs/pipeline-reference.md
+  - docs/operations.md
 dependencies: [] # internal workspace crates only; no new third-party dependency
 obligations:
   license_copy: not_applicable

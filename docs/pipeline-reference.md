@@ -566,5 +566,13 @@ the path of a JSON file the worker writes once per run: `run_id`, `key`,
 `pipeline`, `state`, `trigger`, `logical_start`, `logical_end` and `tasks`
 (`id`, `state`, `attempts` of every task of the run, ordered by ID; hooks
 left out, and no params, env or secrets). The same file serves every
-attempt and both hooks of the run. The `hooks` split in `rustflow status`,
-the API, export and retention is the next RF-112 slice.
+attempt and both hooks of the run.
+
+Hook rows are listed apart from task rows: `rustflow status RUN` prints a
+`hook @on_success <state> attempts n/m` line for each hook row after the
+task lines; `GET /api/v1/runs/{id}/tasks` and `rustflow export`'s
+`run.json` put the pipeline's tasks under `tasks` and the hook rows under
+`hooks` (the same task objects, in task ID order; empty when no hook
+fired); `rustflow export` writes a hook attempt's log under
+`logs/<hook ID>/`; `prune-history` reports `hook instances` apart from
+`task instances`.

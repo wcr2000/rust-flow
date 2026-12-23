@@ -14,7 +14,7 @@ use std::time::Duration;
 use nix::sys::signal::{SigSet, Signal};
 use rustflow_api::{ApiState, Server, Token, check_bind, run_export_json};
 use rustflow_core::{Clock, RunState, SystemClock, UnixMillis};
-use rustflow_dag::{load_pipeline, plan};
+use rustflow_dag::{is_hook_task_id, load_pipeline, plan};
 use rustflow_scheduler::{
     BackfillRequest, ContainerConfig, ParamInput, Runner, RunnerConfig, SchedulerError,
     SecretConfig, StepReport, backfill_schedule, create_manual_run_with_params,
@@ -681,7 +681,13 @@ pub(crate) fn status(
                 e.at.to_rfc3339()
             );
         }
-        for t in store.tasks(id).map_err(err)? {
+        // Hook rows are printed apart from the tasks (RF-112, ADR-032).
+        let (hooks, tasks): (Vec<_>, Vec<_>) = store
+            .tasks(id)
+            .map_err(err)?
+            .into_iter()
+            .partition(|t| is_hook_task_id(&t.task_id));
+        for t in tasks {
             let _ = writeln!(
                 out,
                 "  {} {} attempts {}/{}",
@@ -689,6 +695,16 @@ pub(crate) fn status(
                 t.state.as_str(),
                 t.attempts,
                 t.max_attempts
+            );
+        }
+        for h in hooks {
+            let _ = writeln!(
+                out,
+                "  hook {} {} attempts {}/{}",
+                h.task_id,
+                h.state.as_str(),
+                h.attempts,
+                h.max_attempts
             );
         }
     } else {
@@ -1132,6 +1148,7 @@ fn cutoff(days: u32, now: UnixMillis) -> UnixMillis {
 fn add(total: &mut HistoryReport, r: HistoryReport) {
     total.runs += r.runs;
     total.task_instances += r.task_instances;
+    total.hooks += r.hooks;
     total.attempts += r.attempts;
     total.events += r.events;
     total.outputs += r.outputs;
@@ -1141,10 +1158,11 @@ fn add(total: &mut HistoryReport, r: HistoryReport) {
 
 fn history_line(r: HistoryReport, dry_run: bool) -> String {
     format!(
-        "{} {} runs, {} task instances, {} attempts, {} events, {} outputs, {} output chunks, {} dataset events",
+        "{} {} runs, {} task instances, {} hook instances, {} attempts, {} events, {} outputs, {} output chunks, {} dataset events",
         if dry_run { "would delete" } else { "deleted" },
         r.runs,
         r.task_instances,
+        r.hooks,
         r.attempts,
         r.events,
         r.outputs,
@@ -1265,7 +1283,7 @@ fn path_safe(s: &str) -> bool {
         && s != "."
         && s != ".."
         && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._:-[]".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-[]@".contains(&b))
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {

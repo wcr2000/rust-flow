@@ -217,6 +217,12 @@ rustflow variable delete api_endpoint
   carry `dataset_events` (`[{event_id, dataset, at}]`, oldest first).
   Pruning the events leaves that record; history retention deletes it with
   the run.
+- Pipeline hooks (RF-112, ADR-032) are listed apart from the task rows:
+  `rustflow status RUN_ID` prints one `hook @on_success <state> attempts
+  n/m` line per hook row after the task lines, `GET
+  /api/v1/runs/{id}/tasks` and `rustflow export`'s `run.json` put hook
+  rows in `hooks` (export writes their logs under `logs/<hook ID>/`), and
+  `prune-history` reports them as `hook instances`.
 
 ```sh
 rustflow dataset update warehouse/orders
