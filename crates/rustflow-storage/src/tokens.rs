@@ -1,14 +1,15 @@
 //! Named API tokens, their roles, expiry, revocation, rotation and change
-//! history (RF-105 parts 1-4). See `specs/RF-105-auth-and-roles.md`.
+//! history (RF-105 parts 1-5). See `specs/RF-105-auth-and-roles.md`.
 //!
 //! The bootstrap token (`serve --token-file` / `RUSTFLOW_API_TOKEN`) keeps
 //! working and acts as `admin`. Additional tokens live in the `api_token`
 //! table: only the SHA-256 hash of a token value is stored, each token has a
 //! role, and revoking it takes effect on the next request without a restart.
-//! Rotating a token replaces its value and expiry under the same name.
-//! Every creation, rotation and first revocation is recorded in
-//! `token_audit` with its actor (ADR-015, ADR-026); the value and its hash
-//! never are.
+//! Rotating a token replaces its value and expiry under the same name and
+//! changing its role replaces the role under the same name.
+//! Every creation, rotation, role change and first revocation is recorded in
+//! `token_audit` with its actor (ADR-015, ADR-026, ADR-029); the value and
+//! its hash never are.
 
 use rustflow_core::UnixMillis;
 
@@ -81,7 +82,8 @@ pub struct TokenRecord {
     pub revoked_at: Option<UnixMillis>,
 }
 
-/// What a token audit row records (RF-105 part 3, ADR-015; part 4, ADR-026).
+/// What a token audit row records (RF-105 part 3, ADR-015; part 4, ADR-026;
+/// part 5, ADR-029).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TokenAuditAction {
     /// A named token was created.
@@ -90,6 +92,8 @@ pub enum TokenAuditAction {
     Revoked,
     /// A named token's value and expiry were replaced under the same name.
     Rotated,
+    /// A named token's role was replaced under the same name.
+    RoleChanged,
 }
 
 impl TokenAuditAction {
@@ -99,6 +103,7 @@ impl TokenAuditAction {
             Self::Created => "created",
             Self::Revoked => "revoked",
             Self::Rotated => "rotated",
+            Self::RoleChanged => "role_changed",
         }
     }
 
@@ -108,6 +113,7 @@ impl TokenAuditAction {
             "created" => Some(Self::Created),
             "revoked" => Some(Self::Revoked),
             "rotated" => Some(Self::Rotated),
+            "role_changed" => Some(Self::RoleChanged),
             _ => None,
         }
     }
@@ -128,7 +134,8 @@ pub struct TokenAuditRecord {
     pub at: UnixMillis,
     /// Who made the change (`api`, `cli`, ...).
     pub actor: String,
-    /// The token's role at that moment.
+    /// The token's role at that moment: for a `role_changed` row, the role
+    /// the token has from then on.
     pub role: Role,
     /// The token's expiry at that moment; `None` when it did not expire.
     pub expires_at: Option<UnixMillis>,
@@ -465,6 +472,60 @@ impl Store {
         )?;
         tx.commit()?;
         record.expires_at = expires_at;
+        Ok(Some(record))
+    }
+
+    /// Replace the role of a named token in place, under the same name and
+    /// with the same value, expiry and `created_at` (RF-105 part 5, ADR-029).
+    /// A revoked token is refused; setting the role the token already has is
+    /// a no-op that writes nothing and records no audit row. A change inserts
+    /// one `role_changed` audit row in the same transaction, carrying the new
+    /// role and the token's unchanged expiry — never the value or its hash.
+    pub fn set_token_role(
+        &mut self,
+        name: &str,
+        role: Role,
+        now: UnixMillis,
+    ) -> Result<Option<TokenRecord>> {
+        check_name(name)?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<TokenRecord> = tx
+            .query_row(
+                &format!("{TOKEN_SELECT} WHERE name = ?1"),
+                params![name],
+                token_from_row,
+            )
+            .optional()?;
+        let Some(mut record) = existing else {
+            return Ok(None);
+        };
+        if record.revoked_at.is_some() {
+            return Err(StoreError::Conflict(format!(
+                "token `{name}` is revoked and its role cannot be changed"
+            )));
+        }
+        if record.role == role {
+            return Ok(Some(record));
+        }
+        tx.execute(
+            "UPDATE api_token SET role = ?1 WHERE name = ?2",
+            params![role.as_str(), name],
+        )?;
+        tx.execute(
+            "INSERT INTO token_audit (name, action, at, actor, role, expires_at)
+             VALUES (?1, 'role_changed', ?2, ?3, ?4, ?5)",
+            params![
+                name,
+                now.0,
+                self.actor.as_str(),
+                role.as_str(),
+                record.expires_at.map(|at| at.0)
+            ],
+        )?;
+        tx.commit()?;
+        record.role = role;
         Ok(Some(record))
     }
 

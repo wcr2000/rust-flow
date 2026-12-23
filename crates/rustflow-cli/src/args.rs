@@ -162,7 +162,7 @@ pub enum Command {
         /// `--state-dir`.
         state_dir: Option<PathBuf>,
     },
-    /// `token list|create NAME --role ROLE|revoke NAME` (RF-105).
+    /// `token list|create NAME --role ROLE|rotate NAME|role NAME --role ROLE|revoke NAME` (RF-105).
     Token {
         /// What to do with the named API tokens.
         action: TokenAction,
@@ -196,8 +196,8 @@ pub enum DatasetAction {
     },
 }
 
-/// What `rustflow token` does (RF-105 parts 1-4): list, create, rotate,
-/// revoke or read the audit trail.
+/// What `rustflow token` does (RF-105 parts 1-5): list, create, rotate,
+/// change the role, revoke or read the audit trail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenAction {
     /// `token list`: print every named token without its value or hash.
@@ -219,6 +219,14 @@ pub enum TokenAction {
         name: String,
         /// When the rotated token stops authenticating; `None` means never.
         expires_at: Option<UnixMillis>,
+    },
+    /// `token role NAME --role ROLE`: change what a named token may do,
+    /// keeping its name, value and expiry.
+    Role {
+        /// Token name.
+        name: String,
+        /// What the token may do from now on.
+        role: Role,
     },
     /// `token revoke NAME`: stop a token from authenticating.
     Revoke {
@@ -345,6 +353,7 @@ Usage:
   rustflow dataset update NAME [--state-dir DIR]
   rustflow token list|create NAME --role admin|operator|viewer
                   [--expires-at TIMESTAMP]|rotate NAME [--expires-at TIMESTAMP]
+                  |role NAME --role admin|operator|viewer
                   |revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
   rustflow --version | help
@@ -371,8 +380,8 @@ Commands:
             {variable: NAME} when a task starts
   dataset   record that a dataset was updated from outside RustFlow, for
             pipelines with a dataset trigger (RF-121)
-  token     list, create, rotate, revoke or audit named API tokens and
-            their roles (the value is printed once at creation or rotation)
+  token     list, create, rotate, change the role of, revoke or audit named
+            API tokens (the value is printed once at creation or rotation)
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -1069,6 +1078,21 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                     name: (*name).to_owned(),
                     expires_at,
                 },
+                ["role", name] => {
+                    let role = p
+                        .value("--role")
+                        .ok_or_else(|| usage("token role needs --role admin|operator|viewer"))?;
+                    let role = Role::parse(role).ok_or_else(|| {
+                        usage(format!(
+                            "--role must be admin, operator or viewer, not `{}`",
+                            role.escape_default()
+                        ))
+                    })?;
+                    TokenAction::Role {
+                        name: (*name).to_owned(),
+                        role,
+                    }
+                }
                 ["revoke", name] => TokenAction::Revoke {
                     name: (*name).to_owned(),
                 },
@@ -1079,20 +1103,21 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 },
                 ["create", ..] => return Err(usage("token create needs NAME")),
                 ["rotate", ..] => return Err(usage("token rotate needs NAME")),
+                ["role", ..] => return Err(usage("token role needs NAME")),
                 ["revoke", ..] => return Err(usage("token revoke needs NAME")),
                 ["list", ..] => return Err(usage("token list takes no other arguments")),
                 ["audit", ..] => return Err(usage("token audit takes at most one NAME")),
                 [other, ..] => {
                     return Err(usage(format!(
-                        "token needs list, create NAME --role ROLE, rotate NAME, revoke NAME or \
-                         audit [NAME], not `{}`",
+                        "token needs list, create NAME --role ROLE, rotate NAME, role NAME \
+                         --role ROLE, revoke NAME or audit [NAME], not `{}`",
                         other.escape_default()
                     )));
                 }
                 _ => {
                     return Err(usage(
-                        "token needs list, create NAME --role ROLE, rotate NAME, revoke NAME or \
-                         audit [NAME]",
+                        "token needs list, create NAME --role ROLE, rotate NAME, role NAME \
+                         --role ROLE, revoke NAME or audit [NAME]",
                     ));
                 }
             };

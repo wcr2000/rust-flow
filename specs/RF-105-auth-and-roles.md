@@ -1,20 +1,22 @@
 # RF-105 — Auth, RBAC and named API tokens
 
-Status: implemented — parts 1–4 ship: named API tokens with the roles
+Status: implemented — parts 1–5 ship: named API tokens with the roles
 `admin`, `operator` and `viewer`, admin-only token endpoints, an optional
 expiry per token (`docs/adr/ADR-014-token-expiry.md`), an append-only
-audit trail of token creations, rotations and first revocations
-(`docs/adr/ADR-015-token-audit-trail.md`), rotation of a named token in
-place (`docs/adr/ADR-026-token-rotation.md`), `rustflow token` and
-revocation without a restart. Users, per-project permissions and scopes
-remain deferred ("Not in scope", below).
+audit trail of token creations, rotations, role changes and first
+revocations (`docs/adr/ADR-015-token-audit-trail.md`), rotation of a named
+token in place (`docs/adr/ADR-026-token-rotation.md`), changing a named
+token's role in place (`docs/adr/ADR-029-token-role-change.md`),
+`rustflow token` and revocation without a restart. Users, per-project
+permissions and scopes remain deferred ("Not in scope", below).
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD row RF-105, P1 pilot track issue #34); no Airflow code, docs, issues
 or tests were consulted.
 Design records: `docs/adr/ADR-013-auth-roles-and-tokens.md` (part 1),
 `docs/adr/ADR-014-token-expiry.md` (part 2, expiry),
 `docs/adr/ADR-015-token-audit-trail.md` (part 3, audit trail),
-`docs/adr/ADR-026-token-rotation.md` (part 4, rotation).
+`docs/adr/ADR-026-token-rotation.md` (part 4, rotation),
+`docs/adr/ADR-029-token-role-change.md` (part 5, role change).
 Builds on: RF-007 (versioned API and bootstrap token), RF-008 (store,
 dashboard and logs), RF-101 (PostgreSQL store), RF-116 (stored variables,
 secret providers and redaction), RF-131 (`/metrics`).
@@ -106,14 +108,16 @@ and the dashboard assets stay as in RF-008.
 
 - **Append-only table.** Migration 14 adds `token_audit (id, name,
   action, at, actor, role, expires_at)` on SQLite and PostgreSQL, with
-  `action` `created` or `revoked`, an index on `(name, id)`, and no
+  `action` `created` or `revoked` (widened by migrations 19 and 20 to
+  `rotated` and `role_changed`), an index on `(name, id)`, and no
   foreign key. Rows are only ever inserted; nothing updates or deletes
   them through the API or CLI.
 - **What is recorded.** Creating a named token inserts one `created` row
   in the same transaction, with the creation time, the actor (`api` for
   the HTTP API, `cli` for the CLI), and the role and expiry the token was
   created with. Rotating inserts one `rotated` row in the same transaction
-  (part 4). Revoking inserts one `revoked` row only when the token
+  (part 4) and changing the role inserts one `role_changed` row
+  (part 5). Revoking inserts one `revoked` row only when the token
   was not revoked before, with the first revocation time, the actor and
   the token's role and expiry at that moment. Revoking an already
   revoked token writes nothing; a refused creation (duplicate name, bad
@@ -155,6 +159,29 @@ and the dashboard assets stay as in RF-008.
   rotation, keeping a grace period in which the old value still works,
   and rotating the bootstrap token (ADR-006, ADR-026).
 
+## Token role change (part 5)
+
+- **What a role change does.** Changing the role of a named token replaces
+  its role in the same row under the same name: the name, the value, its
+  hash, the expiry and `created_at` do not change. The token's existing
+  value is checked against the new role on its next request.
+- **Same role is a no-op.** Setting the role the token already has
+  succeeds (`200` / CLI exit 0), writes nothing and records no audit row.
+- **Revocation stays terminal.** A revoked token's role cannot be changed
+  (`409 conflict` / CLI exit 1) and its name stays reserved (ADR-013). An
+  expired token can change role — expiry only stops authentication — and
+  stays expired.
+- **Refused role changes change nothing.** Unknown name, revoked token,
+  bad body, unknown field, unknown role or a bad name: no role, expiry or
+  audit row is written and the token keeps the role it had.
+- **Audit.** A role change inserts one `role_changed` row in the same
+  transaction as the role update, with the change time, the actor (`api`
+  or `cli`), the role the token has from then on and its unchanged
+  expiry. The value and its hash are never part of it.
+- **Out of scope for role changes.** Renaming a token, editing the expiry
+  in place (rotate instead, ADR-026), the bootstrap token (always
+  `admin`, ADR-006) and bulk role changes.
+
 ## HTTP surface
 
 The token endpoints and the audit endpoint require an `admin` token (the bootstrap token or an
@@ -166,11 +193,12 @@ rejected, as on the RF-116 variable endpoints.
 | `GET /api/v1/tokens` | — | `200 {"tokens":[{"name","role","created_at","expires_at","revoked_at"}]}` sorted by name; `expires_at` and `revoked_at` are `null` while unset/active; never a value or hash | `403` non-admin |
 | `POST /api/v1/tokens` | `{"name":"NAME","role":"admin|operator|viewer","expires_at":"RFC3339"}` — `expires_at` optional, `null` or absent means no expiry | `201 {"name","role","token","created_at","expires_at"}` — the only response that carries the value | `400 invalid_request` malformed JSON, missing/unknown field, wrong type, invalid name, unknown role, bad or non-future `expires_at`; `409 conflict` name already exists |
 | `DELETE /api/v1/tokens/<name>` | — | `200 {"name","revoked":true,"revoked_at"}`; revoking an already revoked or expired token keeps the first `revoked_at` | `400` invalid name, query string; `404 not_found` no such name; `403` non-admin |
+| `PATCH /api/v1/tokens/<name>` | `{"role":"admin|operator|viewer"}` — only `role` | `200 {"name","role","created_at","expires_at","revoked_at"}` — the role now in effect; name, `created_at` and `expires_at` unchanged; never a value or hash | `400 invalid_request` malformed JSON or non-object, missing/unknown field, wrong type, unknown role, invalid name, query string; `404 not_found` no such name; `409 conflict` token revoked; `403` non-admin |
 | `POST /api/v1/tokens/<name>/rotate` | optional; empty body or `{}` means the rotated token has no expiry; otherwise `{"expires_at":"RFC3339"}` or `null` | `200 {"name","role","token","created_at","expires_at","rotated_at"}` — the only response that carries the new value; name, role and `created_at` are unchanged | `400 invalid_request` malformed JSON or non-object, unknown field, wrong type, bad name, bad or non-future `expires_at`; `404 not_found` no such name; `409 conflict` token revoked or value already held; `403` non-admin; `400` query string |
 | `GET /api/v1/audit/tokens[?name=NAME&limit=N]` | — | `200 {"events":[{"id","name","action","at","actor","role","expires_at"}]}` oldest first (ascending `id`), at most `limit` (default 50); empty list when nothing matches; never a value or hash | `400 invalid_request` unknown parameter, repeated parameter, `limit` not an integer from 1 to 1000, invalid token name; `403` non-admin; `405 method_not_allowed` with `Allow: GET` |
 
 Wrong methods return `405 method_not_allowed` with `Allow` (`GET, POST`
-for the collection, `DELETE` for one token, `POST` for rotation, `GET` for the audit trail). A revoked or expired token
+for the collection, `DELETE, PATCH` for one token, `POST` for rotation, `GET` for the audit trail). A revoked or expired token
 is `401` on its very next request; no restart is needed and the check is
 a lookup by hash on every request. Revocation and rotation take effect at
 the commit that changes the row; a request already authenticated before
@@ -178,7 +206,7 @@ that commit may still complete.
 
 ## CLI surface
 
-`rustflow token list|create NAME --role ROLE [--expires-at RFC3339]|rotate NAME [--expires-at RFC3339]|revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]`
+`rustflow token list|create NAME --role ROLE [--expires-at RFC3339]|rotate NAME [--expires-at RFC3339]|role NAME --role ROLE|revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]`
 reads and updates the store directly, like `rustflow variable`, so it
 needs no API token and is subject to the state-directory protection
 (ADR-006).
@@ -189,7 +217,8 @@ needs no API token and is subject to the state-directory protection
 | `token create NAME --role ROLE [--expires-at RFC3339]` | `token NAME created (role ROLE)` with `, expires RFC3339` when an expiry was given, then the value on its own line, printed once | `0`; `1` duplicate name or `--expires-at` not in the future (store says invalid); `2` missing/unknown `--role`, missing name, `--expires-at` not an RFC 3339 timestamp with an offset, extra arguments |
 | `token revoke NAME` | `token NAME revoked (revoked at RFC3339)`; revoking an already revoked or expired token succeeds and reports the first time | `0`; `1` unknown name; `2` usage error |
 | `token rotate NAME [--expires-at RFC3339]` | `token NAME rotated (role ROLE)` with `, expires RFC3339` when an expiry was given, then the new value on its own line, printed once | `0`; `1` unknown name, revoked token, `--expires-at` not in the future (store says invalid or conflict); `2` missing name, `--expires-at` not an RFC 3339 timestamp with an offset, extra arguments |
-| `token audit [NAME] [--limit N]` | one line per event, oldest first: `RFC3339 created|rotated|revoked NAME role=ROLE by=ACTOR expires=RFC3339|no`; never a value or hash; no output when nothing matches | `0`; `1` when the store does not exist; `2` usage error, including `--limit` outside 1–1000 or more than one NAME |
+| `token role NAME --role ROLE` | `token NAME role set to ROLE`; setting the role it already has prints the same line and records nothing | `0`; `1` unknown name, revoked token; `2` missing name, missing or unknown `--role`, extra arguments |
+| `token audit [NAME] [--limit N]` | one line per event, oldest first: `RFC3339 created|rotated|role_changed|revoked NAME role=ROLE by=ACTOR expires=RFC3339|no`; never a value or hash; no output when nothing matches | `0`; `1` when the store does not exist; `2` usage error, including `--limit` outside 1–1000 or more than one NAME |
 
 ## Store migration
 
@@ -215,9 +244,11 @@ Migration 19 (RF-105 part 4) extends the audit check to `created`,
 change a `CHECK` in place) keeping every row and its `id`, drops the old
 table, renames and recreates `token_audit_by_name`; PostgreSQL drops
 `token_audit_action_check` and adds it back with the three actions. Both
-keep the version 19 row; `LATEST_SCHEMA_VERSION = 19`. Migrations 15–18
-belong to other features (worker registry and bundles, dataset events,
-variable last-used).
+keep the version 19 row. Migration 20 (RF-105 part 5) extends the audit
+check to `created`, `revoked`, `rotated` and `role_changed` with the same
+SQLite rebuild (rows and ids kept) and PostgreSQL constraint replacement;
+`LATEST_SCHEMA_VERSION = 20`. Migrations 15–18 belong to other features
+(worker registry and bundles, dataset events, variable last-used).
 
 ## Failure cases
 
@@ -250,6 +281,14 @@ variable last-used).
 | rotate a revoked token | API `409 conflict`; CLI exit 1; nothing changes and no audit row is added |
 | bad body, unknown field, wrong type, bad or non-future `expires_at`, bad name on rotate | API `400 invalid_request`; CLI exit 1 for a past expiry, exit 2 for a malformed one; old value keeps working and no audit row is added |
 | rotate with a value another token already holds | `409 conflict`; nothing changes (the API and CLI generate random values, so this is a store guarantee) |
+| change the role of a token | `200` / CLI exit 0; the existing value carries the new role from its next request; name, value, expiry and `created_at` unchanged; one `role_changed` audit row with the new role |
+| change the role to the one the token already has | `200` / CLI exit 0; nothing written and no audit row |
+| unknown name on role change | API `404 not_found`; CLI exit 1; nothing changes |
+| role change on a revoked token | API `409 conflict`; CLI exit 1; the role is unchanged and no audit row is added |
+| role change on an expired token | `200` / CLI exit 0; the role changes and the token stays expired |
+| bad body, unknown field, missing `role`, wrong type, unknown role or bad name on role change | API `400 invalid_request`; CLI exit 2 for a missing or unknown `--role`, exit 1 for a revoked token; the role is unchanged and no audit row is added |
+| non-admin token on `PATCH /api/v1/tokens/<name>` | `403 forbidden`; no change |
+| non-DELETE/PATCH method on `/api/v1/tokens/<name>` | `405 method_not_allowed` with `Allow: DELETE, PATCH`; no change |
 | store unavailable during authentication | `503` (fail closed, as elsewhere in RF-007); never falls back to any token |
 
 ## Not in scope (later work)
@@ -257,10 +296,9 @@ variable last-used).
 - User accounts, SSO and per-project (or per-workflow) permissions; the
   three roles are global.
 - Editing an expiry after creation (other than by rotating a token, which
-  replaces value and expiry together), scopes, changing the role or the
-  name of an existing token, a grace period in which a rotated token's
-  old value still works, or multiple tokens for one identity beyond
-  separate names.
+  replaces value and expiry together), scopes, renaming an existing token,
+  a grace period in which a rotated token's old value still works, or
+  multiple tokens for one identity beyond separate names.
 - Auditing authentication attempts, individual requests or which admin
   credential made a change (the audit actor is `api` or `cli`), retention
   or cleanup of `token_audit` rows and expired tokens, and editing or
@@ -328,5 +366,17 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
 - [x] SQLite and PostgreSQL migration 19 allow the `rotated` audit action
   and bump the version to 19 — `crates/rustflow-storage/src/{migrations,pg_schema}.rs`,
   `crates/rustflow-cli/tests/rf132_cli.rs`.
+- [x] An admin can change a named token's role in place: the same value
+  carries the new role from the next request, name, value, expiry and
+  `created_at` stay, setting the role it already has writes nothing, an
+  expired token can change role and a revoked one is refused with `409` —
+  `rf105_tokens_store.rs`, `rf105_tokens_api.rs`, `rf105_cli.rs`.
+- [x] A role change records one `role_changed` audit row with the actor,
+  the new role and the unchanged expiry, never a value or hash; refused
+  changes add none — `rf105_tokens_store.rs`, `rf105_tokens_api.rs`,
+  `rf105_cli.rs`.
+- [x] SQLite and PostgreSQL migration 20 allow the `role_changed` audit
+  action and bump the version to 20 — `crates/rustflow-storage/src/{migrations,pg_schema}.rs`,
+  `crates/rustflow-cli/tests/rf132_cli.rs`.
 - [ ] Users and per-project permissions — still deferred.
-- [ ] Scopes and changing an existing token's role — still deferred.
+- [ ] Scopes and renaming an existing token — still deferred.

@@ -481,3 +481,93 @@ fn rotation_is_refused_for_unknown_revoked_or_bad_input_and_changes_nothing() {
     assert_eq!(events.len(), 2);
     assert_eq!(events[1].action, TokenAuditAction::Revoked);
 }
+
+#[test]
+fn changing_a_role_keeps_the_value_and_records_a_role_changed_row() {
+    let mut s = store();
+    s.set_actor("api");
+    let expires = at(3600);
+    s.create_token_with_expiry("ci", Role::Operator, &value('a'), Some(expires), T0)
+        .unwrap();
+
+    s.set_actor("cli");
+    let changed = s
+        .set_token_role("ci", Role::Admin, at(10))
+        .unwrap()
+        .unwrap();
+    assert_eq!(changed.name, "ci");
+    assert_eq!(changed.role, Role::Admin);
+    assert_eq!(changed.created_at, T0);
+    assert_eq!(changed.expires_at, Some(expires));
+    assert_eq!(changed.revoked_at, None);
+    assert_eq!(s.token("ci").unwrap(), Some(changed));
+
+    // The same value now carries the new role; nothing else about it moved.
+    let bearer = s.token_for_bearer(&value('a'), at(11)).unwrap().unwrap();
+    assert_eq!(bearer.role, Role::Admin);
+    assert_eq!(bearer.expires_at, Some(expires));
+    assert_eq!(s.tokens().unwrap().len(), 1);
+
+    // Audit: created then role_changed, with the new role and the expiry it kept.
+    assert_eq!(TokenAuditAction::RoleChanged.as_str(), "role_changed");
+    assert_eq!(
+        TokenAuditAction::parse("role_changed"),
+        Some(TokenAuditAction::RoleChanged)
+    );
+    let events = s.token_audit(Some("ci"), 10).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].action, TokenAuditAction::Created);
+    assert_eq!(events[0].role, Role::Operator);
+    assert_eq!(events[1].id, 2);
+    assert_eq!(events[1].action, TokenAuditAction::RoleChanged);
+    assert_eq!(events[1].at, at(10));
+    assert_eq!(events[1].actor, "cli");
+    assert_eq!(events[1].role, Role::Admin);
+    assert_eq!(events[1].expires_at, Some(expires));
+}
+
+#[test]
+fn role_changes_are_refused_for_revoked_or_unknown_tokens_and_same_role_writes_nothing() {
+    let mut s = store();
+    s.create_token("ci", Role::Operator, &value('a'), T0)
+        .unwrap();
+
+    // Setting the role it already has returns the record and writes no row.
+    let same = s
+        .set_token_role("ci", Role::Operator, at(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(same.role, Role::Operator);
+    assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 1);
+
+    // Unknown name: no record; a bad name is invalid.
+    assert!(
+        s.set_token_role("missing", Role::Viewer, at(2))
+            .unwrap()
+            .is_none()
+    );
+    let e = s
+        .set_token_role("bad name", Role::Viewer, at(2))
+        .unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+
+    // An expired token can still change role: expiry only stops authentication.
+    s.create_token_with_expiry("old", Role::Viewer, &value('b'), Some(at(60)), T0)
+        .unwrap();
+    let renewed = s
+        .set_token_role("old", Role::Operator, at(120))
+        .unwrap()
+        .unwrap();
+    assert_eq!(renewed.role, Role::Operator);
+    assert_eq!(renewed.expires_at, Some(at(60)));
+    assert!(s.token_for_bearer(&value('b'), at(121)).unwrap().is_none());
+
+    // Revocation is terminal: a revoked token's role cannot change.
+    s.revoke_token("ci", at(3)).unwrap();
+    let e = s.set_token_role("ci", Role::Admin, at(4)).unwrap_err();
+    assert!(matches!(e, StoreError::Conflict(_)), "{e}");
+    assert_eq!(s.token("ci").unwrap().unwrap().role, Role::Operator);
+    let events = s.token_audit(Some("ci"), 10).unwrap();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].action, TokenAuditAction::Revoked);
+}

@@ -9,6 +9,15 @@ a minor version may change the pipeline format, the API or the store.
 
 ### Added
 
+- In-place role change for named API tokens (RF-105 part 5, ADR-029):
+  `PATCH /api/v1/tokens/<name>` with `{"role":"admin|operator|viewer"}` or
+  `rustflow token role NAME --role ROLE` replaces a token's role under the
+  same name, keeping its value, expiry and creation time; the existing
+  value carries the new role from its next request. Setting the role it
+  already has writes nothing, a revoked token is refused with `409
+  conflict`, and each change records one `role_changed` audit row with
+  the new role and the unchanged expiry. Schema migration 20 widens the
+  `token_audit` action check on SQLite and PostgreSQL.
 - Dashboard datasets view (RF-121, ADR-028): the dashboard has a Datasets
   page (`#/datasets`) listing every dataset with its event count, the time
   and source of its latest event, and every dataset-triggered pipeline with
