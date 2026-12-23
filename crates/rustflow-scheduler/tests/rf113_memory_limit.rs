@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use rustflow_core::{SystemClock, TaskState, UnixMillis};
+use rustflow_core::{Clock, SystemClock, TaskState, UnixMillis};
 use rustflow_scheduler::{ParamInput, Runner, RunnerConfig, create_manual_run_with_params};
 use rustflow_storage::Store;
 
