@@ -17,6 +17,7 @@ source:
     - docs/adr/ADR-020-versioned-task-bundles.md
     - docs/adr/ADR-021-worker-registry-bundle-label.md
     - docs/adr/ADR-024-unserved-requirements.md
+    - docs/adr/ADR-033-per-task-memory-limit.md
     - issue #25 (RustFlow P1 pilot track requirements)
   license_evidence: []
   spdx: null
@@ -29,9 +30,12 @@ destination_paths:
   - docs/adr/ADR-020-versioned-task-bundles.md
   - docs/adr/ADR-021-worker-registry-bundle-label.md
   - docs/adr/ADR-024-unserved-requirements.md
+  - docs/adr/ADR-033-per-task-memory-limit.md
   - docs/pipeline-reference.md
   - docs/operations.md
   - crates/rustflow-dag/tests/rf113_bundle.rs
+  - crates/rustflow-dag/tests/rf113_memory.rs
+  - crates/rustflow-dag/tests/rf120_schema.rs
   - crates/rustflow-scheduler/tests/rf113_bundle.rs
   - crates/rustflow-cli/tests/rf113_cli.rs
   - crates/rustflow-storage/src/workers.rs

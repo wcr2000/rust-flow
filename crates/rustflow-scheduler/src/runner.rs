@@ -397,6 +397,7 @@ fn hook_task(hook: &HookSpec) -> TaskSpec {
         produces: Vec::new(),
         pool: None,
         container: None,
+        memory_bytes: None,
         sensor: None,
     }
 }
