@@ -302,8 +302,7 @@ fn a_hook_retry_is_started_and_sees_the_same_summary() {
     assert_eq!(paths[0], paths[1], "the retry saw the same file: {text}");
     let body = text
         .lines()
-        .filter(|l| l.starts_with('{'))
-        .next_back()
+        .rfind(|l| l.starts_with('{'))
         .expect("the summary on the hook's stdout");
     assert!(body.contains(&format!(r#"{{"run_id":"{run}""#)), "{body}");
     assert!(
