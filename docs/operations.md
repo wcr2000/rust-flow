@@ -48,6 +48,15 @@ runs goes to a runner of that bundle. Pipelines without `bundle` run on any
 runner, with or without `--bundle`; a runner without `--bundle` runs only
 pipelines without one. `rustflow run` ignores `bundle`.
 
+A process task may name `resources.memory` (RF-113, ADR-033): the worker
+runs the attempt in its own cgroup v2 with `memory.max` set to that value
+and `memory.swap.max` `0`. The worker host has to delegate a cgroup v2
+subtree to the worker with the `memory` controller enabled for children
+(for systemd, `Delegate=yes`); without it the attempt fails before the task
+starts with a message naming the task and `resources.memory` — the task is
+never run unlimited. A task over its limit is killed by the kernel
+(signal 9) and retries per its retry policy; other tasks are unaffected.
+
 ## The store
 
 All state (runs, tasks, attempts, logs, schedules, leases) lives in one

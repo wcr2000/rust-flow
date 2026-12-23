@@ -1341,6 +1341,8 @@ impl Runner {
                 |v| self.process_spec(task, v, &variables),
             )
             .map(|(mut spec, secret_texts)| {
+                spec.task = Some(task_id.to_owned());
+                spec.memory_bytes = task.memory_bytes;
                 spec.env.insert("RUSTFLOW_RUN_ID".into(), run_id.to_owned());
                 spec.env
                     .insert("RUSTFLOW_TASK_ID".into(), task_id.to_owned());

@@ -275,9 +275,9 @@ or `never used`; the write is coarse and best effort.
 | `memory` | string or number | no | none | bytes, or a number with `Ki Mi Gi Ti k M G T`; 6Mi to 16Ti | memory limit: per attempt on a process task (cgroup, ADR-033) or on the container, also the Kubernetes request | RF-120, RF-113 |
 
 Separate requests and limits are not supported (RF-120). A process task's
-`resources.memory` is enforced per attempt by the worker on Linux (ADR-033);
-the runtime slice ships after the schema, until then the value is decoded
-and stored only.
+`resources.memory` is enforced per attempt by the worker on Linux in a
+cgroup v2 (ADR-033); a worker that cannot create or write that cgroup
+refuses the attempt before the task starts.
 
 ### `sensor` keys
 
