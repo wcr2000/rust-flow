@@ -527,10 +527,28 @@ CREATE INDEX token_audit_by_name ON token_audit (name, id);
 "#,
         rebuilds_tables: true,
     },
+    Migration {
+        version: 21,
+        name: "run dataset events",
+        sql: r#"
+-- RF-121 (ADR-030): the dataset events a dataset-triggered run was started
+-- for, snapshotted when the run is created so pruning the events later
+-- leaves the record intact. Rows go with the run when history retention
+-- deletes it.
+CREATE TABLE run_dataset_event (
+    run_id     TEXT NOT NULL,
+    event_id   INTEGER NOT NULL,
+    dataset    TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (run_id, event_id)
+);
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 20;
+pub const LATEST_SCHEMA_VERSION: u32 = 21;
 
 #[cfg(test)]
 mod tests {

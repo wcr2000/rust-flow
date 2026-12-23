@@ -80,6 +80,19 @@ pub struct DatasetUpdate {
     pub events: u64,
 }
 
+/// One dataset event that started a run (RF-121, ADR-030). It is a
+/// snapshot taken when the run was created, so pruning the event later
+/// leaves it intact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunDatasetEvent {
+    /// Event ID.
+    pub event_id: i64,
+    /// Dataset name.
+    pub dataset: String,
+    /// When the event was recorded.
+    pub at: UnixMillis,
+}
+
 /// A dataset and its latest event, for listings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DatasetRecord {
@@ -296,7 +309,8 @@ impl Store {
     /// gone, paused, its cursor is no longer `expected_cursor` or
     /// `new_cursor` is not later. The run must have trigger
     /// [`Trigger::Dataset`]; a run key already used by a dataset run of the
-    /// pipeline counts as that run.
+    /// pipeline counts as that run. A new run records the events it was
+    /// started for (ADR-030).
     pub fn create_dataset_run(
         &mut self,
         expected_cursor: i64,
@@ -313,17 +327,19 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let current: Option<(bool, i64)> = tx
+        let current: Option<(bool, i64, String)> = tx
             .query_row(
-                "SELECT paused, cursor FROM dataset_consumer WHERE workflow = ?1",
+                "SELECT paused, cursor, datasets FROM dataset_consumer WHERE workflow = ?1",
                 [&run.workflow],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        match current {
-            Some((false, cursor)) if cursor == expected_cursor && new_cursor > cursor => {}
+        let datasets = match current {
+            Some((false, cursor, datasets)) if cursor == expected_cursor && new_cursor > cursor => {
+                datasets
+            }
             _ => return Ok(None),
-        }
+        };
         let created = match create_run_in(&tx, &self.actor, run, None, now) {
             Ok(c) => c,
             Err(StoreError::Conflict(message)) => {
@@ -345,12 +361,43 @@ impl Store {
             }
             Err(e) => return Err(e),
         };
+        if let CreatedRun::Created(run_id) = &created {
+            // The events this run was started for: every event of the
+            // trigger's datasets after the old cursor up to the new one.
+            for name in datasets.lines().filter(|n| !n.is_empty()) {
+                tx.execute(
+                    "INSERT INTO run_dataset_event (run_id, event_id, dataset, created_at)
+                     SELECT ?1, event_id, dataset, created_at FROM dataset_event
+                     WHERE dataset = ?2 AND event_id > ?3 AND event_id <= ?4",
+                    params![run_id, name, expected_cursor, new_cursor],
+                )?;
+            }
+        }
         tx.execute(
             "UPDATE dataset_consumer SET cursor = ?2, updated_at = ?3 WHERE workflow = ?1",
             params![run.workflow, new_cursor, now.0],
         )?;
         tx.commit()?;
         Ok(Some(created))
+    }
+
+    /// The dataset events a run was started for (RF-121, ADR-030), oldest
+    /// first. Empty for a run that no dataset started. Each row is a
+    /// snapshot taken when the run was created, so pruning the events
+    /// later leaves it intact.
+    pub fn run_dataset_events(&self, run_id: &str) -> Result<Vec<RunDatasetEvent>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT event_id, dataset, created_at FROM run_dataset_event
+             WHERE run_id = ?1 ORDER BY event_id",
+        )?;
+        let rows = stmt.query_map([run_id], |r| {
+            Ok(RunDatasetEvent {
+                event_id: r.get(0)?,
+                dataset: r.get(1)?,
+                at: UnixMillis(r.get(2)?),
+            })
+        })?;
+        Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
     }
 
     /// Every dataset that has events, by name, with its latest event.

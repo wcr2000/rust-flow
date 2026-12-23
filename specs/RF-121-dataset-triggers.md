@@ -1,14 +1,16 @@
 # RF-121 — Dataset-triggered runs
 
 Status: implemented — the dashboard view of datasets ships per
-`docs/adr/ADR-028-dashboard-datasets-view.md`.
+`docs/adr/ADR-028-dashboard-datasets-view.md` and the run's record of the
+dataset events that started it per `docs/adr/ADR-030-run-dataset-events.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #33); no Airflow code was consulted.
 Builds on: RF-003 (store), RF-005 (results), RF-006 (schedules and pause),
 RF-118 (retention).
 Design records: `docs/adr/ADR-017-external-dataset-events.md` (external
 dataset events), `docs/adr/ADR-028-dashboard-datasets-view.md` (dashboard
-view).
+view), `docs/adr/ADR-030-run-dataset-events.md` (the events that started a
+run).
 
 ## Why
 
@@ -158,6 +160,34 @@ cursor), always keeping the newest event of each dataset. A paused or idle
 trigger holds back only the events of its own datasets. The count is
 printed as `dataset events`.
 
+## The events that started a run
+
+A dataset-triggered run records the events it was started for (ADR-030):
+every event of the trigger's datasets whose event ID is above the cursor
+the trigger had before this run and at or below the run's N (its run key
+`dataset:<N>`). The rows are written in the same transaction that creates
+the run and moves the cursor, so they exist for every new run and for none
+of the runs that already stood under that key. A manual, scheduled or
+backfill run records no dataset events.
+
+`rustflow status RUN_ID` prints one line per recorded event after the run
+line:
+
+```
+  dataset event 1 warehouse/orders 2026-12-23T04:00:00+07:00
+```
+
+`GET /api/v1/runs/{id}` (and the cancel response, which returns the same
+shape) and `rustflow export`'s `run.json` carry `dataset_events`: an array
+of `{event_id, dataset, at}`, oldest first, empty for a run no dataset
+started. `GET /api/v1/runs` (the list) is unchanged.
+
+The record is a snapshot of the event's dataset name and time, so pruning
+the event with `prune_dataset_events` leaves it intact. History retention
+(`prune-history`) deletes the record with its run; the `dataset events`
+count in its report still counts only `dataset_event` rows. A run created
+before migration 21 has no record and its `dataset_events` is empty.
+
 ## Storage
 
 Migration 7 adds `dataset_event` (no foreign key to `run`, so a run can be
@@ -165,7 +195,9 @@ deleted by retention while its events are still needed) and
 `dataset_consumer` (one row per pipeline with a trigger). Migration 16 makes
 `dataset_event.workflow`, `run_id` and `task_id` nullable with a constraint
 that all three are null or all three are set, so an event with no producer
-(migration 16, ADR-017) fits beside task events.
+(migration 16, ADR-017) fits beside task events. Migration 21 adds
+`run_dataset_event` (`run_id`, `event_id`, `dataset`, `created_at`;
+primary key `run_id` and `event_id`) on SQLite and PostgreSQL.
 
 ## Dashboard
 
@@ -184,4 +216,5 @@ the other views:
 
 ## Not in this change
 - No event payload: a dataset event is a name and a time only.
-- A run does not record which events started it beyond its run key.
+- No event list on `GET /api/v1/runs`: only the run detail and the export
+  carry `dataset_events`.

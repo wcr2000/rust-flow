@@ -432,3 +432,107 @@ fn an_external_event_starts_a_consumer_like_a_task_event() {
             .is_empty()
     );
 }
+
+/// Step the runner until no run is open, so history retention can delete
+/// the finished dataset runs.
+fn finish_all(store: &mut Store) {
+    let mut runner = Runner::new(RunnerConfig {
+        parallel: 4,
+        ..RunnerConfig::default()
+    });
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        runner.step(store, now()).unwrap();
+        if store.open_runs().unwrap().is_empty() && runner.active() == 0 {
+            return;
+        }
+        assert!(Instant::now() < deadline, "runs still open");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_dataset_run_records_the_events_that_started_it() {
+    let mut store = Store::open_for_tests().unwrap();
+    register_dataset_trigger(&mut store, &consumer("orders, customers", "all"), now()).unwrap();
+    assert_eq!(
+        run(&mut store, &producer("load_orders", "orders", "exit 0")),
+        RunState::Succeeded
+    );
+    assert_eq!(
+        run(
+            &mut store,
+            &producer("load_customers", "customers", "exit 0")
+        ),
+        RunState::Succeeded
+    );
+
+    let report = evaluate_datasets(&mut store, now()).unwrap();
+    assert_eq!(report.created.len(), 1, "{report:?}");
+    let first = report.created[0].run_id.clone();
+    let events = store.run_dataset_events(&first).unwrap();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(
+        (events[0].event_id, events[0].dataset.as_str()),
+        (1, "orders")
+    );
+    assert_eq!(
+        (events[1].event_id, events[1].dataset.as_str()),
+        (2, "customers")
+    );
+    // A manual run of the same pipeline is started by no dataset event.
+    let manual = create_manual_run_with_params(
+        &mut store,
+        &consumer("orders, customers", "all"),
+        None,
+        ParamInput::None,
+        now(),
+    )
+    .unwrap()
+    .run_id()
+    .to_owned();
+    assert!(store.run_dataset_events(&manual).unwrap().is_empty());
+    // Evaluating again records nothing more on the first run.
+    assert!(
+        evaluate_datasets(&mut store, now())
+            .unwrap()
+            .created
+            .is_empty()
+    );
+    assert_eq!(store.run_dataset_events(&first).unwrap().len(), 2);
+
+    // A second pair of events starts a second run with only its own events.
+    assert_eq!(
+        run(&mut store, &producer("load_orders", "orders", "exit 0")),
+        RunState::Succeeded
+    );
+    assert_eq!(
+        run(
+            &mut store,
+            &producer("load_customers", "customers", "exit 0")
+        ),
+        RunState::Succeeded
+    );
+    let again = evaluate_datasets(&mut store, now()).unwrap();
+    assert_eq!(again.created.len(), 1, "{again:?}");
+    let second = again.created[0].run_id.clone();
+    let events = store.run_dataset_events(&second).unwrap();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(
+        (events[0].event_id, events[1].event_id),
+        (3, 4),
+        "{events:?}"
+    );
+
+    // Pruning the older events leaves both records intact.
+    let later = UnixMillis(now().0 + 86_400_000);
+    assert_eq!(store.prune_dataset_events(later, false).unwrap(), 2);
+    assert_eq!(store.run_dataset_events(&first).unwrap().len(), 2);
+    assert_eq!(store.run_dataset_events(&second).unwrap().len(), 2);
+
+    // History retention deletes the older run's record with the run.
+    finish_all(&mut store);
+    let history = store.prune_history(later, false, 100).unwrap();
+    assert!(history.runs >= 1, "{history:?}");
+    assert!(store.run_dataset_events(&first).unwrap().is_empty());
+}

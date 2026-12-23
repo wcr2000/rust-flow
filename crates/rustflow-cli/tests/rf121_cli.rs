@@ -214,6 +214,10 @@ fn dataset_update_records_events_that_serve_then_uses() {
     };
     let detail = text(&rustflow(&["status", &run_id, "--state-dir", &d.state()]).stdout);
     assert!(detail.contains(" key=dataset:2 "), "{detail}");
+    assert!(
+        detail.contains("  dataset event 2 orders "),
+        "the run records the event that started it: {detail}"
+    );
 
     let st = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])

@@ -11,6 +11,7 @@ source:
     - specs/RF-007-cli-and-api.md
     - docs/adr/ADR-017-external-dataset-events.md
     - docs/adr/ADR-028-dashboard-datasets-view.md
+    - docs/adr/ADR-030-run-dataset-events.md
     - issue #33 (RustFlow dataset-triggered runs)
     - issue #34 (RustFlow P1 pilot track)
   license_evidence: []
@@ -24,6 +25,7 @@ destination_paths:
   - specs/RF-007-cli-and-api.md
   - docs/adr/ADR-017-external-dataset-events.md
   - docs/adr/ADR-028-dashboard-datasets-view.md
+  - docs/adr/ADR-030-run-dataset-events.md
   - crates/rustflow-api/ui/index.html
   - crates/rustflow-api/ui/app.mjs
   - crates/rustflow-api/ui/logic.mjs
@@ -36,6 +38,7 @@ destination_paths:
   - crates/rustflow-dag/src/schema.rs
   - crates/rustflow-storage/src/datasets.rs
   - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/logs.rs
   - crates/rustflow-storage/src/migrations.rs
   - crates/rustflow-storage/src/pg_schema.rs
   - crates/rustflow-storage/tests/rf121_dataset_events.rs

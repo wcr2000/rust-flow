@@ -5,9 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use rustflow_api::{ApiState, Request, Response, Token, handle};
+use rustflow_api::{ApiState, Request, Response, Token, handle, run_export_json};
 use rustflow_core::UnixMillis;
-use rustflow_scheduler::{AttemptEnd, record_result, register_dataset_trigger, tick};
+use rustflow_scheduler::{
+    AttemptEnd, evaluate_datasets, record_result, register_dataset_trigger, tick,
+};
 use rustflow_storage::Store;
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
@@ -280,4 +282,47 @@ fn external_dataset_event_bodies_and_roles_are_checked() {
         "only the operator's event was recorded: {}",
         r.body
     );
+}
+
+#[test]
+fn run_detail_and_export_list_the_dataset_events_that_started_the_run() {
+    let s = state();
+    s.with_store(|st| {
+        st.record_external_dataset_event("warehouse/orders", T0)
+            .unwrap();
+        st.record_external_dataset_event("other", UnixMillis(T0.0 + 1_000))
+            .unwrap();
+    });
+    let created = s.with_store(|st| evaluate_datasets(st, T0).unwrap());
+    assert_eq!(created.created.len(), 1, "{created:?}");
+    assert_eq!(created.created[0].through_event, 2);
+    let id = created.created[0].run_id.clone();
+
+    let r = call(&s, &req("GET", &format!("/api/v1/runs/{id}")));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.body
+            .contains(r#""dataset_events":[{"event_id":1,"dataset":"warehouse/orders","at":""#),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains(r#""event_id":2,"dataset":"other","at":""#),
+        "{}",
+        r.body
+    );
+    let exported = s
+        .with_store(|st| run_export_json(st, &id).unwrap())
+        .unwrap();
+    assert!(
+        exported.contains(r#""dataset_events":[{"event_id":1,"dataset":"warehouse/orders","at":""#),
+        "{exported}"
+    );
+
+    // A manual run of the same pipeline is started by no dataset event.
+    let r = call(&s, &req("POST", "/api/v1/workflows/report/runs"));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let manual = field(&r.body, "run_id").unwrap();
+    let r = call(&s, &req("GET", &format!("/api/v1/runs/{manual}")));
+    assert!(r.body.contains(r#""dataset_events":[]"#), "{}", r.body);
 }
