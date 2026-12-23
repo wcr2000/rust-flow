@@ -569,6 +569,25 @@ pub struct TaskDefaults {
     pub idempotent: Option<bool>,
 }
 
+/// A pipeline hook: a command run once when a run finishes (RF-112, ADR-032).
+/// It is not a task of the DAG: nothing depends on it, it has no trigger
+/// rule, map or container, and its outcome never changes the run's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookSpec {
+    /// Program and arguments (argv). Never interpreted by a shell.
+    pub command: Vec<String>,
+    /// Per-attempt timeout in seconds.
+    pub timeout_seconds: Option<u64>,
+    /// Maximum number of attempts, including the first.
+    pub max_attempts: Option<u32>,
+    /// Base delay before the first retry, in seconds.
+    pub retry_delay_seconds: Option<u64>,
+    /// Whether running the hook twice is harmless.
+    pub idempotent: bool,
+    /// Environment variables to set for the hook.
+    pub env: BTreeMap<String, EnvValue>,
+}
+
 /// A decoded, schema-valid pipeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PipelineSpec {
@@ -609,6 +628,12 @@ pub struct PipelineSpec {
     pub tasks: BTreeMap<TaskId, TaskSpec>,
     /// Start runs when datasets are updated (RF-121).
     pub trigger: Option<DatasetTrigger>,
+    /// Hook run once when a run ends `succeeded` (RF-112).
+    pub on_success: Option<HookSpec>,
+    /// Hook run once when a run ends `failed` (RF-112).
+    pub on_failure: Option<HookSpec>,
+    /// Hook run once when a run ends, succeeded or failed (RF-112).
+    pub on_finish: Option<HookSpec>,
 }
 
 /// Decode a document tree into a [`PipelineSpec`], collecting every problem.
@@ -636,6 +661,17 @@ const TOP_FIELDS: &[&str] = &[
     "params",
     "tasks",
     "trigger",
+    "on_success",
+    "on_failure",
+    "on_finish",
+];
+const HOOK_FIELDS: &[&str] = &[
+    "command",
+    "timeout_seconds",
+    "max_attempts",
+    "retry_delay_seconds",
+    "idempotent",
+    "env",
 ];
 const TRIGGER_FIELDS: &[&str] = &["datasets", "mode"];
 const PARAM_FIELDS: &[&str] = &["type", "default", "allowed", "min", "max"];
@@ -1083,6 +1119,30 @@ impl Decoder {
             }
         }
 
+        let on_success = match f.get("on_success") {
+            None => Some(None),
+            Some(v) => self.hook(v, "on_success").map(Some),
+        };
+        let on_failure = match f.get("on_failure") {
+            None => Some(None),
+            Some(v) => self.hook(v, "on_failure").map(Some),
+        };
+        let on_finish = match f.get("on_finish") {
+            None => Some(None),
+            Some(v) => self.hook(v, "on_finish").map(Some),
+        };
+        if let Some(params) = &params {
+            for (name, hook) in [
+                ("on_success", &on_success),
+                ("on_failure", &on_failure),
+                ("on_finish", &on_finish),
+            ] {
+                if let Some(Some(h)) = hook {
+                    self.check_hook_placeholders(name, h, params);
+                }
+            }
+        }
+
         Some(PipelineSpec {
             version: version?,
             name: name?,
@@ -1098,7 +1158,81 @@ impl Decoder {
             params: params?,
             tasks: tasks?,
             trigger: trigger?,
+            on_success: on_success?,
+            on_failure: on_failure?,
+            on_finish: on_finish?,
         })
+    }
+
+    /// Decode one hook (`on_success`, `on_failure` or `on_finish`).
+    fn hook(&mut self, v: &Value, name: &str) -> Option<HookSpec> {
+        let Value::Map(entries) = v else {
+            self.wrong_type(name, "a mapping with `command`", v);
+            return None;
+        };
+        let f = self.fields(entries, name, HOOK_FIELDS);
+        let command = self
+            .required(&f, name, "command")
+            .and_then(|v| self.command(v, &join(name, "command")));
+        let settings = self.task_settings(&f, name);
+        let env = f
+            .get("env")
+            .map(|v| self.env(v, &join(name, "env")))
+            .unwrap_or(Some(BTreeMap::new()));
+        Some(HookSpec {
+            command: command?,
+            timeout_seconds: settings.timeout_seconds,
+            max_attempts: settings.max_attempts,
+            retry_delay_seconds: settings.retry_delay_seconds,
+            idempotent: settings.idempotent.unwrap_or(false),
+            env: env?,
+        })
+    }
+
+    /// A hook command and literal env values may use `${params.NAME}` and
+    /// `${run.FIELD}` only: hooks have no upstream tasks and are not mapped.
+    fn check_hook_placeholders(
+        &mut self,
+        name: &str,
+        hook: &HookSpec,
+        params: &BTreeMap<String, ParamSpec>,
+    ) {
+        let command_path = join(name, "command");
+        let mut texts: Vec<(String, &str)> = hook
+            .command
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (index(&command_path, i), a.as_str()))
+            .collect();
+        for (var, v) in &hook.env {
+            if let EnvValue::Literal(text) = v {
+                texts.push((join(&join(name, "env"), var), text.as_str()));
+            }
+        }
+        for (path, text) in texts {
+            let pieces = match parse_template(text) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.push(K::InvalidValue, path, e.to_string());
+                    continue;
+                }
+            };
+            for piece in pieces {
+                match piece {
+                    Piece::Param(n) if !params.contains_key(&n) => self.push(
+                        K::InvalidValue,
+                        path.clone(),
+                        format!("parameter `{n}` is not declared under `params`"),
+                    ),
+                    Piece::Output { .. } | Piece::Map { .. } => self.push(
+                        K::InvalidValue,
+                        path.clone(),
+                        format!("`{name}` is a hook, so `${{output.…}}` and `${{map.…}}` placeholders are not allowed there"),
+                    ),
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn trigger(&mut self, v: &Value) -> Option<DatasetTrigger> {

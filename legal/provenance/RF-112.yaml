@@ -1,0 +1,38 @@
+id: RF-112
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-112-trigger-rules.md
+    - specs/RF-005-retry-and-recovery.md
+    - specs/RF-111-outputs-and-params.md
+    - docs/adr/ADR-032-pipeline-hooks.md
+    - issue #24 (RustFlow trigger rules, skipped state and pipeline hooks)
+    - issue #34 (RustFlow P1 pilot track)
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements in issue #24
+derived_code: none
+destination_paths:
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/src/lib.rs
+  - crates/rustflow-dag/tests/rf112_hooks_schema.rs
+  - specs/RF-112-trigger-rules.md
+  - docs/adr/ADR-032-pipeline-hooks.md
+  - docs/pipeline-reference.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

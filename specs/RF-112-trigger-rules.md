@@ -1,7 +1,9 @@
 # RF-112 — Trigger rules, the `skipped` state and failures that do not fail the run
 
-Status: implemented (pipeline hooks from issue #24 are not part of this
-change; trigger rules cover the notification use case)
+Status: part implemented — trigger rules, `skipped` and `allow_failure`
+ship; pipeline hooks (`on_success`, `on_failure`, `on_finish`) ship their
+schema here and their execution in a later part (see "Pipeline hooks" and
+`docs/adr/ADR-032-pipeline-hooks.md`)
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #24); no Airflow code was consulted.
 Builds on: RF-003 (states), RF-005 (tick, failure propagation).
@@ -94,6 +96,57 @@ When `export` succeeds: `notify_ok` and `cleanup` run, `notify_failed` is
 `skipped`, and the run succeeds. When `export` fails: `notify_failed` and
 `cleanup` run, `notify_ok` is `upstream_failed`, and the run fails.
 
+## Pipeline hooks (part 2)
+
+Notification branches can be declared as hooks instead of tasks:
+`on_success`, `on_failure` and `on_finish` are top-level pipeline keys, each
+one command that runs once when a run ends (`docs/adr/ADR-032-pipeline-hooks.md`).
+
+| Key | Type | Required | Default | Meaning |
+|---|---|---|---|---|
+| `command` | list of strings (argv) | yes | — | program and arguments, the task command rules |
+| `timeout_seconds` | integer | no | no limit | per-attempt timeout, ≥ 1 |
+| `max_attempts` | integer | no | 1 | attempts including the first, 1–100 |
+| `retry_delay_seconds` | integer | no | 0 | base retry delay, 0–86400 |
+| `idempotent` | boolean | no | `false` | whether a second execution is harmless |
+| `env` | mapping | no | `{}` | the task env rules (`from_env`, `secret`, `variable`, `k8s_secret`; literal values) |
+
+A hook has no `depends_on`, `trigger_rule`, `allow_failure`, `map`,
+`produces`, `pool`, `runtime`, container fields, `sensor` or
+`max_concurrency`; `defaults` do not apply to hooks.
+
+```yaml
+version: 1
+name: export_with_alerts
+tasks:
+  export:
+    command: ["export"]
+on_success:
+  command: ["notify", "ok", "${run.id}"]
+on_failure:
+  command: ["notify", "failed", "${run.id}"]
+  retry_delay_seconds: 10
+on_finish:
+  command: ["audit", "--summary", "${params.batch}"]
+params:
+  batch: { type: integer, default: 500 }
+```
+
+Placeholders in a hook are `${params.NAME}` and `${run.FIELD}` only;
+`${output.…}` and `${map.…}` are refused. When the run ends `succeeded`
+the hook that fires is `on_success`, then `on_finish`; when it ends
+`failed`, `on_failure`, then `on_finish`; a `canceled` run fires neither.
+The run outcome is final before a hook starts and a failed hook changes
+nothing about it. A hook that fires is recorded once per run as a
+task-like row (`@on_success`, `@on_failure`, `@on_finish`) with attempts,
+retry and logs; a hook that does not fire has no row. Each attempt gets
+`RUSTFLOW_RUN_SUMMARY`, the path of a JSON file with the run id, key,
+pipeline name, state, trigger, logical interval and every task's id,
+state and attempts — no params, env or secrets.
+
+The schema part ships now; execution (firing, rows, summary file, API/CLI
+output) ships in the next part of RF-112.
+
 ## Storage
 
 Migration 4 adds `skipped` and `mapped` (RF-117) to the task state check and
@@ -119,6 +172,10 @@ open it, not while they are running.
 |---|---|
 | unknown `trigger_rule` name | `invalid_value` at `tasks.<id>.trigger_rule`, listing the rules |
 | `trigger_rule` not a string, `allow_failure` not a boolean | `invalid_type` |
+| a hook is not a mapping, or has no `command` | `invalid_type` / `missing_field` at `on_success`, `on_failure` or `on_finish` |
+| a hook names a DAG-only field (`depends_on`, `trigger_rule`, …) | `unknown_field` at `<hook>.<field>`, listing the hook fields |
+| a hook command is empty, or a hook setting is out of range or ill-typed | `invalid_value` / `invalid_type` at `<hook>.<field>` |
+| a hook uses `${output.…}` or `${map.…}`, or an undeclared `${params.…}` | `invalid_value` at the command element or env key |
 
 ## Tests
 
@@ -129,5 +186,10 @@ open it, not while they are running.
   propagation through a chain; `allow_failure` with `all_done`; a diamond
   finishing in both orders.
 - `crates/rustflow-dag/tests/rf112_schema.rs`: defaults and diagnostics.
+- `crates/rustflow-dag/tests/rf112_hooks_schema.rs`: absent hooks; every
+  hook setting parsing; hook diagnostics at the hook path (DAG-only fields,
+  empty command, bad numbers and booleans, bad env); hook placeholders
+  (`${params.…}` and `${run.…}` accepted, `${output.…}`, `${map.…}` and
+  undeclared parameters refused).
 - `crates/rustflow-core/tests/rf003_state.rs`: updated transition table.
 - Storage unit test: migration 4 on a version-3 database with data.

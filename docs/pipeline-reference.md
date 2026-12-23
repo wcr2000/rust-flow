@@ -141,6 +141,9 @@ rejects dependency cycles and tasks that depend on themselves (RF-002).
 | `params` | mapping | no | none | at most 64 entries | run parameters, by name | RF-119 (in RF-111 spec) |
 | `tasks` | mapping | yes | — | at least one task; keys are task IDs | the tasks | RF-001 |
 | `trigger` | mapping | no | none | keys below | start runs when datasets are updated | RF-121 |
+| `on_success` | mapping | no | none | keys below | hook command run once when a run ends `succeeded`; schema only so far, execution in the next RF-112 part | RF-112 |
+| `on_failure` | mapping | no | none | keys below | hook command run once when a run ends `failed` | RF-112 |
+| `on_finish` | mapping | no | none | keys below | hook command run once when a run ends, succeeded or failed | RF-112 |
 
 ## `params` entries
 
@@ -534,3 +537,26 @@ injects the value; other tasks and the local engines refuse it at start.
 Not supported: Kubernetes Jobs, init containers, volumes, per-task service
 accounts, image pull secrets, GPU resources and tolerations. See RF-120 for
 lifecycle, exit codes, secrets handling and output transport.
+
+## Pipeline hooks (RF-112, ADR-032)
+
+`on_success`, `on_failure` and `on_finish` sit at the top level beside
+`tasks`, each one command with these keys: `command` (required, argv),
+`timeout_seconds`, `max_attempts`, `retry_delay_seconds`, `idempotent`,
+`env` (the task env rules). DAG-only fields (`depends_on`, `trigger_rule`,
+`allow_failure`, `map`, `produces`, `pool`, `runtime`, container keys,
+`sensor`, `max_concurrency`) are unknown fields there, and `defaults` does
+not apply to hooks. A hook is not a task: it is outside the plan and has
+no skipped row.
+
+Placeholders in a hook are `${params.NAME}` and `${run.FIELD}` only;
+`${output.…}` and `${map.…}` are refused. A `succeeded` run fires
+`on_success` then `on_finish`; a `failed` run fires `on_failure` then
+`on_finish`; a `canceled` run fires neither; a failed hook never changes
+the run's outcome.
+
+Schema support ships now: a pipeline with hooks validates and parses, and
+the snapshot keeps the hook definitions. Execution — firing the hook, its
+`@on_success` / `@on_failure` / `@on_finish` record, and the
+`RUSTFLOW_RUN_SUMMARY` JSON file — ships in the next RF-112 part, so until
+then a hook is accepted and not run.
