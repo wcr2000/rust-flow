@@ -96,8 +96,8 @@ impl MemoryLimit {
         let subtree = std::fs::read_to_string(&subtree_path).unwrap_or_default();
         if !lists(&subtree, "memory") {
             return Err(format!(
-                "the `memory` controller is not enabled for child cgroups of {} ({})",
-                base.display(),
+                "the `memory` controller is not enabled for child cgroups in {} ({})",
+                subtree_path.display(),
                 subtree.trim()
             ));
         }
@@ -248,18 +248,22 @@ mod tests {
     #[test]
     fn a_cgroup_gets_the_limit_and_is_removed_afterwards() {
         let fake = FakeRoot::new("limit", "cpu memory pids\n", "memory pids\n");
-        let dir = {
-            let limit = MemoryLimit::create_at(&fake.base, "attempt-1", 512 << 20).unwrap();
-            assert_eq!(
-                std::fs::read_to_string(fake.base.join("attempt-1/memory.max")).unwrap(),
-                (512u64 << 20).to_string()
-            );
-            assert_eq!(
-                std::fs::read_to_string(fake.base.join("attempt-1/memory.swap.max")).unwrap(),
-                "0"
-            );
-            limit.dir.clone()
-        };
+        let limit = MemoryLimit::create_at(&fake.base, "attempt-1", 512 << 20).unwrap();
+        let dir = limit.dir.clone();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("memory.max")).unwrap(),
+            (512u64 << 20).to_string()
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("memory.swap.max")).unwrap(),
+            "0"
+        );
+        // A cgroup's files are not directory entries, so `rmdir` removes a
+        // real cgroup with them in place; a directory in tmp has to be
+        // emptied first.
+        std::fs::remove_file(dir.join("memory.max")).unwrap();
+        std::fs::remove_file(dir.join("memory.swap.max")).unwrap();
+        drop(limit);
         assert!(
             !dir.exists(),
             "the cgroup is removed when the limit is dropped"
@@ -321,10 +325,11 @@ mod tests {
     #[test]
     fn a_dropped_limit_leaves_nothing_behind() {
         let fake = FakeRoot::new("drop", "memory\n", "memory\n");
-        let dir = {
-            let limit = MemoryLimit::create_at(&fake.base, "attempt-6", 6 << 20).unwrap();
-            limit.dir.clone()
-        };
+        let limit = MemoryLimit::create_at(&fake.base, "attempt-6", 6 << 20).unwrap();
+        let dir = limit.dir.clone();
+        std::fs::remove_file(dir.join("memory.max")).unwrap();
+        std::fs::remove_file(dir.join("memory.swap.max")).unwrap();
+        drop(limit);
         assert!(!dir.exists());
     }
 
