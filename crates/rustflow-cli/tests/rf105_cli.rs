@@ -675,8 +675,8 @@ fn token_role_changes_a_role_in_place_and_records_it() {
     let d = TempDir::new("rf105-role");
     let state = d.state();
     let db = d.path("state/rustflow.db");
-    // A time after 2030-01-01 and before 2031-06-01.
-    const IN_2030: UnixMillis = UnixMillis(1_900_000_000_000);
+    // A time before the 2030-01-01 expiry the token is created with.
+    const BEFORE_2030: UnixMillis = UnixMillis(1_800_000_000_000);
 
     let o = rustflow(&[
         "token",
@@ -720,7 +720,7 @@ fn token_role_changes_a_role_in_place_and_records_it() {
             "2030-01-01T00:00:00Z"
         );
         assert_eq!(record.revoked_at, None);
-        let bearer = store.token_for_bearer(&value, IN_2030).unwrap().unwrap();
+        let bearer = store.token_for_bearer(&value, BEFORE_2030).unwrap().unwrap();
         assert_eq!(bearer.role, Role::Admin);
     }
 
