@@ -82,7 +82,7 @@ on_success:
   command:
     - sh
     - -c
-    - 'echo "hook=${run.id} key=${run.key} batch=${params.batch} task=$RUSTFLOW_TASK_ID attempt=$RUSTFLOW_ATTEMPT summary=$RUSTFLOW_RUN_SUMMARY"'
+    - 'echo "hook=${run.id} key=${run.key} batch=${params.batch} task=$RUSTFLOW_TASK_ID attempt=$RUSTFLOW_ATTEMPT summary=$RUSTFLOW_RUN_SUMMARY"; cat "$RUSTFLOW_RUN_SUMMARY"'
 on_finish:
   command:
     - sh
@@ -118,7 +118,10 @@ fn a_succeeded_run_runs_its_hooks_with_the_summary() {
         )),
         "{text}"
     );
-    let body = std::fs::read_to_string(&path).expect("summary file");
+    let body = text
+        .lines()
+        .find(|l| l.starts_with('{'))
+        .expect("the summary on the hook's stdout");
     let expected = format!(
         r#"{{"run_id":"{run}","key":"k","pipeline":"hooked","state":"succeeded","trigger":"manual","logical_start":null,"logical_end":null,"tasks":[{{"id":"export","state":"succeeded","attempts":1}}]}}"#
     );
@@ -137,7 +140,6 @@ fn a_succeeded_run_runs_its_hooks_with_the_summary() {
         finish.contains(&format!("task=@on_finish summary={path}")),
         "the same summary for @on_finish: {finish}"
     );
-    let _ = std::fs::remove_file(&path);
 }
 
 const FAILED: &str = r#"
@@ -149,7 +151,7 @@ tasks:
 on_success:
   command: [sh, -c, "echo should-not-run"]
 on_failure:
-  command: [sh, -c, 'echo "failed summary=$RUSTFLOW_RUN_SUMMARY"']
+  command: [sh, -c, 'echo "failed summary=$RUSTFLOW_RUN_SUMMARY"; cat "$RUSTFLOW_RUN_SUMMARY"']
 on_finish:
   command: [sh, -c, 'echo "finish summary=$RUSTFLOW_RUN_SUMMARY"']
 "#;
@@ -174,8 +176,11 @@ fn a_failed_run_runs_on_failure_and_on_finish_with_the_failed_summary() {
     );
     assert_eq!(stdout(&store, &run, "@on_success"), "");
 
-    let path = summary_path(&store, &run, "@on_failure");
-    let body = std::fs::read_to_string(&path).expect("summary file");
+    let text = stdout(&store, &run, "@on_failure");
+    let body = text
+        .lines()
+        .find(|l| l.starts_with('{'))
+        .expect("the summary on the hook's stdout");
     assert!(
         body.contains(r#""state":"failed""#),
         "the run's outcome: {body}"
@@ -189,7 +194,6 @@ fn a_failed_run_runs_on_failure_and_on_finish_with_the_failed_summary() {
         RunState::Failed,
         "a hook never changes the run's outcome"
     );
-    let _ = std::fs::remove_file(&path);
 }
 
 fn mark() -> &'static str {
@@ -268,7 +272,7 @@ on_success:
   command:
     - sh
     - -c
-    - 'n=$(cat "$MARK" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$MARK"; echo "try $n summary=$RUSTFLOW_RUN_SUMMARY"; [ "$n" -ge 2 ]'
+    - 'n=$(cat "$MARK" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$MARK"; echo "try $n summary=$RUSTFLOW_RUN_SUMMARY"; cat "$RUSTFLOW_RUN_SUMMARY"; [ "$n" -ge 2 ]'
   env:
     MARK: { from_env: RF112_MARK }
 "#;
@@ -296,13 +300,16 @@ fn a_hook_retry_is_started_and_sees_the_same_summary() {
         .collect();
     assert_eq!(paths.len(), 2, "{text}");
     assert_eq!(paths[0], paths[1], "the retry saw the same file: {text}");
-    let body = std::fs::read_to_string(paths[0]).expect("summary file");
+    let body = text
+        .lines()
+        .filter(|l| l.starts_with('{'))
+        .next_back()
+        .expect("the summary on the hook's stdout");
     assert!(body.contains(&format!(r#"{{"run_id":"{run}""#)), "{body}");
     assert!(
         body.contains(r#""state":"succeeded""#)
             && body.contains(r#"[{"id":"export","state":"succeeded","attempts":1}]"#),
         "{body}"
     );
-    let _ = std::fs::remove_file(paths[0]);
     let _ = std::fs::remove_file(retry_mark());
 }
