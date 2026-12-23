@@ -318,6 +318,14 @@ CREATE TABLE run_dataset_event (
 );
 "#,
     },
+    PgMigration {
+        version: 22,
+        sql: r#"
+ALTER TABLE token_audit DROP CONSTRAINT token_audit_action_check;
+ALTER TABLE token_audit ADD CONSTRAINT token_audit_action_check
+    CHECK (action IN ('created', 'revoked', 'rotated', 'role_changed', 'renamed'));
+"#,
+    },
 ];
 
 #[cfg(test)]

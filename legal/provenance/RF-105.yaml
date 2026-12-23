@@ -41,6 +41,7 @@ destination_paths:
   - docs/adr/ADR-015-token-audit-trail.md
   - docs/adr/ADR-026-token-rotation.md
   - docs/adr/ADR-029-token-role-change.md
+  - docs/adr/ADR-031-token-rename.md
   - docs/operations.md
   - README.md
   - CHANGELOG.md

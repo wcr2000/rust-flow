@@ -1027,6 +1027,21 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
             say!("token {} role set to {}", t.name, t.role.as_str());
             Ok(ExitCode::SUCCESS)
         }
+        TokenAction::Rename { name, new_name } => {
+            let (_, mut store) = open_store(state_flag, "cli")?;
+            let Some(t) = store
+                .rename_token(name, new_name, now())
+                .map_err(|e| failed(format!("cannot rename token {name}: {e}")))?
+            else {
+                return Err(failed(format!("token {name} not found")));
+            };
+            if name == new_name {
+                say!("token {} unchanged", t.name);
+            } else {
+                say!("token {} renamed to {}", name, t.name);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         TokenAction::Create {
             name,
             role,

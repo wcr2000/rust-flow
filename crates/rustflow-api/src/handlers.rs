@@ -388,7 +388,7 @@ fn dispatch(
             no_query(query)?;
             match req.method.as_str() {
                 "DELETE" => revoke_token(state, name, now),
-                "PATCH" => set_token_role(state, req, name, now),
+                "PATCH" => patch_token(state, req, name, now),
                 _ => {
                     let mut e = ApiError::new(
                         405,
@@ -846,30 +846,56 @@ fn rotate_token(state: &ApiState, req: &Request, name: &str, now: UnixMillis) ->
     }
 }
 
-/// Change the role of a named token in place (RF-105 part 5, ADR-029). The
-/// body is a JSON object with only `role`; the token's value, expiry,
-/// creation time and name stay, and a role it already has writes nothing.
-fn set_token_role(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+/// Change what a named token is called or may do in place (RF-105 parts 5 and
+/// 6, ADR-029, ADR-031). The body is a JSON object with `role` or `name`; the
+/// token's value, expiry and creation time stay. Setting the role it already
+/// has or the name it already has writes nothing.
+fn patch_token(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
     let body = std::str::from_utf8(&req.body)
         .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
     let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
     let Json::Object(members) = &doc else {
         return Err(ApiError::bad("the request body must be a JSON object"));
     };
-    if let Some((k, _)) = members.iter().find(|(k, _)| !matches!(k.as_str(), "role")) {
+    if let Some((k, _)) = members
+        .iter()
+        .find(|(k, _)| !matches!(k.as_str(), "role" | "name"))
+    {
         return Err(ApiError::bad(format!(
-            "unknown field `{k}` in the request body; expected `role`"
+            "unknown field `{k}` in the request body; expected `role` or `name`"
         )));
     }
-    let role = match doc.get("role") {
-        Some(Json::String(s)) => Role::parse(s)
-            .ok_or_else(|| ApiError::bad("`role` must be `admin`, `operator` or `viewer`"))?,
-        Some(_) => return Err(ApiError::bad("`role` must be a string")),
-        None => return Err(ApiError::bad("`role` is required")),
-    };
-    match state.with_store(|st| st.set_token_role(name, role, now))? {
-        Some(record) => Ok((200, token_json(&record))),
-        None => Err(ApiError::not_found(format!("token `{name}`"))),
+    let has_role = members.iter().any(|(k, _)| k == "role");
+    let has_name = members.iter().any(|(k, _)| k == "name");
+    match (has_role, has_name) {
+        (true, true) => Err(ApiError::bad(
+            "the request body takes `role` or `name`, not both",
+        )),
+        (false, false) => Err(ApiError::bad("`role` or `name` is required")),
+        (true, false) => {
+            let role = match doc.get("role") {
+                Some(Json::String(s)) => Role::parse(s).ok_or_else(|| {
+                    ApiError::bad("`role` must be `admin`, `operator` or `viewer`")
+                })?,
+                Some(_) => return Err(ApiError::bad("`role` must be a string")),
+                None => return Err(ApiError::bad("`role` is required")),
+            };
+            match state.with_store(|st| st.set_token_role(name, role, now))? {
+                Some(record) => Ok((200, token_json(&record))),
+                None => Err(ApiError::not_found(format!("token `{name}`"))),
+            }
+        }
+        (false, true) => {
+            let new_name = match doc.get("name") {
+                Some(Json::String(s)) => s.clone(),
+                Some(_) => return Err(ApiError::bad("`name` must be a string")),
+                None => return Err(ApiError::bad("`name` is required")),
+            };
+            match state.with_store(|st| st.rename_token(name, &new_name, now))? {
+                Some(record) => Ok((200, token_json(&record))),
+                None => Err(ApiError::not_found(format!("token `{name}`"))),
+            }
+        }
     }
 }
 

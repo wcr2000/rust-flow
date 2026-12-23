@@ -136,11 +136,25 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-121's run dataset events, ADR-030):
-        // drop the table it adds and its version row.
+        // Undo the newest migration (RF-105 part 6 token rename, ADR-031):
+        // rebuild token_audit without the `renamed` action and drop its
+        // version row.
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "DROP TABLE run_dataset_event;
+            "CREATE TABLE token_audit_old (
+                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name       TEXT NOT NULL,
+                 action     TEXT NOT NULL CHECK (action IN ('created', 'revoked', 'rotated', 'role_changed')),
+                 at         INTEGER NOT NULL,
+                 actor      TEXT NOT NULL,
+                 role       TEXT NOT NULL CHECK (role IN ('admin', 'operator', 'viewer')),
+                 expires_at INTEGER
+             );
+             INSERT INTO token_audit_old (id, name, action, at, actor, role, expires_at)
+                 SELECT id, name, action, at, actor, role, expires_at FROM token_audit;
+             DROP TABLE token_audit;
+             ALTER TABLE token_audit_old RENAME TO token_audit;
+             CREATE INDEX token_audit_by_name ON token_audit (name, id);
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

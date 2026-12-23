@@ -140,13 +140,20 @@ Details: `specs/RF-130-scheduler-failover.md`.
   carries the new role from its next request; setting the role it already
   has is a no-op, a revoked token is refused with `409 conflict`, and an
   expired token can still change role.
-- Token creations, rotations, role changes and first revocations are
-  recorded in an
+- A named token can be renamed in place (RF-105 part 6, ADR-031):
+  `rustflow token rename NAME NEW_NAME` or the admin-only `PATCH
+  /api/v1/tokens/<name>` with `{"name":"NEW"}`. The value, role, expiry and
+  creation time stay and the same value authenticates under the new name;
+  the old name is freed for a new token, renaming to the name it already
+  has is a no-op, and a revoked token or a name already held is refused
+  with `409 conflict`. Before 22 the audit check does not allow `renamed`.
+- Token creations, rotations, role changes, renames and first revocations
+  are recorded in an
   append-only audit trail (RF-105 part 3, ADR-015): `GET
   /api/v1/audit/tokens` (admin only, optional `name` and `limit`) or
   `rustflow token audit [NAME] [--limit N]`. Each event carries the name,
-  `created`, `rotated`, `role_changed` or `revoked`, the time, the role,
-  the expiry at
+  `created`, `rotated`, `role_changed`, `renamed` or `revoked`, the time,
+  the role, the expiry at
   that time and the actor (`api` or `cli`); never the value or its hash.
   Revoking a token twice records one event, and tokens that existed
   before migration 14 get events from their next change on.
@@ -221,6 +228,7 @@ rustflow token create ci-nightly --role operator --expires-at 2027-01-01T00:00:0
 rustflow token list
 rustflow token rotate ci-deploy --expires-at 2027-06-01T00:00:00Z  # new value, printed once
 rustflow token role ci-nightly --role admin
+rustflow token rename ci-nightly ci-ops              # same value, new name
 rustflow token audit ci-deploy --limit 10
 rustflow token revoke ci-deploy
 ```

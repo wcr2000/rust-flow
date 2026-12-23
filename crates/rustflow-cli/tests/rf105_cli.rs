@@ -822,3 +822,166 @@ fn token_role_changes_a_role_in_place_and_records_it() {
         assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
     }
 }
+
+#[test]
+fn token_rename_changes_the_name_and_keeps_the_value() {
+    let d = TempDir::new("rf105-rename");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+    // A time before the 2030-01-01 expiry the token is created with.
+    const BEFORE_2030: UnixMillis = UnixMillis(1_800_000_000_000);
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--expires-at",
+        "2030-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let value = text(&o.stdout).lines().nth(1).unwrap().trim().to_owned();
+    let created_at = {
+        let store = Store::open(&db).unwrap();
+        store.token("ci").unwrap().unwrap().created_at
+    };
+
+    // The name changes; the value, role, expiry and creation time stay.
+    let o = rustflow(&["token", "rename", "ci", "ci-deploy", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout).trim(), "token ci renamed to ci-deploy");
+    {
+        let store = Store::open(&db).unwrap();
+        assert!(store.token("ci").unwrap().is_none());
+        let record = store.token("ci-deploy").unwrap().unwrap();
+        assert_eq!(record.role, Role::Operator);
+        assert_eq!(record.created_at, created_at);
+        assert_eq!(
+            record.expires_at,
+            Some(UnixMillis(1_893_456_000_000)),
+            "2030-01-01T00:00:00Z"
+        );
+        assert_eq!(record.revoked_at, None);
+        let bearer = store
+            .token_for_bearer(&value, BEFORE_2030)
+            .unwrap()
+            .unwrap();
+        assert_eq!(bearer.name, "ci-deploy");
+    }
+
+    // The list shows only the new name; the audit trail keeps the created row
+    // under the old name and records the rename under the new one.
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(
+        listed.contains("ci-deploy role=operator created="),
+        "{listed}"
+    );
+    assert!(!listed.contains("ci role="), "{listed}");
+    assert!(!listed.contains(&value), "{listed}");
+    let o = rustflow(&["token", "audit", "ci-deploy", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let audited = text(&o.stdout);
+    let lines: Vec<&str> = audited.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 1, "{audited}");
+    assert!(
+        lines[0]
+            .contains(" renamed ci-deploy role=operator by=cli expires=2030-01-01T00:00:00.000Z"),
+        "{audited}"
+    );
+    assert!(!audited.contains(&value), "{audited}");
+
+    // Renaming to the same name succeeds, prints an unchanged line and writes
+    // nothing.
+    let o = rustflow(&[
+        "token",
+        "rename",
+        "ci-deploy",
+        "ci-deploy",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout).trim(), "token ci-deploy unchanged");
+
+    // Unknown, taken, invalid and revoked names fail (exit 1) and change
+    // nothing.
+    let o = rustflow(&["token", "rename", "missing", "x", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("not found"), "{}", text(&o.stderr));
+    let o = rustflow(&[
+        "token",
+        "create",
+        "other",
+        "--role",
+        "viewer",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let o = rustflow(&[
+        "token",
+        "rename",
+        "ci-deploy",
+        "other",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("already exists"),
+        "{}",
+        text(&o.stderr)
+    );
+    let o = rustflow(&[
+        "token",
+        "rename",
+        "ci-deploy",
+        "bad name",
+        "--state-dir",
+        &state,
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    let o = rustflow(&["token", "revoke", "other", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let o = rustflow(&["token", "rename", "other", "x", "--state-dir", &state]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("revoked"), "{}", text(&o.stderr));
+    {
+        let store = Store::open(&db).unwrap();
+        assert_eq!(
+            store.token("ci-deploy").unwrap().unwrap().role,
+            Role::Operator
+        );
+        assert!(store.token("ci").unwrap().is_none());
+        assert!(store.token("x").unwrap().is_none());
+        assert!(store.token("other").unwrap().unwrap().revoked_at.is_some());
+        assert_eq!(store.token_audit(Some("ci-deploy"), 10).unwrap().len(), 1);
+    }
+
+    // Missing or extra names and options not meant for rename are usage
+    // errors (exit 2).
+    for args in [
+        vec!["token", "rename"],
+        vec!["token", "rename", "ci-deploy"],
+        vec!["token", "rename", "ci-deploy", "x", "extra"],
+        vec![
+            "token",
+            "rename",
+            "ci-deploy",
+            "x",
+            "--expires-at",
+            "2030-01-01T00:00:00Z",
+        ],
+        vec!["token", "rename", "ci-deploy", "x", "--limit", "5"],
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+    }
+}
