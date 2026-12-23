@@ -27,6 +27,7 @@ use rustflow_core::{AttemptState, RunState, TaskState, UnixMillis, new_run_id};
 
 pub use datasets::{
     ConsumeMode, ConsumerDef, ConsumerRecord, DatasetEvent, DatasetRecord, DatasetUpdate,
+    RunDatasetEvent,
 };
 pub use error::StoreError;
 pub use leader::Leadership;

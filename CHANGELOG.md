@@ -9,6 +9,14 @@ a minor version may change the pipeline format, the API or the store.
 
 ### Added
 
+- A dataset-triggered run records the events that started it (RF-121,
+  ADR-030): `rustflow status RUN_ID` prints a `dataset event <id> <dataset>
+  <time>` line for each, and `GET /api/v1/runs/{id}` (and the cancel
+  response) and `rustflow export` carry `dataset_events`
+  (`[{event_id, dataset, at}]`, oldest first, empty for a run no dataset
+  started). The record is a snapshot, so pruning the events leaves it;
+  history retention deletes it with the run. Schema migration 21 adds
+  `run_dataset_event` on SQLite and PostgreSQL.
 - In-place role change for named API tokens (RF-105 part 5, ADR-029):
   `PATCH /api/v1/tokens/<name>` with `{"role":"admin|operator|viewer"}` or
   `rustflow token role NAME --role ROLE` replaces a token's role under the

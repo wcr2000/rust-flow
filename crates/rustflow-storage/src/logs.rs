@@ -272,6 +272,7 @@ impl Store {
             "DELETE FROM task_output WHERE run_id = ?1",
             "DELETE FROM attempt WHERE run_id = ?1",
             "DELETE FROM event WHERE run_id = ?1",
+            "DELETE FROM run_dataset_event WHERE run_id = ?1",
             "DELETE FROM task_instance WHERE run_id = ?1",
             "DELETE FROM run WHERE run_id = ?1",
         ] {

@@ -672,6 +672,15 @@ pub(crate) fn status(
             run.run_key,
             run.created_at.to_rfc3339()
         );
+        for e in store.run_dataset_events(id).map_err(err)? {
+            let _ = writeln!(
+                out,
+                "  dataset event {} {} {}",
+                e.event_id,
+                e.dataset,
+                e.at.to_rfc3339()
+            );
+        }
         for t in store.tasks(id).map_err(err)? {
             let _ = writeln!(
                 out,

@@ -204,6 +204,12 @@ rustflow variable delete api_endpoint
   every dataset with its event count, the time and source of its latest
   event, and every dataset-triggered pipeline with what it waits for,
   whether it is paused and the datasets updated since its last run.
+- A dataset-triggered run records the events that started it (RF-121,
+  ADR-030): `rustflow status RUN_ID` prints a `dataset event <id> <dataset>
+  <time>` line for each, and `GET /api/v1/runs/{id}` and `rustflow export`
+  carry `dataset_events` (`[{event_id, dataset, at}]`, oldest first).
+  Pruning the events leaves that record; history retention deletes it with
+  the run.
 
 ```sh
 rustflow dataset update warehouse/orders

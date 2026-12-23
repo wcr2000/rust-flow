@@ -1366,8 +1366,10 @@ pub fn run_export_json(store: &Store, run_id: &str) -> Result<Option<String>, St
             .map(attempt_json);
         task_obj(t).raw("attempt_history", &array(history)).finish()
     });
+    let events = dataset_events_json(store, &run.run_id)?;
     Ok(Some(
         run_obj(&run)
+            .raw("dataset_events", &events)
             .raw("tasks", &array(items))
             .raw("graph", &graph)
             .finish(),
@@ -1428,7 +1430,24 @@ fn run_detail_json(store: &Store, r: &RunRecord) -> Result<String, StoreError> {
     } else {
         Some("request")
     };
-    Ok(run_obj(r).opt_str("cancel_reason", reason).finish())
+    let events = dataset_events_json(store, &r.run_id)?;
+    Ok(run_obj(r)
+        .opt_str("cancel_reason", reason)
+        .raw("dataset_events", &events)
+        .finish())
+}
+
+/// The dataset events that started a run (RF-121, ADR-030), as a JSON
+/// array; empty for a run no dataset started.
+fn dataset_events_json(store: &Store, run_id: &str) -> Result<String, StoreError> {
+    let events = store.run_dataset_events(run_id)?;
+    Ok(array(events.iter().map(|e| {
+        Obj::new()
+            .int("event_id", e.event_id)
+            .str("dataset", &e.dataset)
+            .time("at", e.at)
+            .finish()
+    })))
 }
 
 fn run_json(r: &RunRecord) -> String {
