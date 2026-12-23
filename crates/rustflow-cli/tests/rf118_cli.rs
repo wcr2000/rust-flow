@@ -155,7 +155,7 @@ fn prune_history_deletes_old_runs_and_keeps_the_newest() {
     assert_eq!(dry.status.code(), Some(0), "{}", text(&dry.stderr));
     let msg = text(&dry.stdout);
     assert!(
-        msg.starts_with("would delete 2 runs, 2 task instances, 2 attempts, "),
+        msg.starts_with("would delete 2 runs, 2 task instances, 0 hook instances, 2 attempts, "),
         "{msg}"
     );
     assert_eq!(status_of(&d, &old1).status.code(), Some(0));
@@ -186,7 +186,7 @@ fn prune_history_deletes_old_runs_and_keeps_the_newest() {
     ]);
     assert_eq!(
         text(&again.stdout),
-        "deleted 0 runs, 0 task instances, 0 attempts, 0 events, 0 outputs, 0 output chunks, 0 dataset events\n"
+        "deleted 0 runs, 0 task instances, 0 hook instances, 0 attempts, 0 events, 0 outputs, 0 output chunks, 0 dataset events\n"
     );
 }
 
@@ -230,7 +230,7 @@ fn serve_deletes_old_history_at_start() {
         }
     };
     assert!(
-        line.starts_with("deleted 1 runs, 1 task instances, "),
+        line.starts_with("deleted 1 runs, 1 task instances, 0 hook instances, "),
         "{line}"
     );
     let st = Command::new("kill")

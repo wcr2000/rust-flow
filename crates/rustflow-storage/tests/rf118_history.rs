@@ -105,6 +105,7 @@ fn old_finished_runs_are_deleted_with_everything_they_own() {
         HistoryReport {
             runs: 1,
             task_instances: 1,
+            hooks: 0,
             attempts: 1,
             events: events_before,
             outputs: 1,
@@ -248,4 +249,89 @@ fn a_new_run_after_pruning_works_and_other_pipelines_are_untouched() {
     assert!(exists(&store, &other));
     let next = finished_run(&mut store, "etl", at(40), at(40), RunState::Succeeded);
     assert!(exists(&store, &next));
+}
+
+/// A finished run with one task and both hook rows (`@on_success`,
+/// `@on_finish`) recorded, ended at `ended` (RF-112, ADR-032).
+fn finished_run_with_hooks(
+    store: &mut Store,
+    workflow: &str,
+    created: UnixMillis,
+    ended: UnixMillis,
+) -> String {
+    let run = NewRun {
+        workflow: workflow.into(),
+        snapshot: format!("version: 1\nname: {workflow}\ntasks:\n  a:\n    command: [\"true\"]\n"),
+        run_key: format!("manual:{}", rustflow_core::random_hex(4)),
+        trigger: Trigger::Manual,
+        logical_start: None,
+        logical_end: None,
+        tasks: vec![
+            NewTask {
+                task_id: "a".into(),
+                max_attempts: 1,
+            },
+            NewTask {
+                task_id: "@on_success".into(),
+                max_attempts: 1,
+            },
+            NewTask {
+                task_id: "@on_finish".into(),
+                max_attempts: 1,
+            },
+        ],
+    };
+    let run_id = store.create_run(&run, created).unwrap().run_id().to_owned();
+    store
+        .transition_run(&run_id, RunState::Queued, RunState::Running, created)
+        .unwrap();
+    store
+        .transition_task(
+            &TaskTransition {
+                run_id: &run_id,
+                task_id: "a",
+                from: TaskState::Pending,
+                to: TaskState::Ready,
+                eligible_at: None,
+                reason: "test",
+            },
+            created,
+        )
+        .unwrap();
+    let claim = store
+        .claim(&run_id, "a", "w1", UnixMillis(created.0 + 30_000), created)
+        .unwrap();
+    store
+        .finish_attempt_with_output(
+            claim.attempt_id,
+            claim.fence,
+            &Finish {
+                attempt_state: AttemptState::Succeeded,
+                exit_code: Some(0),
+                error: None,
+                task_state: TaskState::Succeeded,
+                eligible_at: None,
+            },
+            None,
+            ended,
+        )
+        .unwrap();
+    store
+        .transition_run(&run_id, RunState::Running, RunState::Succeeded, ended)
+        .unwrap();
+    run_id
+}
+
+#[test]
+fn hook_rows_are_counted_apart_from_task_instances() {
+    let mut store = Store::open_for_tests().unwrap();
+    let old = finished_run_with_hooks(&mut store, "hooked", at(0), at(0));
+    let newest = finished_run_with_hooks(&mut store, "hooked", at(1), at(1));
+    let report = store.prune_history(at(30), false, 100).unwrap();
+    assert_eq!(report.runs, 1);
+    assert_eq!(report.task_instances, 1);
+    assert_eq!(report.hooks, 2);
+    assert_eq!(report.attempts, 1);
+    assert!(!exists(&store, &old));
+    assert!(exists(&store, &newest));
 }

@@ -152,8 +152,11 @@ pub struct PruneReport {
 pub struct HistoryReport {
     /// Runs.
     pub runs: u64,
-    /// Task instances.
+    /// Task instances (pipeline tasks; hook rows are counted in `hooks`).
     pub task_instances: u64,
+    /// Hook task instances, `@on_success` / `@on_failure` / `@on_finish`
+    /// rows of the runs (RF-112, ADR-032).
+    pub hooks: u64,
     /// Attempts.
     pub attempts: u64,
     /// Event log entries.
@@ -253,7 +256,12 @@ impl Store {
         };
         let report = HistoryReport {
             runs: 1,
-            task_instances: count("SELECT COUNT(*) FROM task_instance WHERE run_id = ?1")?,
+            task_instances: count(
+                "SELECT COUNT(*) FROM task_instance WHERE run_id = ?1 AND task_id NOT LIKE '@%'",
+            )?,
+            hooks: count(
+                "SELECT COUNT(*) FROM task_instance WHERE run_id = ?1 AND task_id LIKE '@%'",
+            )?,
             attempts: count("SELECT COUNT(*) FROM attempt WHERE run_id = ?1")?,
             events: count("SELECT COUNT(*) FROM event WHERE run_id = ?1")?,
             outputs: count("SELECT COUNT(*) FROM task_output WHERE run_id = ?1")?,

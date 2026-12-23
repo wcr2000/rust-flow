@@ -1,10 +1,9 @@
 # RF-112 — Trigger rules, the `skipped` state and failures that do not fail the run
 
-Status: part implemented — trigger rules, `skipped` and `allow_failure`
-ship; pipeline hooks (`on_success`, `on_failure`, `on_finish`) ship their
-schema, their record and their process here (ADR-032); the `hooks` split
-in `rustflow status`, the API, export and retention is the next slice
-(see "Pipeline hooks" and `docs/adr/ADR-032-pipeline-hooks.md`)
+Status: implemented — trigger rules, `skipped` and `allow_failure`, and
+pipeline hooks (`on_success`, `on_failure`, `on_finish`: schema, record,
+process, and the `hooks` split in `rustflow status`, the API, export and
+retention; ADR-032)
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #24); no Airflow code was consulted.
 Builds on: RF-003 (states), RF-005 (tick, failure propagation).
@@ -145,7 +144,7 @@ retry and logs; a hook that does not fire has no row. Each attempt gets
 pipeline name, state, trigger, logical interval and every task's id,
 state and attempts — no params, env or secrets.
 
-The schema part ships now. Execution ships in slices: slice 1 records the
+Execution ships in slices: slice 1 records the
 hooks a run fires — the outcome hook and `@on_finish` become task-like rows
 (`hook` events) once the run's outcome is final, `@on_finish` waits
 `pending` until the outcome hook has ended, a canceled run records none, a
@@ -158,9 +157,22 @@ file the worker writes once per run into its private directory with
 `run_id`, `key`, `pipeline`, `state`, `trigger`, `logical_start`,
 `logical_end` and `tasks` (`id`, `state`, `attempts` for every task of the
 run, ordered by ID; hook rows left out, and no params, env or secrets).
-The same file serves every attempt and both hooks of the run. The `hooks`
-split in `rustflow status`, the API, export and retention follows in
-slice 3.
+The same file serves every attempt and both hooks of the run.
+
+Slice 3 splits hook rows from task rows wherever a run's rows are listed:
+
+- `rustflow status RUN` prints the task lines as before, hook rows left
+  out, then one line per hook row: `hook @on_success succeeded attempts
+  1/1` (the same state and attempt columns as a task line).
+- `GET /runs/{id}/tasks` answers `tasks` with the pipeline's tasks only and
+  `hooks` with the run's hook rows, each a task object with its
+  `attempt_history`, both arrays in task ID order (`@on_failure`,
+  `@on_finish`, `@on_success`). An empty `hooks` array when no hook fired.
+- `rustflow export` writes `run.json` with the same `tasks` / `hooks`
+  split and writes a hook attempt's log under `logs/<hook ID>/`.
+- `prune-history` counts hook rows as `hook instances` in its report,
+  apart from `task instances`; a hook row is deleted with its run like any
+  other row.
 
 ## Storage
 
@@ -217,4 +229,14 @@ open it, not while they are running.
   summary file; a failed run runs `@on_failure` and `@on_finish` and its
   summary says `failed`; `@on_finish` starts after the outcome hook has
   ended; a hook retry is started and sees the same summary file.
+- `crates/rustflow-api/tests/rf112_hooks_api.rs`: `GET /runs/{id}/tasks`
+  and the export JSON put hook rows under `hooks` and the tasks under
+  `tasks`, each hook with its `attempt_history`; an empty `hooks` array
+  when no hook fired.
+- `crates/rustflow-cli/tests/rf112_hooks_cli.rs`: `rustflow status` prints
+  one `hook` line per hook row after the task lines; `rustflow export`
+  writes the hook's log under `logs/<hook ID>/`; `prune-history` reports
+  `hook instances` apart from `task instances`.
+- `crates/rustflow-storage/tests/rf118_history.rs`: hook rows are counted
+  as `hooks`, not as `task_instances`.
 - Storage unit test: migration 4 on a version-3 database with data.
