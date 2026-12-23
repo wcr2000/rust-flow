@@ -3,7 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use rustflow_dag::{DiagnosticKind as K, EnvValue, load_pipeline};
+use rustflow_dag::{
+    DiagnosticKind as K, EnvValue, HOOK_ON_FAILURE, HOOK_ON_FINISH, HOOK_ON_SUCCESS,
+    is_hook_task_id, load_pipeline,
+};
 
 #[test]
 fn absent_hooks_are_none() {
@@ -103,4 +106,27 @@ fn hook_env_references_share_the_task_rules() {
             .any(|x| x.kind == K::InvalidType && x.path == "on_success.env.BAD"),
         "{d}"
     );
+}
+
+#[test]
+fn a_hook_is_found_by_its_reserved_task_id() {
+    let spec = load_pipeline(
+        "version: 1\nname: p\ntasks:\n  a:\n    command: [\"x\"]\n\
+         on_success:\n  command: [\"notify\", \"ok\"]\n\
+         on_finish:\n  command: [\"audit\"]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        spec.hook(HOOK_ON_SUCCESS).map(|h| h.command.clone()),
+        Some(vec!["notify".to_owned(), "ok".to_owned()])
+    );
+    assert_eq!(
+        spec.hook(HOOK_ON_FINISH).map(|h| h.command.clone()),
+        Some(vec!["audit".to_owned()])
+    );
+    assert!(spec.hook(HOOK_ON_FAILURE).is_none(), "not declared");
+    assert!(spec.hook("a").is_none(), "a task is not a hook");
+    assert!(is_hook_task_id("@on_finish"));
+    assert!(!is_hook_task_id("on_finish"));
+    assert!(!is_hook_task_id("a"));
 }

@@ -569,6 +569,25 @@ pub struct TaskDefaults {
     pub idempotent: Option<bool>,
 }
 
+/// Reserved task ID a fired `on_success` hook is recorded under (RF-112,
+/// ADR-032). `@` is not allowed in a pipeline task ID, so a hook row never
+/// collides with a task and no name is reserved away from authors.
+pub const HOOK_ON_SUCCESS: &str = "@on_success";
+
+/// Reserved task ID a fired `on_failure` hook is recorded under (RF-112).
+pub const HOOK_ON_FAILURE: &str = "@on_failure";
+
+/// Reserved task ID a fired `on_finish` hook is recorded under (RF-112).
+pub const HOOK_ON_FINISH: &str = "@on_finish";
+
+/// Every reserved hook task ID.
+pub const HOOK_TASK_IDS: [&str; 3] = [HOOK_ON_SUCCESS, HOOK_ON_FAILURE, HOOK_ON_FINISH];
+
+/// Whether `task_id` is one of the reserved hook task IDs (ADR-032).
+pub fn is_hook_task_id(task_id: &str) -> bool {
+    HOOK_TASK_IDS.contains(&task_id)
+}
+
 /// A pipeline hook: a command run once when a run finishes (RF-112, ADR-032).
 /// It is not a task of the DAG: nothing depends on it, it has no trigger
 /// rule, map or container, and its outcome never changes the run's.
@@ -634,6 +653,21 @@ pub struct PipelineSpec {
     pub on_failure: Option<HookSpec>,
     /// Hook run once when a run ends, succeeded or failed (RF-112).
     pub on_finish: Option<HookSpec>,
+}
+
+impl PipelineSpec {
+    /// The hook recorded under the reserved `task_id` (`@on_success`,
+    /// `@on_failure`, `@on_finish`), if the pipeline declares it (RF-112,
+    /// ADR-032). `None` for any other ID, a declared pipeline task included:
+    /// hooks live beside `tasks`, never inside it.
+    pub fn hook(&self, task_id: &str) -> Option<&HookSpec> {
+        match task_id {
+            HOOK_ON_SUCCESS => self.on_success.as_ref(),
+            HOOK_ON_FAILURE => self.on_failure.as_ref(),
+            HOOK_ON_FINISH => self.on_finish.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 /// Decode a document tree into a [`PipelineSpec`], collecting every problem.

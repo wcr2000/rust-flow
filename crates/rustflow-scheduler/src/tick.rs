@@ -5,7 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rustflow_core::{Json, RunState, TaskState, UnixMillis, aggregate_run};
-use rustflow_dag::{PipelineSpec, TriggerRule, load_pipeline, plan};
+use rustflow_dag::{
+    HOOK_ON_FAILURE, HOOK_ON_FINISH, HOOK_ON_SUCCESS, PipelineSpec, TriggerRule, load_pipeline,
+    plan,
+};
 use rustflow_storage::{
     Admission, AttemptRecord, CreatedRun, Expansion, Finish, FinishOutcome, NewRun, NewTask,
     RunRecord, Store, StoreError, TaskTransition, Trigger, WaitReason, base_task_id, copy_index,
@@ -143,19 +146,31 @@ enum TaskMode {
 /// cannot be used, falls back to the stored bound, the default delay and
 /// non-idempotent, so a result is never dropped.
 fn policy_for(store: &Store, specs: &mut Specs, attempt: &AttemptRecord) -> Result<TaskMode> {
-    let task = match specs.get(store, &attempt.run_id) {
-        Ok(spec) => spec.tasks.get(base_task_id(&attempt.task_id)),
-        Err(SchedulerError::Snapshot { .. }) => None,
-        Err(e) => return Err(e),
-    };
-    if let Some(sensor) = task.and_then(SensorPolicy::from_spec) {
-        return Ok(TaskMode::Sensor(sensor));
-    }
-    let mut policy = task.map(TaskPolicy::from_spec).unwrap_or(TaskPolicy {
+    let fallback = TaskPolicy {
         max_attempts: 1,
         retry_delay: DEFAULT_RETRY_DELAY,
         idempotent: false,
-    });
+    };
+    let policy = match specs.get(store, &attempt.run_id) {
+        Ok(spec) => {
+            let task = spec.tasks.get(base_task_id(&attempt.task_id));
+            if let Some(sensor) = task.and_then(SensorPolicy::from_spec) {
+                return Ok(TaskMode::Sensor(sensor));
+            }
+            // A hook row (`@on_success`, `@on_failure`, `@on_finish`) has no
+            // task of its own in the DAG; its policy comes from the hook
+            // (ADR-032).
+            match task {
+                Some(t) => TaskPolicy::from_spec(t),
+                None => spec
+                    .hook(&attempt.task_id)
+                    .map_or_else(|| fallback.clone(), TaskPolicy::from_hook),
+            }
+        }
+        Err(SchedulerError::Snapshot { .. }) => fallback,
+        Err(e) => return Err(e),
+    };
+    let mut policy = policy;
     if let Some(record) = store.task(&attempt.run_id, &attempt.task_id)? {
         policy.max_attempts = record.max_attempts;
     }
@@ -350,6 +365,19 @@ pub fn tick_scoped(
             continue;
         }
         if let Err(e) = tick_run(store, &mut specs, &mut report, &run, now, admit_only) {
+            skip_run(&mut report, &run.run_id, e)?;
+        }
+    }
+
+    // 3. Hooks of runs that already ended (RF-112, ADR-032): an `@on_finish`
+    // waiting for its outcome hook starts once that hook has ended, and a
+    // hook retry starts when its delay has passed. A hook never changes the
+    // run's state, which is final.
+    for run in store.open_hook_runs()? {
+        if report.skipped_runs.iter().any(|(id, _)| *id == run.run_id) {
+            continue;
+        }
+        if let Err(e) = tick_hooks(store, &mut report, &run, now) {
             skip_run(&mut report, &run.run_id, e)?;
         }
     }
@@ -684,6 +712,7 @@ fn tick_run(
     {
         path.push((current, target));
     }
+    let mut reached: Option<RunState> = None;
     for (from, to) in path {
         if skip_conflict(store.transition_run(run_id, from, to, now))?.is_none() {
             break;
@@ -693,6 +722,108 @@ fn tick_run(
             from,
             to,
         });
+        reached = Some(to);
+    }
+    // The run's outcome is final now; the hooks it fires are recorded after
+    // it, under reserved IDs, and never change it (RF-112, ADR-032).
+    if let Some(outcome) = reached
+        && outcome.is_terminal()
+    {
+        fire_hooks(store, specs, run_id, outcome, now)?;
+    }
+    Ok(())
+}
+
+/// Record the hooks a run that just ended fires (RF-112, ADR-032): the
+/// outcome hook (`on_success` for a `succeeded` run, `on_failure` for a
+/// `failed` one) as `ready`, and `on_finish` as `ready` — or `pending` while
+/// an outcome hook is declared, so it starts only after that hook's last
+/// attempt ends. A `canceled` run fires nothing. The run keeps its state.
+fn fire_hooks(
+    store: &mut Store,
+    specs: &mut Specs,
+    run_id: &str,
+    outcome: RunState,
+    now: UnixMillis,
+) -> Result<()> {
+    if !matches!(outcome, RunState::Succeeded | RunState::Failed) {
+        // A `canceled` run fires neither hook.
+        return Ok(());
+    }
+    let (outcome_hook, on_finish) = {
+        let spec = specs.get(store, run_id)?;
+        let outcome_hook = match outcome {
+            RunState::Succeeded => spec
+                .on_success
+                .as_ref()
+                .map(|h| (HOOK_ON_SUCCESS, h.max_attempts.unwrap_or(1).max(1))),
+            RunState::Failed => spec
+                .on_failure
+                .as_ref()
+                .map(|h| (HOOK_ON_FAILURE, h.max_attempts.unwrap_or(1).max(1))),
+            _ => None,
+        };
+        (
+            outcome_hook,
+            spec.on_finish
+                .as_ref()
+                .map(|h| h.max_attempts.unwrap_or(1).max(1)),
+        )
+    };
+    if let Some((task_id, max_attempts)) = outcome_hook {
+        store.fire_hook(run_id, task_id, TaskState::Ready, max_attempts, now)?;
+    }
+    if let Some(max_attempts) = on_finish {
+        let state = if outcome_hook.is_some() {
+            TaskState::Pending
+        } else {
+            TaskState::Ready
+        };
+        store.fire_hook(run_id, HOOK_ON_FINISH, state, max_attempts, now)?;
+    }
+    Ok(())
+}
+
+/// One pass over the hooks of a run that has ended (RF-112, ADR-032): start
+/// a waiting `@on_finish` once the outcome hook has ended, and start a hook
+/// whose retry delay has passed. Nothing else moves: a hook that ended
+/// `failed`, `needs_review` or `canceled` stays as it is and the run with it.
+fn tick_hooks(
+    store: &mut Store,
+    report: &mut TickReport,
+    run: &RunRecord,
+    now: UnixMillis,
+) -> Result<()> {
+    let run_id = run.run_id.as_str();
+    let rows = store.tasks(run_id)?;
+    // `needs_review` is not terminal, but the hook has no attempt left, so it
+    // does not hold up `@on_finish`.
+    let ended = |s: TaskState| s.is_terminal() || s == TaskState::NeedsReview;
+    let outcome_ended = rows
+        .iter()
+        .filter(|t| t.task_id == HOOK_ON_SUCCESS || t.task_id == HOOK_ON_FAILURE)
+        .all(|t| ended(t.state));
+    for t in &rows {
+        if !rustflow_dag::is_hook_task_id(&t.task_id) {
+            continue;
+        }
+        let (to, reason) = match t.state {
+            TaskState::Pending if t.task_id == HOOK_ON_FINISH && outcome_ended => {
+                (TaskState::Ready, "the outcome hook ended")
+            }
+            TaskState::RetryWait if t.eligible_at.is_none_or(|at| at <= now) => {
+                (TaskState::Ready, "retry delay passed")
+            }
+            _ => continue,
+        };
+        let m = TaskMove {
+            run_id,
+            task_id: &t.task_id,
+            from: t.state,
+            to,
+            reason,
+        };
+        move_task(store, report, &m, now)?;
     }
     Ok(())
 }
