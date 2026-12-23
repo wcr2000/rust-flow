@@ -355,6 +355,9 @@ pub struct TaskSpec {
     /// Run `command` in a container instead of as a process on the worker
     /// (RF-120, `runtime: container`).
     pub container: Option<ContainerSpec>,
+    /// Memory limit for a process task (RF-113, ADR-033): the bytes of
+    /// `resources.memory`. `None` means no limit.
+    pub memory_bytes: Option<u64>,
     /// Wait for a condition by running `command` as a probe on a fixed
     /// interval (RF-104). `None` means the task runs once.
     pub sensor: Option<SensorSpec>,
@@ -738,7 +741,8 @@ const TASK_FIELDS: &[&str] = &[
     "sensor",
 ];
 const RESOURCE_FIELDS: &[&str] = &["cpu", "memory"];
-/// Task fields that only `runtime: container` accepts (RF-120).
+/// Task fields that only `runtime: container` accepts (RF-120);
+/// `resources` is accepted on a process task for `memory` only (ADR-033).
 const CONTAINER_FIELDS: &[&str] = &[
     "image",
     "resources",
@@ -1767,7 +1771,7 @@ impl Decoder {
                 None
             }
         };
-        let container = self.container(&f, path);
+        let (container, memory_bytes) = self.container(&f, path)?;
         let sensor = self.sensor(&f, path);
         let has_sensor = sensor.as_ref().is_some_and(Option::is_some);
         if has_sensor {
@@ -1833,17 +1837,19 @@ impl Decoder {
             map: map?,
             produces: produces?,
             pool: pool?,
-            container: container?,
+            container,
+            memory_bytes,
             sensor: sensor?,
         })
     }
 
-    /// `runtime` and the container fields of a task (RF-120).
+    /// `runtime`, the container fields of a task (RF-120) and a process
+    /// task's `resources.memory` (RF-113, ADR-033).
     fn container(
         &mut self,
         f: &BTreeMap<&str, &Value>,
         path: &str,
-    ) -> Option<Option<ContainerSpec>> {
+    ) -> Option<(Option<ContainerSpec>, Option<u64>)> {
         let is_container = match f.get("runtime") {
             None => false,
             Some(Value::Str(s)) if s == "process" => false,
@@ -1864,6 +1870,9 @@ impl Decoder {
         if !is_container {
             let mut ok = true;
             for key in CONTAINER_FIELDS {
+                if *key == "resources" {
+                    continue;
+                }
                 if f.contains_key(*key) {
                     self.push(
                         K::InvalidValue,
@@ -1873,7 +1882,39 @@ impl Decoder {
                     ok = false;
                 }
             }
-            return ok.then_some(None);
+            let mut memory_bytes = None;
+            if let Some(v) = f.get("resources") {
+                let errors_before = self.diags.len();
+                let rp = join(path, "resources");
+                match v {
+                    Value::Map(entries) => {
+                        let rf = self.fields(entries, &rp, RESOURCE_FIELDS);
+                        if rf.contains_key("cpu") {
+                            self.push(
+                                K::InvalidValue,
+                                join(&rp, "cpu"),
+                                "`cpu` needs `runtime: container`; a process task has no CPU limit (ADR-033)"
+                                    .into(),
+                            );
+                        }
+                        if rf.contains_key("memory") {
+                            memory_bytes = self
+                                .quantity(
+                                    rf.get("memory").copied(),
+                                    &join(&rp, "memory"),
+                                    parse_memory,
+                                    "a memory amount such as \"512Mi\" or \"4Gi\" (6Mi to 16Ti)",
+                                )
+                                .map(|(_, n)| n);
+                        }
+                    }
+                    other => self.wrong_type(&rp, "a mapping with `memory`", other),
+                }
+                if self.diags.len() != errors_before {
+                    ok = false;
+                }
+            }
+            return ok.then_some((None, memory_bytes));
         }
         let errors_before = self.diags.len();
         let image = self.required(f, path, "image").and_then(|v| match v {
@@ -1934,16 +1975,19 @@ impl Decoder {
         if self.diags.len() != errors_before {
             return None;
         }
-        Some(Some(ContainerSpec {
-            image: image?,
-            cpu_millis: cpu.as_ref().map(|(_, n)| *n),
-            cpu: cpu.map(|(s, _)| s),
-            memory_bytes: memory.as_ref().map(|(_, n)| *n),
-            memory: memory.map(|(s, _)| s),
-            node_selector: node_selector?,
-            labels: labels?,
-            annotations: annotations?,
-        }))
+        Some((
+            Some(ContainerSpec {
+                image: image?,
+                cpu_millis: cpu.as_ref().map(|(_, n)| *n),
+                cpu: cpu.map(|(s, _)| s),
+                memory_bytes: memory.as_ref().map(|(_, n)| *n),
+                memory: memory.map(|(s, _)| s),
+                node_selector: node_selector?,
+                labels: labels?,
+                annotations: annotations?,
+            }),
+            None,
+        ))
     }
 
     /// An optional quantity written as a string (or a plain number).

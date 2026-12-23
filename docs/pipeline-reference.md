@@ -198,14 +198,15 @@ mapping:
 | `pool` | string | no | `default` | 1–64 characters of `[A-Za-z0-9_-]` | worker pool that runs the task | RF-113 |
 | `runtime` | string | no | `process` | `process` or `container` | how the task runs | RF-120 |
 | `image` | string | with `container` | — | 1–512 printable ASCII characters, no spaces, not starting with `-` | image to run (container only) | RF-120 |
-| `resources` | mapping | no | none | keys below | CPU and memory limits (container only) | RF-120 |
+| `resources` | mapping | no | none | keys below | `memory` limit for a process task; `cpu` and `memory` limits for a container | RF-120, RF-113 |
 | `node_selector` | mapping | no | none | label keys and label values; ≤ 64 entries | Kubernetes node selector (container only) | RF-120 |
 | `labels` | mapping | no | none | label keys and label values; ≤ 64 entries | labels on the container or pod (container only) | RF-120 |
 | `annotations` | mapping | no | none | label keys; string values ≤ 4096 characters, no NUL; ≤ 64 entries | Kubernetes pod annotations (container only) | RF-120 |
 | `sensor` | mapping | no | none | keys below | wait for a condition by running `command` as a probe on a fixed interval | RF-104 |
 
-`image`, `resources`, `node_selector`, `labels` and `annotations` are
-refused unless `runtime: container`. Label keys are an optional DNS prefix
+`image`, `node_selector`, `labels` and `annotations` are refused unless
+`runtime: container`. `resources` on a process task accepts `memory` only
+(ADR-033); `cpu` needs `runtime: container`. Label keys are an optional DNS prefix
 and `/`, then 1 to 63 characters of `[A-Za-z0-9._-]` starting and ending
 with a letter or digit; keys starting with `rustflow.` are refused. Label
 values are empty or 1 to 63 characters of the same set, starting and ending
@@ -270,10 +271,13 @@ or `never used`; the write is coarse and best effort.
 
 | Key | Type | Required | Default | Limits | Meaning | Spec |
 |---|---|---|---|---|---|---|
-| `cpu` | string or number | no | none | `"2"`, `"0.5"`, `"500m"`; at most 3 decimals; 10m to 1000 cores | CPU limit, also the Kubernetes request | RF-120 |
-| `memory` | string or number | no | none | bytes, or a number with `Ki Mi Gi Ti k M G T`; 6Mi to 16Ti | memory limit, also the Kubernetes request | RF-120 |
+| `cpu` | string or number | no | none | `"2"`, `"0.5"`, `"500m"`; at most 3 decimals; 10m to 1000 cores | CPU limit (container only), also the Kubernetes request | RF-120 |
+| `memory` | string or number | no | none | bytes, or a number with `Ki Mi Gi Ti k M G T`; 6Mi to 16Ti | memory limit: per attempt on a process task (cgroup, ADR-033) or on the container, also the Kubernetes request | RF-120, RF-113 |
 
-Separate requests and limits are not supported (RF-120).
+Separate requests and limits are not supported (RF-120). A process task's
+`resources.memory` is enforced per attempt by the worker on Linux (ADR-033);
+the runtime slice ships after the schema, until then the value is decoded
+and stored only.
 
 ### `sensor` keys
 

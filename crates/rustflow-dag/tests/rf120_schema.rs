@@ -101,5 +101,5 @@ tasks:
         "{d}"
     );
     assert!(has(K::InvalidValue, "tasks.d.image"), "{d}");
-    assert!(has(K::InvalidValue, "tasks.d.resources"), "{d}");
+    assert!(has(K::InvalidValue, "tasks.d.resources.cpu"), "{d}");
 }
