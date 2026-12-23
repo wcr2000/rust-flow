@@ -9,6 +9,7 @@
 #[cfg(not(unix))]
 compile_error!("rustflow-executor supports Linux and macOS (Unix process groups) only");
 
+mod memory;
 mod process;
 mod slots;
 
@@ -49,6 +50,14 @@ pub struct ProcessSpec {
     pub max_output_bytes: usize,
     /// How long to wait for output pipes to close once the process is gone.
     pub drain_timeout: Duration,
+    /// Memory limit for the attempt (RF-113, ADR-033): the bytes of a
+    /// process task's `resources.memory`. `None` means no limit. When set,
+    /// the attempt runs in its own cgroup v2 on Linux; a host that cannot
+    /// enforce the limit refuses the attempt before the process starts.
+    pub memory_bytes: Option<u64>,
+    /// Task ID this process runs for, named in a memory-limit refusal
+    /// (RF-113); `None` when the spec is used directly.
+    pub task: Option<String>,
 }
 
 impl ProcessSpec {
@@ -63,6 +72,8 @@ impl ProcessSpec {
             grace: Duration::from_secs(5),
             max_output_bytes: 1024 * 1024,
             drain_timeout: Duration::from_secs(2),
+            memory_bytes: None,
+            task: None,
         }
     }
 }
@@ -78,6 +89,8 @@ impl std::fmt::Debug for ProcessSpec {
             .field("grace", &self.grace)
             .field("max_output_bytes", &self.max_output_bytes)
             .field("drain_timeout", &self.drain_timeout)
+            .field("memory_bytes", &self.memory_bytes)
+            .field("task", &self.task)
             .finish()
     }
 }

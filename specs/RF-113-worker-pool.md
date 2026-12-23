@@ -6,9 +6,8 @@ versioned task bundles and the registry's bundle label ship per
 `docs/adr/ADR-020-versioned-task-bundles.md` and
 `docs/adr/ADR-021-worker-registry-bundle-label.md`; unserved requirements
 are reported per `docs/adr/ADR-024-unserved-requirements.md`; a process
-task's `resources.memory` is parsed and snapshotted per
-`docs/adr/ADR-033-per-task-memory-limit.md` (enforcement on Linux workers
-is the next slice).
+task's `resources.memory` is parsed, snapshotted and enforced per
+`docs/adr/ADR-033-per-task-memory-limit.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #25); no Airflow code was consulted.
 Builds on: RF-003 (claims, fences, leases), RF-004 (executor), RF-005
@@ -266,26 +265,33 @@ refused on a process task: a process has no CPU limit in RustFlow; use
 `runtime: container`. The limit is kept as `TaskSpec::memory_bytes` in the
 decoded pipeline; nothing is migrated.
 
-The contract for the Linux worker is a per-attempt cgroup v2: `memory.max`
-set to the task's bytes, `memory.swap.max` `0`, the task's process group
-moved in, and the cgroup removed when the attempt ends. A worker that
-cannot create or write that cgroup (not Linux, no delegation, read-only
-cgroup file system) fails the attempt before starting the process and names
-the task and `resources.memory`: it never runs the task unlimited. A task
-over its limit is killed by the kernel (SIGKILL), the attempt fails and the
-retry policy applies; other tasks on the host are unaffected.
+The worker runs the attempt in a per-attempt cgroup v2 (ADR-033): before
+the process starts, the executor creates a child cgroup under the cgroup the
+worker is in (`/proc/self/cgroup`, the `0::` entry), writes `memory.max` as
+the task's bytes and `memory.swap.max` as `0`, then moves the task's process
+group leader into it and removes the cgroup when the attempt ends.
 
-The runtime is the next slice (ADR-033 decision 3). Until it lands the
-field is decoded and snapshotted and a worker runs the task without a
-limit.
+A worker that cannot create or write that cgroup (not Linux, no delegation
+— `memory` missing from `cgroup.controllers` or `cgroup.subtree_control` of
+the worker's cgroup — a read-only cgroup file system) fails the attempt
+before starting the process with a message naming the task and
+`resources.memory`: it never runs the task unlimited. If the leader cannot
+be moved into the cgroup the attempt fails and the process is stopped at
+once. A task over its limit is killed by the kernel (SIGKILL, recorded as
+signal 9 / exit code 137), the attempt fails and the retry policy applies;
+other tasks on the host are unaffected.
+
+The host configures cgroup delegation for the worker; RustFlow does not
+enable a controller for it (ADR-033 decision 6).
 
 ## Failure cases
 
 | Case | What happens |
 |---|---|
 | task crashes or is killed (OOM) | the attempt fails with its signal or exit code (RF-004); retry policy applies |
-| task names `resources.memory`, host cannot enforce it | with the runtime slice: attempt fails before the process starts, naming the task; retry policy applies (ADR-033) |
-| task exceeds `resources.memory` | with the runtime slice: the kernel kills it in its cgroup (SIGKILL); attempt fails, retry policy applies, other tasks unaffected (ADR-033) |
+| task names `resources.memory`, host cannot enforce it | attempt fails before the process starts, naming the task and `resources.memory`; the task writes nothing; retry policy applies (ADR-033) |
+| task names `resources.memory`, the leader cannot be moved into the cgroup | attempt fails and the process is stopped at once; retry policy applies (ADR-033) |
+| task exceeds `resources.memory` | the kernel kills it in its cgroup (SIGKILL, signal 9); attempt fails, retry policy applies, other tasks unaffected (ADR-033) |
 | worker stopped with enough drain time | running tasks finish and are recorded; nothing is stopped |
 | worker stopped, drain too short | remaining tasks are stopped: retried if `idempotent`, else `needs_review` |
 | worker crashes | leases expire; `serve` recovers them as above |
@@ -298,11 +304,11 @@ limit.
 
 ## Not in this change
 
-- Enforcing a process task's `resources.memory` on the worker (the Linux
-  cgroup v2 runtime slice, ADR-033); until it lands the field is decoded and
-  snapshotted only. Per-task CPU limits and worker-wide memory budgets stay
-  out of scope: route heavy tasks to a pool on a bigger host or to
-  containers (RF-120).
+- Per-task CPU limits and worker-wide memory budgets stay out of scope:
+  route heavy tasks to a pool on a bigger host or to containers (RF-120).
+- A cgroup that still holds a process when the attempt ends: `cgroup.kill`
+  stops it, and a cgroup the kernel refuses to remove is left behind (the
+  worker logs nothing about it).
 - Versioned task bundles recorded on the run; deploy task binaries so that a
   path keeps meaning the same program while runs use it. (The label, its
   routing and the registry's `bundle` column shipped per ADR-020 and

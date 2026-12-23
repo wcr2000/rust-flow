@@ -21,6 +21,7 @@ use nix::sys::signal::{SigSet, Signal, kill, killpg};
 use nix::unistd::Pid;
 use rustflow_core::{Clock, SystemClock};
 
+use crate::memory::MemoryLimit;
 use crate::{
     CHUNK_BYTES, CancelToken, ChunkData, INHERITED_ENV, OutputChunk, ProcessEnd, ProcessOutcome,
     ProcessSpec, Stream, StreamStats,
@@ -172,6 +173,26 @@ pub(crate) fn run_via(
         cmd.current_dir(dir);
     }
 
+    // The cgroup is set up before the process starts: a host that cannot
+    // enforce the limit refuses the attempt and the task never runs
+    // unlimited (RF-113, ADR-033).
+    let who = match &spec.task {
+        Some(task) => format!("task {task}"),
+        None => program.clone(),
+    };
+    let limit = match spec.memory_bytes {
+        None => None,
+        Some(bytes) => match MemoryLimit::create(bytes) {
+            Ok(limit) => Some((limit, bytes)),
+            Err(why) => {
+                return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(format!(
+                    "{who}: resources.memory ({bytes} bytes) cannot be enforced: {why}; \
+                     the task was not started"
+                )));
+            }
+        },
+    };
+
     let started = Instant::now();
     let child = match cmd.spawn() {
         Ok(child) => child,
@@ -195,6 +216,22 @@ pub(crate) fn run_via(
         pid,
         reaped: false,
     };
+    // The leader leads the task's process group and every process the task
+    // starts is in its cgroup; moving the leader in now puts the group under
+    // the limit. The cgroup lives until this function returns.
+    if let Some((limit, bytes)) = &limit {
+        let placed = match pid {
+            Some(p) => limit.place(p.as_raw()),
+            None => Err("the child's pid does not fit in an i32".to_owned()),
+        };
+        if let Err(why) = placed {
+            // `proc` drops here: the group is killed and the leader reaped.
+            return ProcessOutcome::not_started(ProcessEnd::SpawnFailed(format!(
+                "{who}: resources.memory ({bytes} bytes) could not be enforced: {why}; \
+                 the process was stopped"
+            )));
+        }
+    }
 
     let (tx, rx) = sync_channel::<Event>(CHANNEL_CHUNKS);
     let mut readers_ok = true;

@@ -68,6 +68,11 @@ destination_paths:
   - crates/rustflow-task/src/lib.rs
   - crates/rustflow-task/tests/rf113_task.rs
   - crates/rustflow-task/examples/count_args.rs
+  - crates/rustflow-executor/src/lib.rs
+  - crates/rustflow-executor/src/process.rs
+  - crates/rustflow-executor/src/memory.rs
+  - crates/rustflow-executor/tests/rf113_memory_limit.rs
+  - crates/rustflow-scheduler/tests/rf113_memory_limit.rs
   - specs/RF-113-worker-pool.md
 dependencies: [] # internal workspace crates only; no new third-party dependency
 obligations:
