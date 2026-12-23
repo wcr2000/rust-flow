@@ -2,7 +2,8 @@
 
 Status: part implemented — trigger rules, `skipped` and `allow_failure`
 ship; pipeline hooks (`on_success`, `on_failure`, `on_finish`) ship their
-schema here and their execution in a later part (see "Pipeline hooks" and
+schema and the hook record here (ADR-032); starting a hook row as a
+process is the next slice (see "Pipeline hooks" and
 `docs/adr/ADR-032-pipeline-hooks.md`)
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (issue #24); no Airflow code was consulted.
@@ -144,8 +145,14 @@ retry and logs; a hook that does not fire has no row. Each attempt gets
 pipeline name, state, trigger, logical interval and every task's id,
 state and attempts — no params, env or secrets.
 
-The schema part ships now; execution (firing, rows, summary file, API/CLI
-output) ships in the next part of RF-112.
+The schema part ships now. Execution ships in slices: slice 1 records the
+hooks a run fires — the outcome hook and `@on_finish` become task-like rows
+(`hook` events) once the run's outcome is final, `@on_finish` waits
+`pending` until the outcome hook has ended, a canceled run records none, a
+hook retry starts when its delay has passed, and a hook row never changes
+the run's outcome. Slice 2 starts the rows as processes on a runner with
+`RUSTFLOW_RUN_SUMMARY`; the `hooks` split in `rustflow status`, the API,
+export and retention follows in slice 3.
 
 ## Storage
 
@@ -192,4 +199,9 @@ open it, not while they are running.
   (`${params.…}` and `${run.…}` accepted, `${output.…}`, `${map.…}` and
   undeclared parameters refused).
 - `crates/rustflow-core/tests/rf003_state.rs`: updated transition table.
+- `crates/rustflow-scheduler/tests/rf112_hooks.rs`: a succeeded run records
+  `@on_success` then `@on_finish`; a failed run `@on_failure`; `@on_finish`
+  waits for the outcome hook; a hook that fails never changes the run; a
+  hook retry starts after its delay; `@on_finish` alone starts at once; a
+  canceled run records none; no hook, no row; a row is recorded once.
 - Storage unit test: migration 4 on a version-3 database with data.

@@ -837,6 +837,68 @@ impl Store {
         Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
+    /// Runs that ended terminal with a hook row that can still move
+    /// (`succeeded` or `failed`, with a hook row `pending`, `ready`,
+    /// `running` or `retry_wait`), oldest first (RF-112, ADR-032). A run's
+    /// `@on_finish` waits here while the outcome hook runs; a `canceled` run
+    /// fires no hook, so it is never listed.
+    pub fn open_hook_runs(&self) -> Result<Vec<RunRecord>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "{RUN_SELECT} WHERE state IN ('succeeded', 'failed') AND EXISTS (
+                 SELECT 1 FROM task_instance t
+                 WHERE t.run_id = run.run_id
+                   AND t.task_id IN ('@on_success', '@on_failure', '@on_finish')
+                   AND t.state IN ('pending', 'ready', 'running', 'retry_wait'))
+             ORDER BY ended_at, rowid"
+        ))?;
+        let rows = stmt.query_map((), run_from_row)?;
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
+    }
+
+    /// Record a hook of a run under its reserved task ID (RF-112, ADR-032):
+    /// a `ready` row, or a `pending` one for `@on_finish` while the outcome
+    /// hook runs. Returns `false` and changes nothing if the row already
+    /// exists, so a hook is recorded once per run. The run's state is not
+    /// touched: a run that has ended stays ended.
+    pub fn fire_hook(
+        &mut self,
+        run_id: &str,
+        task_id: &str,
+        state: TaskState,
+        max_attempts: u32,
+        now: UnixMillis,
+    ) -> Result<bool> {
+        if !matches!(state, TaskState::Pending | TaskState::Ready) {
+            return Err(StoreError::Conflict(format!(
+                "a hook starts pending or ready, not {state}"
+            )));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let inserted = tx.execute(
+            "INSERT INTO task_instance (run_id, task_id, state, max_attempts, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (run_id, task_id) DO NOTHING",
+            params![run_id, task_id, state.as_str(), max_attempts, now.0],
+        )? > 0;
+        if inserted {
+            let detail = format!("hook fired ({})", state.as_str());
+            insert_event(
+                &tx,
+                &EventInput {
+                    task_id: Some(task_id),
+                    kind: "hook",
+                    to_state: Some(state.as_str()),
+                    detail: Some(&detail),
+                    ..EventInput::new(run_id, &self.actor, now)
+                },
+            )?;
+        }
+        tx.commit()?;
+        Ok(inserted)
+    }
+
     /// The pipeline text a run was created from.
     pub fn snapshot(&self, run_id: &str) -> Result<Option<String>> {
         Ok(self

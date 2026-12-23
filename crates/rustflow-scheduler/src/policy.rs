@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use rustflow_core::{AttemptState, TaskState, UnixMillis};
-use rustflow_dag::{MAX_RETRY_DELAY_SECONDS, TaskSpec};
+use rustflow_dag::{HookSpec, MAX_RETRY_DELAY_SECONDS, TaskSpec};
 use rustflow_executor::ProcessEnd;
 use rustflow_storage::Finish;
 
@@ -72,6 +72,19 @@ impl TaskPolicy {
                 .retry_delay_seconds
                 .map_or(DEFAULT_RETRY_DELAY, Duration::from_secs),
             idempotent: spec.idempotent,
+        }
+    }
+
+    /// The policy a hook declares, with the same defaults as a task that
+    /// sets none of these (RF-112, ADR-032): one attempt, the default retry
+    /// delay and `idempotent: false`.
+    pub fn from_hook(hook: &HookSpec) -> Self {
+        Self {
+            max_attempts: hook.max_attempts.unwrap_or(1).max(1),
+            retry_delay: hook
+                .retry_delay_seconds
+                .map_or(DEFAULT_RETRY_DELAY, Duration::from_secs),
+            idempotent: hook.idempotent,
         }
     }
 }
