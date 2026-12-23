@@ -164,7 +164,7 @@ fn policy_for(store: &Store, specs: &mut Specs, attempt: &AttemptRecord) -> Resu
                 Some(t) => TaskPolicy::from_spec(t),
                 None => spec
                     .hook(&attempt.task_id)
-                    .map_or_else(|| fallback.clone(), TaskPolicy::from_hook),
+                    .map_or_else(|| fallback, TaskPolicy::from_hook),
             }
         }
         Err(SchedulerError::Snapshot { .. }) => fallback,
