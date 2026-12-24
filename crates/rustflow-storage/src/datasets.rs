@@ -424,6 +424,44 @@ impl Store {
         Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
     }
 
+    /// The datasets a token restricted to `projects` may see (RF-105 part 8,
+    /// ADR-035): events produced by a run whose workflow version's project is
+    /// in `projects`, plus events recorded from outside RustFlow (no producing
+    /// run); the count and latest event cover those events only. Empty when
+    /// `projects` is empty.
+    pub fn datasets_in_projects(&self, projects: &[String]) -> Result<Vec<DatasetRecord>> {
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks: Vec<String> = (1..=projects.len()).map(|i| format!("?{i}")).collect();
+        let params: Vec<&dyn crate::db::ToParamDyn> = projects
+            .iter()
+            .map(|p| p as &dyn crate::db::ToParamDyn)
+            .collect();
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT e.event_id, e.dataset, e.workflow, e.run_id, e.task_id, e.created_at, s.n
+             FROM (SELECT e.dataset, MAX(e.event_id) AS last, COUNT(*) AS n
+                   FROM dataset_event e
+                   LEFT JOIN run r ON r.run_id = e.run_id
+                   LEFT JOIN workflow_version v ON v.version_id = r.version_id
+                   WHERE e.run_id IS NULL OR v.project IN ({})
+                   GROUP BY e.dataset) s
+             JOIN dataset_event e ON e.event_id = s.last
+             ORDER BY e.dataset",
+            marks.join(", ")
+        ))?;
+        let rows = stmt.query_map(params.as_slice(), |r| {
+            let n: i64 = r.get(6)?;
+            let last = event_from_row(r)?;
+            Ok(DatasetRecord {
+                name: last.dataset.clone(),
+                events: u64::try_from(n).unwrap_or(0),
+                last,
+            })
+        })?;
+        Ok(rows.collect::<crate::db::Result<Vec<_>>>()?)
+    }
+
     /// Record that something outside RustFlow updated `dataset` (RF-121,
     /// ADR-017): the event has no producing pipeline, run or task. The name
     /// must be a valid dataset name; nothing else is checked because a

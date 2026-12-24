@@ -322,6 +322,11 @@ and the dashboard assets stay as in RF-008.
   the sorted names joined with commas); `LATEST_SCHEMA_VERSION = 24`. The
   bootstrap token stays unrestricted. The token audit trail does not
   record projects yet (role and expiry only, as with scopes).
+  `Store::datasets_in_projects(projects)` is the filtered reader behind
+  `GET /api/v1/datasets` for a restricted token: it counts and picks the
+  latest event over the events produced by a run of an allowed project's
+  version plus the external events (no producing run), and lists no dataset
+  with none left.
 
 ## HTTP surface
 
@@ -609,7 +614,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   and `GET /api/v1/runs` list only allowed projects, `?workflow=NAME`
   outside is `403`, unknown names stay `404`, and the order is `401`, role
   `403`, scope `403`, project `403` — `rf105_tokens_api.rs`.
-- [ ] A project-restricted token cannot post `POST /api/v1/datasets/events`
+- [x] A project-restricted token cannot post `POST /api/v1/datasets/events`
   (`403 forbidden`), and `GET /api/v1/datasets` lists only its projects'
   triggers and events plus external events; an unrestricted token is
   unchanged — `rf105_tokens_api.rs`.
