@@ -1,6 +1,6 @@
 # RF-105 — Auth, RBAC and named API tokens
 
-Status: part implemented — parts 1–6 ship: named API tokens with the roles
+Status: part implemented — parts 1–7 ship: named API tokens with the roles
 `admin`, `operator` and `viewer`, admin-only token endpoints, an optional
 expiry per token (`docs/adr/ADR-014-token-expiry.md`), an append-only
 audit trail of token creations, rotations, role changes, renames and first
@@ -8,10 +8,10 @@ revocations (`docs/adr/ADR-015-token-audit-trail.md`), rotation of a named
 token in place (`docs/adr/ADR-026-token-rotation.md`), changing a named
 token's role in place (`docs/adr/ADR-029-token-role-change.md`), renaming
 a named token in place (`docs/adr/ADR-031-token-rename.md`),
-`rustflow token` and revocation without a restart. Token scopes (part 7)
-are specified below per `docs/adr/ADR-034-token-scopes.md` and land in
-following slices; users and per-project permissions remain deferred
-("Not in scope", below).
+`rustflow token` and revocation without a restart, and token scopes
+(`docs/adr/ADR-034-token-scopes.md`). Project permissions (part 8) are
+specified below per `docs/adr/ADR-035-project-permissions.md` and land in
+following slices; user accounts and SSO are out of scope (ADR-035).
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD row RF-105, P1 pilot track issue #34); no Airflow code, docs, issues
 or tests were consulted.
@@ -21,7 +21,8 @@ Design records: `docs/adr/ADR-013-auth-roles-and-tokens.md` (part 1),
 `docs/adr/ADR-026-token-rotation.md` (part 4, rotation),
 `docs/adr/ADR-029-token-role-change.md` (part 5, role change),
 `docs/adr/ADR-031-token-rename.md` (part 6, rename),
-`docs/adr/ADR-034-token-scopes.md` (part 7, scopes).
+`docs/adr/ADR-034-token-scopes.md` (part 7, scopes),
+`docs/adr/ADR-035-project-permissions.md` (part 8, project permissions).
 Builds on: RF-007 (versioned API and bootstrap token), RF-008 (store,
 dashboard and logs), RF-101 (PostgreSQL store), RF-116 (stored variables,
 secret providers and redaction), RF-131 (`/metrics`).
@@ -261,6 +262,64 @@ and the dashboard assets stay as in RF-008.
   bootstrap token is always unscoped admin and cannot be scoped. The
   token audit trail does not record scopes yet (role and expiry only).
 
+## Project permissions (part 8)
+
+- **What a project is.** An optional label on a pipeline (`project:` in
+  the YAML, ADR-035): 1–64 characters of `A-Z`, `a-z`, `0-9`, `_` or `-`
+  (`MAX_PROJECT_NAME_LEN`), absent means `default`. Only the label
+  exists: no `project` table, no create or delete call, and workflow names
+  stay unique across projects. The label is stored on the workflow
+  version, so a run keeps the project of the version it ran; editing the
+  YAML to another project is a new version (RF-001).
+- **Allowlist on a token.** A named token may carry `projects`, a list of
+  distinct project names fixed at creation like `scopes`: `POST
+  /api/v1/tokens` takes an optional `projects` array and `rustflow token
+  create` takes `--project NAME` once per name. Absent or `null` (API) or
+  no `--project` (CLI) means every project; every token created before
+  migration 24 and the bootstrap token are unrestricted. An empty array, a
+  duplicate, a non-string element or a name outside the rule is `400
+  invalid_request` naming `projects` (CLI exit 2); no token is stored and
+  no audit row is written.
+- **Order of checks.** Authentication (`401`), role (`403`) and scope
+  (`403`) as in part 7, then the project. The first three run before the
+  handler's method and query validation; the project check runs where the
+  handler has resolved the record a route names.
+- **Routes that name a record.** `/api/v1/workflows/<name>...` (trigger,
+  pause, resume, backfill) resolves the loaded pipeline; `/api/v1/runs/<id>...`
+  (get, cancel, tasks, retry, mark-succeeded, mark-failed) and
+  `GET /api/v1/attempts/<id>/logs` resolve the run and its version's
+  project. An unknown name or id is `404` as today; a known record outside
+  the allowlist is `403 forbidden` with the message `this token's projects
+  do not allow PROJECT`, and nothing is performed.
+- **Listing routes filter.** `GET /api/v1/workflows` returns only the
+  workflows in the allowed projects (possibly an empty list), each item
+  carrying `"project"` after `"name"`; `GET /api/v1/runs` without a
+  workflow filter returns only runs of allowed projects, while
+  `?workflow=NAME` naming a workflow outside the allowlist is `403
+  forbidden` naming its project. `GET /api/v1/datasets` returns only the
+  triggers of allowed projects and the events those produced or that were
+  recorded externally (event `workflow` null); `POST
+  /api/v1/datasets/events` is `403 forbidden` for a project-restricted
+  token, because one event can start workflows in any project.
+- **Global resources.** Variables, worker endpoints, token management, the
+  audit trail, the dashboard and `/metrics` are not project-scoped: a
+  `variables` scope still reaches every variable. Per-project variables,
+  datasets and per-object permissions are later work.
+- **Visibility and other operations.** Token responses (`GET
+  /api/v1/tokens`, creation, `PATCH`, rotation) carry `"projects": null`
+  when unrestricted or the sorted array otherwise; `rustflow token list`
+  prints ` projects=A,B` after the scopes segment only when set, and
+  `token create` prints `, projects A,B` after any scopes segment and
+  before any expiry segment. Rotation, role change, rename and scopes keep
+  the projects; changing them means issuing a new token and revoking the
+  old one.
+- **Storage.** Migration 24 adds `project TEXT NOT NULL DEFAULT 'default'`
+  to `workflow_version` and the nullable column `projects TEXT` to
+  `api_token` on SQLite and PostgreSQL (`NULL` when unrestricted; otherwise
+  the sorted names joined with commas); `LATEST_SCHEMA_VERSION = 24`. The
+  bootstrap token stays unrestricted. The token audit trail does not
+  record projects yet (role and expiry only, as with scopes).
+
 ## HTTP surface
 
 The token endpoints and the audit endpoint require an `admin` token (the bootstrap token or an
@@ -269,11 +328,11 @@ rejected, as on the RF-116 variable endpoints.
 
 | Request | Body | Success | Errors |
 |---|---|---|---|
-| `GET /api/v1/tokens` | — | `200 {"tokens":[{"name","role","scopes","created_at","expires_at","revoked_at"}]}` sorted by name; `scopes` is `null` or the sorted array (part 7); `expires_at` and `revoked_at` are `null` while unset/active; never a value or hash | `403` non-admin |
-| `POST /api/v1/tokens` | `{"name":"NAME","role":"admin|operator|viewer","expires_at":"RFC3339","scopes":["runs"]}` — `expires_at` optional, `null` or absent means no expiry; `scopes` optional, absent or `null` means unscoped | `201 {"name","role","scopes","token","created_at","expires_at"}` — the only response that carries the value | `400 invalid_request` malformed JSON, missing/unknown field, wrong type, invalid name, unknown role, bad or non-future `expires_at`, empty/unknown/duplicate/non-string `scopes`; `409 conflict` name already exists |
+| `GET /api/v1/tokens` | — | `200 {"tokens":[{"name","role","scopes","projects","created_at","expires_at","revoked_at"}]}` sorted by name; `scopes` is `null` or the sorted array (part 7); `projects` is `null` or the sorted array (part 8); `expires_at` and `revoked_at` are `null` while unset/active; never a value or hash | `403` non-admin |
+| `POST /api/v1/tokens` | `{"name":"NAME","role":"admin|operator|viewer","expires_at":"RFC3339","scopes":["runs"],"projects":["billing"]}` — `expires_at` optional, `null` or absent means no expiry; `scopes` optional, absent or `null` means unscoped; `projects` optional, absent or `null` means every project | `201 {"name","role","scopes","projects","token","created_at","expires_at"}` — the only response that carries the value | `400 invalid_request` malformed JSON, missing/unknown field, wrong type, invalid name, unknown role, bad or non-future `expires_at`, empty/unknown/duplicate/non-string `scopes`, empty/duplicate/non-string/invalid-name `projects`; `409 conflict` name already exists |
 | `DELETE /api/v1/tokens/<name>` | — | `200 {"name","revoked":true,"revoked_at"}`; revoking an already revoked or expired token keeps the first `revoked_at` | `400` invalid name, query string; `404 not_found` no such name; `403` non-admin |
-| `PATCH /api/v1/tokens/<name>` | `{"role":"admin|operator|viewer"}` or `{"name":"NEW"}` — exactly one of them | `200 {"name","role","scopes","created_at","expires_at","revoked_at"}` — the record that results; a role change keeps name, `created_at` and `expires_at`; a rename keeps role, `created_at` and `expires_at`; never a value or hash | `400 invalid_request` malformed JSON or non-object, missing/both/unknown field, wrong type, unknown role, invalid name, query string; `404 not_found` no such name; `409 conflict` token revoked, or the new name already exists; `403` non-admin |
-| `POST /api/v1/tokens/<name>/rotate` | optional; empty body or `{}` means the rotated token has no expiry; otherwise `{"expires_at":"RFC3339"}` or `null` | `200 {"name","role","scopes","token","created_at","expires_at","rotated_at"}` — the only response that carries the new value; name, role and `created_at` are unchanged | `400 invalid_request` malformed JSON or non-object, unknown field, wrong type, bad name, bad or non-future `expires_at`; `404 not_found` no such name; `409 conflict` token revoked or value already held; `403` non-admin; `400` query string |
+| `PATCH /api/v1/tokens/<name>` | `{"role":"admin|operator|viewer"}` or `{"name":"NEW"}` — exactly one of them | `200 {"name","role","scopes","projects","created_at","expires_at","revoked_at"}` — the record that results; a role change keeps name, `created_at` and `expires_at`; a rename keeps role, `created_at` and `expires_at`; `scopes` and `projects` are kept and carried; never a value or hash | `400 invalid_request` malformed JSON or non-object, missing/both/unknown field, wrong type, unknown role, invalid name, query string; `404 not_found` no such name; `409 conflict` token revoked, or the new name already exists; `403` non-admin |
+| `POST /api/v1/tokens/<name>/rotate` | optional; empty body or `{}` means the rotated token has no expiry; otherwise `{"expires_at":"RFC3339"}` or `null` | `200 {"name","role","scopes","projects","token","created_at","expires_at","rotated_at"}` — the only response that carries the new value; name, role, scopes, projects and `created_at` are unchanged | `400 invalid_request` malformed JSON or non-object, unknown field, wrong type, bad name, bad or non-future `expires_at`; `404 not_found` no such name; `409 conflict` token revoked or value already held; `403` non-admin; `400` query string |
 | `GET /api/v1/audit/tokens[?name=NAME&limit=N]` | — | `200 {"events":[{"id","name","action","at","actor","role","expires_at"}]}` oldest first (ascending `id`), at most `limit` (default 50); empty list when nothing matches; never a value or hash | `400 invalid_request` unknown parameter, repeated parameter, `limit` not an integer from 1 to 1000, invalid token name; `403` non-admin; `405 method_not_allowed` with `Allow: GET` |
 
 Wrong methods return `405 method_not_allowed` with `Allow` (`GET, POST`
@@ -285,15 +344,15 @@ that commit may still complete.
 
 ## CLI surface
 
-`rustflow token list|create NAME --role ROLE [--expires-at RFC3339] [--scope NAME]...|rotate NAME [--expires-at RFC3339]|role NAME --role ROLE|rename NAME NEW_NAME|revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]`
+`rustflow token list|create NAME --role ROLE [--expires-at RFC3339] [--scope NAME]... [--project NAME]...|rotate NAME [--expires-at RFC3339]|role NAME --role ROLE|rename NAME NEW_NAME|revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]`
 reads and updates the store directly, like `rustflow variable`, so it
 needs no API token and is subject to the state-directory protection
 (ADR-006).
 
 | Action | Output | Exit codes |
 |---|---|---|
-| `token list` | one line per token: `NAME role=ROLE[ scopes=A,B] created=RFC3339 expires=RFC3339|no revoked=no` or `revoked=RFC3339`; the `scopes` segment appears only on a scoped token (part 7); never a value or hash | `0`; `1` when the store does not exist |
-| `token create NAME --role ROLE [--expires-at RFC3339] [--scope NAME]...` | `token NAME created (role ROLE)` with `, scopes A,B` when `--scope` was given and `, expires RFC3339` when an expiry was given, then the value on its own line, printed once | `0`; `1` duplicate name or `--expires-at` not in the future (store says invalid); `2` missing/unknown `--role`, missing name, `--expires-at` not an RFC 3339 timestamp with an offset, unknown or repeated `--scope`, extra arguments |
+| `token list` | one line per token: `NAME role=ROLE[ scopes=A,B][ projects=A,B] created=RFC3339 expires=RFC3339|no revoked=no` or `revoked=RFC3339`; the `scopes` segment appears only on a scoped token (part 7) and the `projects` segment only on a project-restricted one (part 8); never a value or hash | `0`; `1` when the store does not exist |
+| `token create NAME --role ROLE [--expires-at RFC3339] [--scope NAME]... [--project NAME]...` | `token NAME created (role ROLE)` with `, scopes A,B` when `--scope` was given, `, projects A,B` when `--project` was given and `, expires RFC3339` when an expiry was given, then the value on its own line, printed once | `0`; `1` duplicate name or `--expires-at` not in the future (store says invalid); `2` missing/unknown `--role`, missing name, `--expires-at` not an RFC 3339 timestamp with an offset, unknown or repeated `--scope`, repeated or invalid `--project`, extra arguments |
 | `token revoke NAME` | `token NAME revoked (revoked at RFC3339)`; revoking an already revoked or expired token succeeds and reports the first time | `0`; `1` unknown name; `2` usage error |
 | `token rotate NAME [--expires-at RFC3339]` | `token NAME rotated (role ROLE)` with `, expires RFC3339` when an expiry was given, then the new value on its own line, printed once | `0`; `1` unknown name, revoked token, `--expires-at` not in the future (store says invalid or conflict); `2` missing name, `--expires-at` not an RFC 3339 timestamp with an offset, extra arguments |
 | `token role NAME --role ROLE` | `token NAME role set to ROLE`; setting the role it already has prints the same line and records nothing | `0`; `1` unknown name, revoked token; `2` missing name, missing or unknown `--role`, extra arguments |
@@ -335,7 +394,11 @@ to other features (worker registry and bundles, dataset events, variable
 last-used, run dataset events). Migration 23 (RF-105 part 7) adds the
 nullable column `scopes` (`TEXT`; `NULL` when unscoped, otherwise the
 sorted scope names joined with commas) to `api_token` on SQLite and
-PostgreSQL; `LATEST_SCHEMA_VERSION = 23`.
+PostgreSQL; `LATEST_SCHEMA_VERSION = 23`. Migration 24 (RF-105 part 8) adds
+`project TEXT NOT NULL DEFAULT 'default'` to `workflow_version` and the
+nullable column `projects` (`TEXT`; `NULL` when unrestricted on projects,
+otherwise the sorted project names joined with commas) to `api_token` on
+both stores; `LATEST_SCHEMA_VERSION = 24`.
 
 ## Failure cases
 
@@ -387,12 +450,27 @@ PostgreSQL; `LATEST_SCHEMA_VERSION = 23`.
 | invalid new name, non-object, both `role` and `name`, neither, unknown field, wrong type on `PATCH` | API `400 invalid_request`; CLI exit 1 for an invalid new name, exit 2 for missing/extra arguments; nothing changes |
 | rename with `--expires-at` or `--limit` | CLI exit 2; nothing changes |
 | non-DELETE/PATCH method on `/api/v1/tokens/<name>` | `405 method_not_allowed` with `Allow: DELETE, PATCH`; no change |
+| pipeline `project` not a string, empty, over 64 characters or another character | schema diagnostic at `project`; the pipeline does not load and no version is stored (RF-001) |
+| pipeline without `project`; versions stored before migration 24 | project `default` |
+| `projects` not an array, empty, a non-string element, a duplicate name or a name outside the rule on create | `400 invalid_request` naming `projects`; CLI exit 2; no token stored, no audit row |
+| unrestricted token (no `projects`, `null`, or no `--project`) | every project, as before |
+| token whose `projects` allowlist omits a named workflow's project (trigger run, pause, resume, backfill) | `403 forbidden` (`this token's projects do not allow PROJECT`); nothing performed |
+| token whose `projects` allowlist omits the project of a run, task or attempt (get run, cancel, tasks, retry, mark-succeeded, mark-failed, attempt logs) | `403 forbidden` naming the project; no change |
+| `GET /api/v1/runs?workflow=NAME` where NAME's project is outside the allowlist | `403 forbidden` naming the project; no list |
+| restricted token lists workflows or runs | `200` with only its projects' rows (possibly empty); the workflow item carries `project` |
+| restricted token lists datasets | `200` with only its projects' triggers and their events plus external events (event `workflow` null) |
+| restricted token posts `POST /api/v1/datasets/events` | `403 forbidden`; no event recorded |
+| restricted token names an unknown workflow, run or attempt | `404 not_found` as today (resolution before the project check) |
 | store unavailable during authentication | `503` (fail closed, as elsewhere in RF-007); never falls back to any token |
 
 ## Not in scope (later work)
 
-- User accounts, SSO and per-project (or per-workflow) permissions; the
-  three roles are global.
+- User accounts, passwords, sessions and SSO (ADR-035: named tokens stay
+  the only identity; an SSO front end belongs at the proxy beside TLS).
+- Per-project variables or datasets, per-object permissions inside a
+  project, and project names on `token_audit` rows; workflows keep
+  globally unique names and a project bounds workflows, their runs and
+  dataset triggers only.
 - Editing an expiry after creation (other than by rotating a token, which
   replaces value and expiry together), editing a token's scopes after
   creation (issue a new token and revoke the old one, ADR-034),
@@ -508,4 +586,32 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   /api/v1/tokens`, creation, `PATCH`, rotation and `rustflow token
   list` show them — `rf105_tokens_store.rs`, `rf105_tokens_api.rs`,
   `rf105_cli.rs`.
-- [ ] Users and per-project permissions — still deferred.
+- [ ] A pipeline document may set `project: NAME` (1–64 characters of
+  `A-Za-z0-9_-`, absent means `default`); the project is stored on the
+  workflow version and carried by every run of it, an invalid value is a
+  schema diagnostic naming `project` and loads nothing, and rows stored
+  before migration 24 read `default` — `rf001_schema.rs`,
+  `rf105_tokens_store.rs`, `rf105_tokens_api.rs`.
+- [ ] A named token can be created with a `projects` allowlist (API
+  `projects` array, CLI `--project NAME` repeatable); an empty, repeated,
+  non-string or invalid name is refused naming `projects` (CLI exit 2) and
+  stores nothing; a token without it reaches every project; token
+  responses and `token list`/`token create` show the sorted list; rotation,
+  role change, rename and scopes keep it — `rf105_tokens_store.rs`,
+  `rf105_tokens_api.rs`, `rf105_cli.rs`.
+- [ ] A token whose `projects` allowlist omits a workflow's project gets
+  `403 forbidden` naming the project on every route that names that
+  workflow or its runs, tasks or attempt logs, and starts, pauses, resumes,
+  backfills, cancels or decides nothing outside; `GET /api/v1/workflows`
+  and `GET /api/v1/runs` list only allowed projects, `?workflow=NAME`
+  outside is `403`, unknown names stay `404`, and the order is `401`, role
+  `403`, scope `403`, project `403` — `rf105_tokens_api.rs`.
+- [ ] A project-restricted token cannot post `POST /api/v1/datasets/events`
+  (`403 forbidden`), and `GET /api/v1/datasets` lists only its projects'
+  triggers and events plus external events; an unrestricted token is
+  unchanged — `rf105_tokens_api.rs`.
+- [ ] SQLite and PostgreSQL migration 24 add
+  `workflow_version.project` (`TEXT NOT NULL DEFAULT 'default'`) and
+  nullable `api_token.projects` and bump the version to 24 —
+  `crates/rustflow-storage/src/{migrations,pg_schema}.rs`,
+  `crates/rustflow-cli/tests/rf132_cli.rs`.

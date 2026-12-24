@@ -10,6 +10,7 @@ source:
     - specs/RF-105-auth-and-roles.md
     - docs/adr/ADR-013-auth-roles-and-tokens.md
     - docs/adr/ADR-034-token-scopes.md
+    - docs/adr/ADR-035-project-permissions.md
     - docs/adr/ADR-006-api-and-auth.md
     - specs/RF-007-cli-and-api.md
     - specs/RF-101-postgres-store.md
@@ -45,6 +46,7 @@ destination_paths:
   - docs/adr/ADR-029-token-role-change.md
   - docs/adr/ADR-031-token-rename.md
   - docs/adr/ADR-034-token-scopes.md
+  - docs/adr/ADR-035-project-permissions.md
   - docs/operations.md
   - README.md
   - CHANGELOG.md
