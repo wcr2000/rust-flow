@@ -1880,3 +1880,271 @@ fn an_unscoped_token_keeps_its_roles_access_and_an_unknown_path_is_404() {
         );
     }
 }
+
+// ---- RF-105 part 8: project permissions (ADR-035) ----
+
+const LOAD_A: &str = "version: 1\nname: load-a\nproject: alpha\ntasks:\n  w:\n    command: [\"true\"]\n    produces: [warehouse/orders]\n";
+const LOAD_B: &str = "version: 1\nname: load-b\nproject: beta\ntasks:\n  w:\n    command: [\"true\"]\n    produces: [billing/invoices]\n";
+const REPORT_A: &str = "version: 1\nname: report-a\nproject: alpha\ntrigger: { datasets: [warehouse/orders], mode: all }\ntasks:\n  b:\n    command: [\"true\"]\n";
+const REPORT_B: &str = "version: 1\nname: report-b\nproject: beta\ntrigger: { datasets: [billing/invoices], mode: all }\ntasks:\n  b:\n    command: [\"true\"]\n";
+
+/// Create a token restricted to some projects as the bootstrap admin and
+/// return its one-time value.
+fn create_project_token(s: &ApiState, name: &str, role: &str, projects: &[&str]) -> String {
+    let list: Vec<String> = projects.iter().map(|p| format!(r#""{p}""#)).collect();
+    let body = format!(
+        r#"{{"name":"{name}","role":"{role}","projects":[{}]}}"#,
+        list.join(",")
+    );
+    let r = call(s, &req_with("POST", "/api/v1/tokens", Some(BOOT), &body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    json_field(&r.body, "token")
+}
+
+/// The `name` (or `workflow`) of every item in the array `field` of a body.
+fn item_names(body: &str, field: &str) -> Vec<String> {
+    let doc = Json::parse(body).unwrap();
+    let Some(Json::Array(items)) = doc.get(field) else {
+        panic!("{field} is not an array in {body}");
+    };
+    items
+        .iter()
+        .map(|i| match i.get("name").or_else(|| i.get("workflow")) {
+            Some(Json::String(s)) => s.clone(),
+            other => panic!("{field} item has no name in {body}: {other:?}"),
+        })
+        .collect()
+}
+
+/// Two pipelines, one per project, each producing one dataset, and one
+/// dataset trigger per project on its own project's dataset.
+fn two_project_state() -> ApiState {
+    use rustflow_scheduler::register_dataset_trigger;
+    use std::collections::BTreeMap;
+
+    let s = ApiState::new(Store::open_for_tests().unwrap(), Token::new(BOOT).unwrap());
+    let mut w = BTreeMap::new();
+    for (name, text) in [
+        ("load-a", LOAD_A),
+        ("load-b", LOAD_B),
+        ("report-a", REPORT_A),
+        ("report-b", REPORT_B),
+    ] {
+        w.insert(name.to_owned(), text.to_owned());
+    }
+    s.set_workflows(w);
+    s.with_store(|st| {
+        register_dataset_trigger(st, REPORT_A, T0).unwrap();
+        register_dataset_trigger(st, REPORT_B, T0).unwrap();
+    });
+    s
+}
+
+/// Trigger a run of `workflow` as the bootstrap token and take its single
+/// task to success, which records the task's produced dataset events.
+fn produce(s: &ApiState, workflow: &str) -> String {
+    use rustflow_scheduler::{AttemptEnd, record_result, tick};
+
+    let r = call(
+        s,
+        &req_with(
+            "POST",
+            &format!("/api/v1/workflows/{workflow}/runs"),
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 201, "{workflow}: {}", r.body);
+    let run_id = json_field(&r.body, "run_id");
+    let id = run_id.clone();
+    s.with_store(|st| {
+        tick(st, T0).unwrap();
+        let c = st
+            .claim(&id, "w", "w1", UnixMillis(T0.0 + 60_000), T0)
+            .unwrap();
+        record_result(st, c.attempt_id, c.fence, &AttemptEnd::Exited(0), T0).unwrap();
+    });
+    run_id
+}
+
+#[test]
+fn a_project_restricted_token_sees_only_its_projects_datasets_and_triggers() {
+    let s = two_project_state();
+    produce(&s, "load-a");
+    produce(&s, "load-b");
+    // An external event belongs to no project and stays visible to all.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/datasets/events",
+            Some(BOOT),
+            r#"{"dataset":"external/thing"}"#,
+        ),
+    );
+    assert_eq!(r.status, 201, "{}", r.body);
+
+    // An unrestricted token is unchanged: every dataset, event and trigger.
+    let r = call(&s, &req_with("GET", "/api/v1/datasets", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        item_names(&r.body, "datasets"),
+        ["billing/invoices", "external/thing", "warehouse/orders"]
+    );
+    assert_eq!(item_names(&r.body, "triggers"), ["report-a", "report-b"]);
+    let full = r.body;
+
+    // Alpha sees its own project's dataset and the external one, and only
+    // its own trigger; beta's events are invisible to it.
+    let alpha = create_project_token(&s, "alpha-viewer", "viewer", &["alpha"]);
+    let r = call(&s, &req_with("GET", "/api/v1/datasets", Some(&alpha), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        item_names(&r.body, "datasets"),
+        ["external/thing", "warehouse/orders"]
+    );
+    assert_eq!(item_names(&r.body, "triggers"), ["report-a"]);
+    assert!(!r.body.contains("billing/invoices"), "{}", r.body);
+    assert!(!r.body.contains("report-b"), "{}", r.body);
+    assert!(
+        r.body
+            .contains(r#""name":"warehouse/orders","events":1,"last":{"event_id":"#),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains(r#""workflow":"load-a""#), "{}", r.body);
+    assert!(
+        r.body.contains(r#""updated":["warehouse/orders"]"#),
+        "{}",
+        r.body
+    );
+
+    // Beta is the mirror image.
+    let beta = create_project_token(&s, "beta-viewer", "viewer", &["beta"]);
+    let r = call(&s, &req_with("GET", "/api/v1/datasets", Some(&beta), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        item_names(&r.body, "datasets"),
+        ["billing/invoices", "external/thing"]
+    );
+    assert_eq!(item_names(&r.body, "triggers"), ["report-b"]);
+    assert!(!r.body.contains("warehouse/orders"), "{}", r.body);
+
+    // A project with no events or triggers still sees external events only.
+    let gamma = create_project_token(&s, "gamma-viewer", "viewer", &["gamma"]);
+    let r = call(&s, &req_with("GET", "/api/v1/datasets", Some(&gamma), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(item_names(&r.body, "datasets"), ["external/thing"]);
+    assert_eq!(item_names(&r.body, "triggers"), Vec::<String>::new());
+    // The external event has no producing workflow.
+    let doc = Json::parse(&r.body).unwrap();
+    let Some(Json::Array(items)) = doc.get("datasets") else {
+        panic!("datasets is not an array: {}", r.body);
+    };
+    let last = items[0].get("last").unwrap();
+    assert_eq!(last.get("workflow"), Some(&Json::Null), "{}", r.body);
+    assert_eq!(last.get("run_id"), Some(&Json::Null), "{}", r.body);
+    // Its view is a subset of the unrestricted one and nothing of beta's leaks.
+    assert!(full.contains(r#""name":"external/thing""#), "{full}");
+
+    // Listing is filtered, not refused, for every restricted token.
+    let viewer_all = create_project_token(&s, "all-viewer", "viewer", &["alpha", "beta"]);
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/datasets", Some(&viewer_all), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        item_names(&r.body, "datasets"),
+        ["billing/invoices", "external/thing", "warehouse/orders"]
+    );
+    assert_eq!(item_names(&r.body, "triggers"), ["report-a", "report-b"]);
+    assert_eq!(r.body, full);
+}
+
+#[test]
+fn a_project_restricted_token_cannot_post_dataset_events() {
+    let s = state();
+    let alpha_ops = create_project_token(&s, "alpha-ops", "operator", &["alpha"]);
+    let body = r#"{"dataset":"warehouse/orders"}"#;
+
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/datasets/events", Some(&alpha_ops), body),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains(r#""code":"forbidden""#), "{}", r.body);
+    assert!(
+        r.body
+            .contains("this token's projects do not allow dataset events"),
+        "{}",
+        r.body
+    );
+    // Nothing was recorded.
+    let r = call(&s, &req_with("GET", "/api/v1/datasets", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"datasets":[],"triggers":[]}"#);
+
+    // A wrong method is still 405 for a restricted token.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/datasets/events", Some(&alpha_ops), ""),
+    );
+    assert_eq!(r.status, 405, "{}", r.body);
+
+    // The order is role, then scope, then project: the role message wins
+    // over the project refusal for a viewer, the scope message over the
+    // project refusal for an operator scoped elsewhere.
+    let alpha_viewer = create_project_token(&s, "alpha-viewer", "viewer", &["alpha"]);
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/datasets/events", Some(&alpha_viewer), body),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this action needs an operator or admin token"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("projects do not allow"), "{}", r.body);
+
+    let create =
+        r#"{"name":"wf-only","role":"operator","scopes":["workflows"],"projects":["alpha"]}"#;
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), create));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let wf_only = json_field(&r.body, "token");
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/datasets/events", Some(&wf_only), body),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's scopes do not allow datasets"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("projects do not allow"), "{}", r.body);
+
+    // An unrestricted operator token posts as before.
+    let plain = create_token(&s, BOOT, "plain-ops", "operator");
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/datasets/events", Some(&plain), body),
+    );
+    assert_eq!(r.status, 201, "{}", r.body);
+    assert!(
+        r.body.contains(r#""dataset":"warehouse/orders""#),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains(r#""workflow":null"#), "{}", r.body);
+
+    // A restricted token still reads the list (filtered), never 403.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/datasets", Some(&alpha_ops), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(item_names(&r.body, "datasets"), ["warehouse/orders"]);
+}

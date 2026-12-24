@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
-use rustflow_core::{Json, ParsedTimestamp, UnixMillis, parse_timestamp, random_hex};
+use rustflow_core::{
+    DEFAULT_PROJECT, Json, ParsedTimestamp, UnixMillis, parse_timestamp, random_hex,
+};
 use rustflow_dag::{PipelineSpec, is_hook_task_id, load_pipeline};
 use rustflow_scheduler::{
     BackfillReport, BackfillRequest, MAX_BACKFILL_RUNS, ParamInput, Resolution, ResumeOutcome,
@@ -355,12 +357,12 @@ fn dispatch(
         ["datasets"] => {
             only(req, "GET")?;
             no_query(query)?;
-            list_datasets(state)
+            list_datasets(state, &auth)
         }
         ["datasets", "events"] => {
             only(req, "POST")?;
             no_query(query)?;
-            record_dataset_event(state, req, now)
+            record_dataset_event(state, req, &auth, now)
         }
         ["workers", "unserved"] => {
             only(req, "GET")?;
@@ -500,11 +502,24 @@ fn dispatch(
     }
 }
 
-/// The caller a request authenticated as: its role and, for a named token
-/// created with scopes, the API groups it may call (RF-105 part 7, ADR-034).
+/// The caller a request authenticated as: its role, for a named token created
+/// with scopes the API groups it may call (RF-105 part 7, ADR-034) and for a
+/// named token created with projects the projects it may reach (part 8,
+/// ADR-035).
 struct Auth {
     role: Role,
     scopes: Option<Vec<Scope>>,
+    projects: Option<Vec<String>>,
+}
+
+impl Auth {
+    /// Whether this token reaches `project`; an unrestricted token (the
+    /// bootstrap token, a token without a projects allowlist) reaches all.
+    fn allows_project(&self, project: &str) -> bool {
+        self.projects
+            .as_deref()
+            .is_none_or(|allowed| allowed.iter().any(|p| p == project))
+    }
 }
 
 fn authenticate(state: &ApiState, req: &Request, now: UnixMillis) -> Result<Auth, ApiError> {
@@ -524,12 +539,14 @@ fn authenticate(state: &ApiState, req: &Request, now: UnixMillis) -> Result<Auth
         return Ok(Auth {
             role: Role::Admin,
             scopes: None,
+            projects: None,
         });
     }
     match state.with_store(|st| st.token_for_bearer(candidate, now))? {
         Some(record) => Ok(Auth {
             role: record.role,
             scopes: record.scopes,
+            projects: record.projects,
         }),
         None => Err(unauthorized()),
     }
@@ -686,10 +703,17 @@ fn json_str(s: &str) -> String {
 }
 
 /// Datasets with their latest event, and dataset-triggered pipelines with
-/// the datasets updated since their last run (RF-121).
-fn list_datasets(state: &ApiState) -> ApiResult {
+/// the datasets updated since their last run (RF-121). A token restricted to
+/// some projects sees only the events produced in those projects plus
+/// external events, and only the triggers of those projects (RF-105 part 8,
+/// ADR-035); an unrestricted token sees everything.
+fn list_datasets(state: &ApiState, auth: &Auth) -> ApiResult {
     let body = state.with_store(|st| -> Result<String, ApiError> {
-        let datasets = st.datasets()?.into_iter().map(|d| {
+        let visible = match auth.projects.as_deref() {
+            None => st.datasets()?,
+            Some(projects) => st.datasets_in_projects(projects)?,
+        };
+        let datasets = visible.into_iter().map(|d| {
             Obj::new()
                 .str("name", &d.name)
                 .int("events", i64::try_from(d.events).unwrap_or(i64::MAX))
@@ -708,6 +732,12 @@ fn list_datasets(state: &ApiState) -> ApiResult {
         let datasets: Vec<String> = datasets.collect();
         let mut triggers = Vec::new();
         for c in st.consumers()? {
+            // A trigger's project is the one on its own version's snapshot.
+            let project = load_pipeline(&c.snapshot)
+                .map_or_else(|_| DEFAULT_PROJECT.to_owned(), |spec| spec.project);
+            if !auth.allows_project(&project) {
+                continue;
+            }
             let updated = st.dataset_updates(&c.datasets, c.cursor)?;
             triggers.push(
                 Obj::new()
@@ -733,8 +763,20 @@ fn list_datasets(state: &ApiState) -> ApiResult {
 
 /// Record a dataset event from outside RustFlow (RF-121, ADR-017). The body
 /// is a JSON object whose only field is `dataset`; the event has no
-/// producing pipeline, run or task.
-fn record_dataset_event(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
+/// producing pipeline, run or task. A token restricted to some projects is
+/// refused (RF-105 part 8, ADR-035): one event can start workflows in any
+/// project.
+fn record_dataset_event(
+    state: &ApiState,
+    req: &Request,
+    auth: &Auth,
+    now: UnixMillis,
+) -> ApiResult {
+    if auth.projects.is_some() {
+        return Err(ApiError::forbidden(
+            "this token's projects do not allow dataset events",
+        ));
+    }
     let body = std::str::from_utf8(&req.body)
         .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
     let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;
