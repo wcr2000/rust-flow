@@ -571,10 +571,21 @@ CREATE INDEX token_audit_by_name ON token_audit (name, id);
 "#,
         rebuilds_tables: true,
     },
+    Migration {
+        version: 23,
+        name: "token scopes",
+        sql: r#"
+-- RF-105 part 7 (ADR-034): a named token may carry an optional allowlist of
+-- API groups, stored as their sorted names joined with commas; NULL means
+-- the token keeps its role's full access.
+ALTER TABLE api_token ADD COLUMN scopes TEXT;
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 22;
+pub const LATEST_SCHEMA_VERSION: u32 = 23;
 
 #[cfg(test)]
 mod tests {

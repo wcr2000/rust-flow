@@ -5,7 +5,7 @@
 
 use rustflow_core::UnixMillis;
 use rustflow_storage::{
-    LATEST_SCHEMA_VERSION, MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, Store, StoreError,
+    LATEST_SCHEMA_VERSION, MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, Scope, Store, StoreError,
     TokenAuditAction, hash_token, is_token_name, is_token_value,
 };
 
@@ -682,4 +682,182 @@ fn rename_refuses_bad_taken_and_revoked_names_and_same_name_writes_nothing() {
     );
     assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 2);
     assert_eq!(s.token_audit(Some("ci-new"), 10).unwrap().len(), 1);
+}
+
+#[test]
+fn scopes_have_fixed_names_and_parse() {
+    let names: Vec<&str> = Scope::ALL.iter().map(|scope| scope.as_str()).collect();
+    assert_eq!(
+        names,
+        vec![
+            "datasets",
+            "metrics",
+            "runs",
+            "tokens",
+            "variables",
+            "workers",
+            "workflows"
+        ]
+    );
+    for scope in Scope::ALL {
+        assert_eq!(Scope::parse(scope.as_str()), Some(scope));
+    }
+    assert_eq!(Scope::parse("Runs"), None);
+    assert_eq!(Scope::parse("all"), None);
+    assert_eq!(Scope::parse(""), None);
+}
+
+#[test]
+fn a_scoped_token_keeps_its_scopes_sorted_and_an_unscoped_one_has_none() {
+    let mut s = store();
+    let scoped = s
+        .create_token_with_scopes(
+            "ci-trigger",
+            Role::Operator,
+            &value('a'),
+            Some(at(3600)),
+            Some(&[Scope::Workflows, Scope::Runs]),
+            T0,
+        )
+        .unwrap();
+    assert_eq!(scoped.role, Role::Operator);
+    assert_eq!(scoped.expires_at, Some(at(3600)));
+    assert_eq!(scoped.scopes, Some(vec![Scope::Runs, Scope::Workflows]));
+    assert_eq!(s.token("ci-trigger").unwrap(), Some(scoped.clone()));
+    assert_eq!(s.tokens().unwrap(), vec![scoped]);
+    assert_eq!(
+        s.token_for_bearer(&value('a'), T0).unwrap().unwrap().scopes,
+        Some(vec![Scope::Runs, Scope::Workflows])
+    );
+
+    // A token created without scopes keeps its role's full access, and a
+    // bearer that is neither revoked nor expired still carries that.
+    let plain = s
+        .create_token("viewer-one", Role::Viewer, &value('b'), T0)
+        .unwrap();
+    assert_eq!(plain.scopes, None);
+    assert_eq!(
+        s.token_for_bearer(&value('b'), T0).unwrap().unwrap().scopes,
+        None
+    );
+}
+
+#[test]
+fn empty_or_repeated_scopes_are_refused_without_storing_anything() {
+    let mut s = store();
+    s.set_actor("cli");
+    let e = s
+        .create_token_with_scopes("ci", Role::Operator, &value('a'), None, Some(&[]), T0)
+        .unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+    let e = s
+        .create_token_with_scopes(
+            "ci",
+            Role::Operator,
+            &value('a'),
+            None,
+            Some(&[Scope::Runs, Scope::Runs]),
+            T0,
+        )
+        .unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+    // An expiry already in the past is refused even with valid scopes.
+    let e = s
+        .create_token_with_scopes(
+            "ci",
+            Role::Operator,
+            &value('a'),
+            Some(T0),
+            Some(&[Scope::Runs]),
+            T0,
+        )
+        .unwrap_err();
+    assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+    assert!(s.tokens().unwrap().is_empty());
+    assert!(s.token_audit(None, 10).unwrap().is_empty());
+
+    // A refusal stored nothing: the name and value are still free.
+    let ok = s
+        .create_token_with_scopes(
+            "ci",
+            Role::Operator,
+            &value('a'),
+            None,
+            Some(&[Scope::Metrics]),
+            T0,
+        )
+        .unwrap();
+    assert_eq!(ok.scopes, Some(vec![Scope::Metrics]));
+    assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 1);
+}
+
+#[test]
+fn rotation_role_change_and_rename_keep_scopes() {
+    let mut s = store();
+    s.set_actor("api");
+    let scopes = [Scope::Datasets, Scope::Runs];
+    s.create_token_with_scopes(
+        "ci",
+        Role::Operator,
+        &value('a'),
+        Some(at(3600)),
+        Some(&scopes),
+        T0,
+    )
+    .unwrap();
+
+    s.set_actor("cli");
+    let rotated = s
+        .rotate_token("ci", &value('b'), None, at(5))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rotated.expires_at, None);
+    assert_eq!(rotated.scopes, Some(scopes.to_vec()));
+    assert_eq!(
+        s.token_for_bearer(&value('b'), at(6))
+            .unwrap()
+            .unwrap()
+            .scopes,
+        Some(scopes.to_vec())
+    );
+
+    let changed = s
+        .set_token_role("ci", Role::Viewer, at(7))
+        .unwrap()
+        .unwrap();
+    assert_eq!(changed.role, Role::Viewer);
+    assert_eq!(changed.scopes, Some(scopes.to_vec()));
+
+    let renamed = s.rename_token("ci", "ci-2", at(8)).unwrap().unwrap();
+    assert_eq!(renamed.name, "ci-2");
+    assert_eq!(renamed.scopes, Some(scopes.to_vec()));
+    assert_eq!(
+        s.token("ci-2").unwrap().unwrap().scopes,
+        Some(scopes.to_vec())
+    );
+
+    // An unscoped token stays unscoped through the same operations.
+    s.create_token("plain", Role::Operator, &value('c'), at(9))
+        .unwrap();
+    assert_eq!(
+        s.rotate_token("plain", &value('d'), None, at(10))
+            .unwrap()
+            .unwrap()
+            .scopes,
+        None
+    );
+    assert_eq!(
+        s.set_token_role("plain", Role::Viewer, at(11))
+            .unwrap()
+            .unwrap()
+            .scopes,
+        None
+    );
+    assert_eq!(
+        s.rename_token("plain", "plain-2", at(12))
+            .unwrap()
+            .unwrap()
+            .scopes,
+        None
+    );
 }

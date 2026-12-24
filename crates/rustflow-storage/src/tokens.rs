@@ -67,6 +67,58 @@ impl Role {
     }
 }
 
+/// One fixed API group a named token's scopes may allow (RF-105 part 7,
+/// ADR-034). A scope only narrows the token's role; it never adds access
+/// the role lacks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Scope {
+    /// `/api/v1/datasets...`.
+    Datasets,
+    /// `GET /metrics`.
+    Metrics,
+    /// `/api/v1/runs...` and `GET /api/v1/attempts/<id>/logs`.
+    Runs,
+    /// `/api/v1/tokens...` and `GET /api/v1/audit/tokens`.
+    Tokens,
+    /// `/api/v1/variables...`.
+    Variables,
+    /// `/api/v1/workers...`.
+    Workers,
+    /// `/api/v1/workflows...`.
+    Workflows,
+}
+
+impl Scope {
+    /// Every scope, in the sorted order names are stored and returned in.
+    pub const ALL: [Scope; 7] = [
+        Self::Datasets,
+        Self::Metrics,
+        Self::Runs,
+        Self::Tokens,
+        Self::Variables,
+        Self::Workers,
+        Self::Workflows,
+    ];
+
+    /// Stable name as stored and written in requests and responses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Datasets => "datasets",
+            Self::Metrics => "metrics",
+            Self::Runs => "runs",
+            Self::Tokens => "tokens",
+            Self::Variables => "variables",
+            Self::Workers => "workers",
+            Self::Workflows => "workflows",
+        }
+    }
+
+    /// Parse a stored or requested scope name.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|scope| scope.as_str() == s)
+    }
+}
+
 /// A stored API token, without its value or hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenRecord {
@@ -80,6 +132,9 @@ pub struct TokenRecord {
     pub expires_at: Option<UnixMillis>,
     /// When it was revoked; `None` while it still works.
     pub revoked_at: Option<UnixMillis>,
+    /// The API groups it may call, sorted by name; `None` means it keeps
+    /// its role's full access (RF-105 part 7, ADR-034).
+    pub scopes: Option<Vec<Scope>>,
 }
 
 /// What a token audit row records (RF-105 part 3, ADR-015; part 4, ADR-026;
@@ -194,16 +249,66 @@ fn token_from_row(r: &Row<'_>) -> crate::db::Result<TokenRecord> {
     let created_at: i64 = r.get(2)?;
     let expires_at: Option<i64> = r.get(3)?;
     let revoked_at: Option<i64> = r.get(4)?;
+    let scopes_text: Option<String> = r.get(5)?;
     Ok(TokenRecord {
         name,
         role,
         created_at: UnixMillis(created_at),
         expires_at: expires_at.map(UnixMillis),
         revoked_at: revoked_at.map(UnixMillis),
+        scopes: scopes_from_column(scopes_text)?,
     })
 }
 
-const TOKEN_SELECT: &str = "SELECT name, role, created_at, expires_at, revoked_at FROM api_token";
+/// Read a stored scopes column: `None` when unscoped, otherwise the comma
+/// separated names turned back into sorted scopes.
+fn scopes_from_column(text: Option<String>) -> crate::db::Result<Option<Vec<Scope>>> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    let mut scopes = Vec::new();
+    for name in text.split(',') {
+        let scope = Scope::parse(name)
+            .ok_or_else(|| DbError::Conversion(format!("unknown token scope `{name}`")))?;
+        scopes.push(scope);
+    }
+    scopes.sort();
+    Ok(Some(scopes))
+}
+
+/// The value stored in the `scopes` column: `None` when unscoped, otherwise
+/// the distinct scope names sorted and joined with commas.
+fn scopes_column(scopes: Option<&[Scope]>) -> Option<String> {
+    scopes.map(|scopes| {
+        let mut names: Vec<&str> = scopes.iter().map(|scope| scope.as_str()).collect();
+        names.sort_unstable();
+        names.join(",")
+    })
+}
+
+/// Whether `scopes` may be used as a token's allowlist: absent is fine, a
+/// present one must name at least one scope and must not repeat one.
+fn check_scopes(scopes: Option<&[Scope]>) -> Result<()> {
+    let Some(scopes) = scopes else {
+        return Ok(());
+    };
+    if scopes.is_empty() {
+        return Err(StoreError::Invalid(
+            "token scopes must name at least one scope".to_owned(),
+        ));
+    }
+    let mut sorted = scopes.to_vec();
+    sorted.sort();
+    if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(StoreError::Invalid(
+            "token scopes must not repeat a scope".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+const TOKEN_SELECT: &str =
+    "SELECT name, role, created_at, expires_at, revoked_at, scopes FROM api_token";
 
 fn audit_from_row(r: &Row<'_>) -> crate::db::Result<TokenAuditRecord> {
     let id: i64 = r.get(0)?;
@@ -245,10 +350,9 @@ impl Store {
         self.create_token_with_expiry(name, role, value, None, now)
     }
 
-    /// Store a new named token for `role` that stops authenticating at
-    /// `expires_at` (RF-105 part 2, ADR-014). `None` means it does not
-    /// expire; an expiry at or before `now` is refused as invalid. The
-    /// other rules are those of [`Store::create_token`].
+    /// Store a new named token for `role` with an optional expiry and no
+    /// scopes. The other rules are those of [`Store::create_token`] and
+    /// [`Store::create_token_with_scopes`].
     pub fn create_token_with_expiry(
         &mut self,
         name: &str,
@@ -257,8 +361,28 @@ impl Store {
         expires_at: Option<UnixMillis>,
         now: UnixMillis,
     ) -> Result<TokenRecord> {
+        self.create_token_with_scopes(name, role, value, expires_at, None, now)
+    }
+
+    /// Store a new named token for `role` that stops authenticating at
+    /// `expires_at` (`None` means it does not expire) and may call only
+    /// `scopes` (`None` keeps its role's full access) (RF-105 part 7,
+    /// ADR-034). `scopes`, when present, must name at least one scope and
+    /// must not repeat one; they are stored sorted by name. An expiry at or
+    /// before `now` is refused as invalid. Nothing is stored or audited on a
+    /// refusal. The other rules are those of [`Store::create_token`].
+    pub fn create_token_with_scopes(
+        &mut self,
+        name: &str,
+        role: Role,
+        value: &str,
+        expires_at: Option<UnixMillis>,
+        scopes: Option<&[Scope]>,
+        now: UnixMillis,
+    ) -> Result<TokenRecord> {
         check_name(name)?;
         check_value(value)?;
+        check_scopes(scopes)?;
         if let Some(at) = expires_at
             && at.0 <= now.0
         {
@@ -267,6 +391,7 @@ impl Store {
             ));
         }
         let hash = hash_token(value);
+        let scopes_text = scopes_column(scopes);
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -295,9 +420,16 @@ impl Store {
             ));
         }
         tx.execute(
-            "INSERT INTO api_token (name, role, token_hash, created_at, expires_at, revoked_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
-            params![name, role.as_str(), hash, now.0, expires_at.map(|at| at.0)],
+            "INSERT INTO api_token (name, role, token_hash, created_at, expires_at, revoked_at, scopes)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)",
+            params![
+                name,
+                role.as_str(),
+                hash,
+                now.0,
+                expires_at.map(|at| at.0),
+                scopes_text
+            ],
         )?;
         tx.execute(
             "INSERT INTO token_audit (name, action, at, actor, role, expires_at)
@@ -311,12 +443,15 @@ impl Store {
             ],
         )?;
         tx.commit()?;
+        let mut stored: Vec<Scope> = scopes.map(<[Scope]>::to_vec).unwrap_or_default();
+        stored.sort();
         Ok(TokenRecord {
             name: name.to_owned(),
             role,
             created_at: now,
             expires_at,
             revoked_at: None,
+            scopes: scopes.map(|_| stored),
         })
     }
 
