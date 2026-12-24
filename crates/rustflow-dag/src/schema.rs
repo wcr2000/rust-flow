@@ -617,6 +617,9 @@ pub struct PipelineSpec {
     pub version: u32,
     /// Pipeline name.
     pub name: String,
+    /// Project label (RF-105 part 8, ADR-035): 1-64 characters of
+    /// `A-Za-z0-9_-`; `default` when the document sets none.
+    pub project: String,
     /// Cron expression, checked for syntax (RF-006). `None` means the
     /// pipeline only runs when started by hand.
     pub schedule: Option<String>,
@@ -686,6 +689,7 @@ pub fn decode(value: &Value) -> Result<PipelineSpec, Diagnostics> {
 const TOP_FIELDS: &[&str] = &[
     "version",
     "name",
+    "project",
     "schedule",
     "timezone",
     "catchup",
@@ -1032,6 +1036,26 @@ impl Decoder {
             }
         });
 
+        let project = match f.get("project") {
+            None => Some(rustflow_core::DEFAULT_PROJECT.to_owned()),
+            Some(v) => {
+                let s = self.non_blank_string(v, "project")?;
+                if rustflow_core::is_project_name(&s) {
+                    Some(s)
+                } else {
+                    self.push(
+                        K::InvalidValue,
+                        "project",
+                        format!(
+                            "`{s}` is not a valid project name (expected 1-{} characters of [A-Za-z0-9_-])",
+                            rustflow_core::MAX_PROJECT_NAME_LEN
+                        ),
+                    );
+                    None
+                }
+            }
+        };
+
         let schedule = f.get("schedule").map(|v| {
             let s = self.non_blank_string(v, "schedule")?;
             match CronExpr::parse(&s) {
@@ -1184,6 +1208,7 @@ impl Decoder {
         Some(PipelineSpec {
             version: version?,
             name: name?,
+            project: project?,
             schedule: schedule.flatten(),
             timezone: timezone.flatten(),
             catchup: catchup?,

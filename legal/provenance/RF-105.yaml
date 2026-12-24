@@ -22,6 +22,9 @@ method: independent_behavior
 source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own PRD row RF-105 and P1 pilot track issue #34
 derived_code: none
 destination_paths:
+  - crates/rustflow-core/src/lib.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/tests/rf105_project_schema.rs
   - crates/rustflow-storage/src/tokens.rs
   - crates/rustflow-storage/src/lib.rs
   - crates/rustflow-storage/src/migrations.rs

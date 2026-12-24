@@ -136,11 +136,12 @@ fn an_older_store_is_reported_without_change_then_upgraded() {
     );
     let older = LATEST_SCHEMA_VERSION - 1;
     {
-        // Undo the newest migration (RF-105 part 7 token scopes, ADR-034):
-        // drop the scopes column and its version row.
+        // Undo the newest migration (RF-105 part 8 project permissions,
+        // ADR-035): drop the project columns and its version row.
         let c = rusqlite::Connection::open(d.db()).unwrap();
         c.execute_batch(&format!(
-            "ALTER TABLE api_token DROP COLUMN scopes;
+            "ALTER TABLE api_token DROP COLUMN projects;
+             ALTER TABLE workflow_version DROP COLUMN project;
              DELETE FROM schema_migrations WHERE version > {older};"
         ))
         .unwrap();

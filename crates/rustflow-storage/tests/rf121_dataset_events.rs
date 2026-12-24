@@ -54,12 +54,14 @@ fn revert_to_v15(db: &std::path::Path) {
          ALTER TABLE dataset_event_old RENAME TO dataset_event;
          CREATE INDEX dataset_event_by_name ON dataset_event (dataset, event_id);
          DROP TABLE run_dataset_event;
-         -- Undo migrations 17, 18 and 23 as well (the worker bundle label,
-         -- the variable last-used column and the token scopes column), so
-         -- opening the store applies 16 to 23 again.
+         -- Undo migrations 17, 18, 23 and 24 as well (the worker bundle
+         -- label, the variable last-used column, the token scopes column and
+         -- the project columns), so opening the store applies 16 to 24 again.
          ALTER TABLE worker DROP COLUMN bundle;
          ALTER TABLE variable DROP COLUMN last_used_at;
          ALTER TABLE api_token DROP COLUMN scopes;
+         ALTER TABLE api_token DROP COLUMN projects;
+         ALTER TABLE workflow_version DROP COLUMN project;
          DELETE FROM schema_migrations WHERE version > 15;",
     )
     .unwrap();

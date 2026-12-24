@@ -29,6 +29,24 @@ pub fn is_dataset_name(s: &str) -> bool {
         && (first.is_ascii_alphanumeric() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':' | '/'))
 }
+
+/// Longest project name (RF-105 part 8, ADR-035).
+pub const MAX_PROJECT_NAME_LEN: usize = 64;
+
+/// The project a pipeline belongs to when the document sets no `project`
+/// (RF-105 part 8, ADR-035).
+pub const DEFAULT_PROJECT: &str = "default";
+
+/// Whether `s` is a valid project name (RF-105 part 8, ADR-035): 1 to 64
+/// characters of `A-Z`, `a-z`, `0-9`, `_` or `-` (the token-name rule). The
+/// pipeline schema, the store, the API and the CLI share this one
+/// definition.
+pub fn is_project_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= MAX_PROJECT_NAME_LEN
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
 pub use state::{AttemptState, RunState, TaskState, aggregate_run};
 pub use time::{
     Clock, ManualClock, ParsedTimestamp, SystemClock, UnixMillis, civil_from_days, days_from_civil,

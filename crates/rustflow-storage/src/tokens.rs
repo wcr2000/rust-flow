@@ -135,6 +135,9 @@ pub struct TokenRecord {
     /// The API groups it may call, sorted by name; `None` means it keeps
     /// its role's full access (RF-105 part 7, ADR-034).
     pub scopes: Option<Vec<Scope>>,
+    /// The projects it may reach, sorted by name; `None` means every
+    /// project (RF-105 part 8, ADR-035).
+    pub projects: Option<Vec<String>>,
 }
 
 /// What a token audit row records (RF-105 part 3, ADR-015; part 4, ADR-026;
@@ -250,6 +253,7 @@ fn token_from_row(r: &Row<'_>) -> crate::db::Result<TokenRecord> {
     let expires_at: Option<i64> = r.get(3)?;
     let revoked_at: Option<i64> = r.get(4)?;
     let scopes_text: Option<String> = r.get(5)?;
+    let projects_text: Option<String> = r.get(6)?;
     Ok(TokenRecord {
         name,
         role,
@@ -257,7 +261,58 @@ fn token_from_row(r: &Row<'_>) -> crate::db::Result<TokenRecord> {
         expires_at: expires_at.map(UnixMillis),
         revoked_at: revoked_at.map(UnixMillis),
         scopes: scopes_from_column(scopes_text)?,
+        projects: projects_from_column(projects_text),
     })
+}
+
+/// Read a stored projects column: `None` when the token reaches every
+/// project, otherwise the comma separated names sorted.
+fn projects_from_column(text: Option<String>) -> Option<Vec<String>> {
+    text.map(|text| {
+        let mut names: Vec<String> = text.split(',').map(str::to_owned).collect();
+        names.sort_unstable();
+        names
+    })
+}
+
+/// The value stored in the `projects` column: `None` when unrestricted,
+/// otherwise the project names sorted and joined with commas.
+fn projects_column(projects: Option<&[String]>) -> Option<String> {
+    projects.map(|projects| {
+        let mut names: Vec<&str> = projects.iter().map(String::as_str).collect();
+        names.sort_unstable();
+        names.join(",")
+    })
+}
+
+/// Whether `projects` may be used as a token's allowlist: absent is fine,
+/// a present one must name at least one project, must not repeat one and
+/// every name must be a valid project name.
+fn check_projects(projects: Option<&[String]>) -> Result<()> {
+    let Some(projects) = projects else {
+        return Ok(());
+    };
+    if projects.is_empty() {
+        return Err(StoreError::Invalid(
+            "token projects must name at least one project".to_owned(),
+        ));
+    }
+    let mut sorted: Vec<&str> = projects.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(StoreError::Invalid(
+            "token projects must not repeat a project".to_owned(),
+        ));
+    }
+    for name in sorted {
+        if !rustflow_core::is_project_name(name) {
+            return Err(StoreError::Invalid(format!(
+                "token projects entry `{name}` is not a valid project name (expected 1-{} characters of [A-Za-z0-9_-])",
+                rustflow_core::MAX_PROJECT_NAME_LEN
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Read a stored scopes column: `None` when unscoped, otherwise the comma
@@ -308,7 +363,7 @@ fn check_scopes(scopes: Option<&[Scope]>) -> Result<()> {
 }
 
 const TOKEN_SELECT: &str =
-    "SELECT name, role, created_at, expires_at, revoked_at, scopes FROM api_token";
+    "SELECT name, role, created_at, expires_at, revoked_at, scopes, projects FROM api_token";
 
 fn audit_from_row(r: &Row<'_>) -> crate::db::Result<TokenAuditRecord> {
     let id: i64 = r.get(0)?;
@@ -380,9 +435,30 @@ impl Store {
         scopes: Option<&[Scope]>,
         now: UnixMillis,
     ) -> Result<TokenRecord> {
+        self.create_token_with_scopes_and_projects(name, role, value, expires_at, scopes, None, now)
+    }
+
+    /// Store a new named token for `role` with an optional expiry, optional
+    /// `scopes` and an optional `projects` allowlist (RF-105 part 8,
+    /// ADR-035). A present `projects` list must name at least one project,
+    /// must not repeat one and every name must be a valid project name;
+    /// names are stored and returned sorted. `None` lets the token reach
+    /// every project. Nothing is stored or audited on a refusal. The other
+    /// rules are those of [`Store::create_token_with_scopes`].
+    pub fn create_token_with_scopes_and_projects(
+        &mut self,
+        name: &str,
+        role: Role,
+        value: &str,
+        expires_at: Option<UnixMillis>,
+        scopes: Option<&[Scope]>,
+        projects: Option<&[String]>,
+        now: UnixMillis,
+    ) -> Result<TokenRecord> {
         check_name(name)?;
         check_value(value)?;
         check_scopes(scopes)?;
+        check_projects(projects)?;
         if let Some(at) = expires_at
             && at.0 <= now.0
         {
@@ -392,6 +468,7 @@ impl Store {
         }
         let hash = hash_token(value);
         let scopes_text = scopes_column(scopes);
+        let projects_text = projects_column(projects);
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -420,15 +497,16 @@ impl Store {
             ));
         }
         tx.execute(
-            "INSERT INTO api_token (name, role, token_hash, created_at, expires_at, revoked_at, scopes)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6)",
+            "INSERT INTO api_token (name, role, token_hash, created_at, expires_at, revoked_at, scopes, projects)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7)",
             params![
                 name,
                 role.as_str(),
                 hash,
                 now.0,
                 expires_at.map(|at| at.0),
-                scopes_text
+                scopes_text,
+                projects_text
             ],
         )?;
         tx.execute(
@@ -445,6 +523,8 @@ impl Store {
         tx.commit()?;
         let mut stored: Vec<Scope> = scopes.map(<[Scope]>::to_vec).unwrap_or_default();
         stored.sort();
+        let mut stored_projects: Vec<String> = projects.map(<[String]>::to_vec).unwrap_or_default();
+        stored_projects.sort();
         Ok(TokenRecord {
             name: name.to_owned(),
             role,
@@ -452,6 +532,7 @@ impl Store {
             expires_at,
             revoked_at: None,
             scopes: scopes.map(|_| stored),
+            projects: projects.map(|_| stored_projects),
         })
     }
 
