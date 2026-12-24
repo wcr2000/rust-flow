@@ -1130,10 +1130,6 @@ fn bad_scopes_are_usage_errors_and_store_nothing() {
             vec!["token", "create", "a", "--role", "viewer", "--scope", ""],
             "needs a value",
         ),
-        (
-            vec!["token", "create", "a", "--role", "viewer", "--scope"],
-            "needs a value",
-        ),
     ] {
         let mut full = args.clone();
         full.extend(["--state-dir", &state]);
@@ -1146,6 +1142,15 @@ fn bad_scopes_are_usage_errors_and_store_nothing() {
         );
     }
     assert!(!db.exists(), "a refused creation wrote a store");
+
+    // A trailing `--scope` with nothing after it is a usage error too.
+    let o = rustflow(&["token", "create", "a", "--role", "viewer", "--scope"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("needs a value"),
+        "{}",
+        text(&o.stderr)
+    );
 
     // `--scope` is accepted by `token create` only.
     let o = rustflow(&[
