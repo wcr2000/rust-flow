@@ -1274,3 +1274,318 @@ fn rotate_role_change_and_rename_keep_scopes() {
     );
     assert!(!listed.contains(&new_value), "{listed}");
 }
+
+#[test]
+fn token_create_with_projects_prints_stores_and_lists_them() {
+    let d = TempDir::new("rf105-projects");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+
+    // `--project` may repeat; names are stored and printed sorted by name,
+    // whatever order they were given in.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--project",
+        "qa",
+        "--project",
+        "prod",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(
+        lines[0],
+        "token ci created (role operator, projects prod,qa)"
+    );
+    let value = lines[1].trim().to_owned();
+
+    // A token created without `--project` reaches every project and prints
+    // as before.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "plain",
+        "--role",
+        "viewer",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    assert_eq!(
+        out.lines().next().unwrap(),
+        "token plain created (role viewer)"
+    );
+
+    {
+        let store = Store::open(&db).unwrap();
+        let restricted = store.token("ci").unwrap().unwrap();
+        assert_eq!(
+            restricted.projects,
+            Some(vec!["prod".to_owned(), "qa".to_owned()])
+        );
+        assert_eq!(store.token("plain").unwrap().unwrap().projects, None);
+        let bearer = store.token_for_bearer(&value, AFTER_ALL).unwrap().unwrap();
+        assert_eq!(
+            bearer.projects,
+            Some(vec!["prod".to_owned(), "qa".to_owned()])
+        );
+    }
+
+    // `token list` prints ` projects=A,B` after `role=ROLE` (and after any
+    // scopes segment) only when the token is project-restricted.
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    let restricted_line = listed
+        .lines()
+        .find(|l| l.starts_with("ci "))
+        .expect("the project-restricted token is listed");
+    assert!(
+        restricted_line.starts_with("ci role=operator projects=prod,qa created="),
+        "{listed}"
+    );
+    let plain_line = listed
+        .lines()
+        .find(|l| l.starts_with("plain "))
+        .expect("the unrestricted token is listed");
+    assert!(
+        plain_line.starts_with("plain role=viewer created="),
+        "{listed}"
+    );
+    assert!(!plain_line.contains("projects="), "{listed}");
+    assert!(!listed.contains(&value), "{listed}");
+}
+
+#[test]
+fn token_create_with_scopes_and_projects_and_an_expiry_reports_all() {
+    let d = TempDir::new("rf105-project-expiry");
+    let state = d.state();
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "metrics-qa",
+        "--role",
+        "viewer",
+        "--scope",
+        "metrics",
+        "--project",
+        "qa",
+        "--expires-at",
+        "2030-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    assert_eq!(
+        out.lines().next().unwrap(),
+        "token metrics-qa created (role viewer, scopes metrics, projects qa, \
+         expires 2030-01-01T00:00:00.000Z)"
+    );
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(
+        listed.contains("metrics-qa role=viewer scopes=metrics projects=qa created="),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("expires=2030-01-01T00:00:00.000Z"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn bad_projects_are_usage_errors_and_store_nothing() {
+    let d = TempDir::new("rf105-project-usage");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+
+    // An invalid, repeated, empty or missing project name is a usage error
+    // and no store or token is written.
+    let long = "a".repeat(65);
+    for (args, needle) in [
+        (
+            vec![
+                "token",
+                "create",
+                "a",
+                "--role",
+                "viewer",
+                "--project",
+                "bad name",
+            ],
+            "--project must be",
+        ),
+        (
+            vec![
+                "token",
+                "create",
+                "a",
+                "--role",
+                "viewer",
+                "--project",
+                long.as_str(),
+            ],
+            "--project must be",
+        ),
+        (
+            vec![
+                "token",
+                "create",
+                "a",
+                "--role",
+                "viewer",
+                "--project",
+                "qa",
+                "--project",
+                "qa",
+            ],
+            "more than once",
+        ),
+        (
+            vec!["token", "create", "a", "--role", "viewer", "--project", ""],
+            "needs a value",
+        ),
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+        assert!(
+            text(&o.stderr).contains(needle),
+            "{args:?}: {}",
+            text(&o.stderr)
+        );
+    }
+    assert!(!db.exists(), "a refused creation wrote a store");
+
+    // A trailing `--project` with nothing after it is a usage error too.
+    let o = rustflow(&["token", "create", "a", "--role", "viewer", "--project"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("needs a value"),
+        "{}",
+        text(&o.stderr)
+    );
+
+    // `--project` is accepted by `token create` only.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "base",
+        "--role",
+        "operator",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    for args in [
+        vec!["token", "list", "--project", "qa"],
+        vec!["token", "rotate", "base", "--project", "qa"],
+        vec![
+            "token",
+            "role",
+            "base",
+            "--role",
+            "viewer",
+            "--project",
+            "qa",
+        ],
+        vec!["token", "rename", "base", "other", "--project", "qa"],
+        vec!["token", "revoke", "base", "--project", "qa"],
+        vec!["token", "audit", "--project", "qa"],
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+        assert!(
+            text(&o.stderr).contains("only valid for token create"),
+            "{args:?}: {}",
+            text(&o.stderr)
+        );
+    }
+    let store = Store::open(&db).unwrap();
+    assert_eq!(store.tokens().unwrap().len(), 1);
+    assert_eq!(store.token("base").unwrap().unwrap().projects, None);
+}
+
+#[test]
+fn rotate_role_change_and_rename_keep_projects() {
+    let d = TempDir::new("rf105-project-keep");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--project",
+        "qa",
+        "--project",
+        "prod",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let old_value = text(&o.stdout).lines().nth(1).unwrap().trim().to_owned();
+
+    // Rotation keeps the projects.
+    let o = rustflow(&["token", "rotate", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let new_value = text(&o.stdout).lines().nth(1).unwrap().trim().to_owned();
+    assert_ne!(new_value, old_value);
+    {
+        let store = Store::open(&db).unwrap();
+        let rotated = store
+            .token_for_bearer(&new_value, AFTER_ALL)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            rotated.projects,
+            Some(vec!["prod".to_owned(), "qa".to_owned()])
+        );
+    }
+
+    // A role change and a rename keep the projects too.
+    let o = rustflow(&[
+        "token",
+        "role",
+        "ci",
+        "--role",
+        "viewer",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let o = rustflow(&["token", "rename", "ci", "ci-viewer", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    {
+        let store = Store::open(&db).unwrap();
+        let record = store.token("ci-viewer").unwrap().unwrap();
+        assert_eq!(record.role, Role::Viewer);
+        assert_eq!(
+            record.projects,
+            Some(vec!["prod".to_owned(), "qa".to_owned()])
+        );
+    }
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(
+        listed.contains("ci-viewer role=viewer projects=prod,qa created="),
+        "{listed}"
+    );
+}

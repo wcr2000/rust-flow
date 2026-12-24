@@ -10,7 +10,9 @@ token's role in place (`docs/adr/ADR-029-token-role-change.md`), renaming
 a named token in place (`docs/adr/ADR-031-token-rename.md`),
 `rustflow token` and revocation without a restart, and token scopes
 (`docs/adr/ADR-034-token-scopes.md`). Project permissions (part 8) are
-specified below per `docs/adr/ADR-035-project-permissions.md` and land in
+specified below per `docs/adr/ADR-035-project-permissions.md`: the
+schema `project` key, migration 24 and the token `projects` allowlist on
+the store, API and CLI ship, and the per-route project checks land in
 following slices; user accounts and SSO are out of scope (ADR-035).
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD row RF-105, P1 pilot track issue #34); no Airflow code, docs, issues
@@ -592,7 +594,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   schema diagnostic naming `project` and loads nothing, and rows stored
   before migration 24 read `default` — `rf001_schema.rs`,
   `rf105_tokens_store.rs`, `rf105_tokens_api.rs`.
-- [ ] A named token can be created with a `projects` allowlist (API
+- [x] A named token can be created with a `projects` allowlist (API
   `projects` array, CLI `--project NAME` repeatable); an empty, repeated,
   non-string or invalid name is refused naming `projects` (CLI exit 2) and
   stores nothing; a token without it reaches every project; token
@@ -610,7 +612,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   (`403 forbidden`), and `GET /api/v1/datasets` lists only its projects'
   triggers and events plus external events; an unrestricted token is
   unchanged — `rf105_tokens_api.rs`.
-- [ ] SQLite and PostgreSQL migration 24 add
+- [x] SQLite and PostgreSQL migration 24 add
   `workflow_version.project` (`TEXT NOT NULL DEFAULT 'default'`) and
   nullable `api_token.projects` and bump the version to 24 —
   `crates/rustflow-storage/src/{migrations,pg_schema}.rs`,

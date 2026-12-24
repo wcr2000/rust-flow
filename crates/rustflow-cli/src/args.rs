@@ -14,7 +14,7 @@ pub const MAX_PARALLEL: usize = 256;
 /// Largest `--limit`.
 pub const MAX_LIMIT: u32 = 1000;
 /// Options that may be given more than once.
-const REPEATABLE: &[&str] = &["--param", "--pool", "--scope"];
+const REPEATABLE: &[&str] = &["--param", "--pool", "--scope", "--project"];
 /// Largest `--drain-seconds` (one day).
 pub const MAX_DRAIN_SECONDS: u32 = 86_400;
 /// Largest `--log-retention-days`, `--history-retention-days` and
@@ -202,8 +202,8 @@ pub enum DatasetAction {
 pub enum TokenAction {
     /// `token list`: print every named token without its value or hash.
     List,
-    /// `token create NAME --role ROLE [--scope NAME]... [--expires-at TIMESTAMP]`:
-    /// create a token and print its value once.
+    /// `token create NAME --role ROLE [--scope NAME]... [--project NAME]...
+    /// [--expires-at TIMESTAMP]`: create a token and print its value once.
     Create {
         /// Token name.
         name: String,
@@ -214,6 +214,9 @@ pub enum TokenAction {
         /// API groups the token may call; `None` keeps its role's full
         /// access (RF-105 part 7, ADR-034).
         scopes: Option<Vec<Scope>>,
+        /// Projects the token may reach; `None` reaches every project
+        /// (RF-105 part 8, ADR-035).
+        projects: Option<Vec<String>>,
     },
     /// `token rotate NAME [--expires-at TIMESTAMP]`: replace the value and
     /// expiry of a named token and print the new value once.
@@ -363,7 +366,8 @@ Usage:
   rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
   rustflow dataset update NAME [--state-dir DIR]
   rustflow token list|create NAME --role admin|operator|viewer
-                  [--scope NAME]... [--expires-at TIMESTAMP]
+                  [--scope NAME]... [--project NAME]...
+                  [--expires-at TIMESTAMP]
                   |rotate NAME [--expires-at TIMESTAMP]
                   |role NAME --role admin|operator|viewer|rename NAME NEW_NAME
                   |revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]
@@ -395,7 +399,8 @@ Commands:
   token     list, create, rotate, change the role of, rename, revoke or
             audit named API tokens (the value prints once at creation or
             rotation; --scope NAME on create narrows the token to those
-            API groups)
+            API groups and --project NAME on create limits it to those
+            projects)
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -552,6 +557,37 @@ fn token_scopes(p: &Parsed) -> Result<Option<Vec<Scope>>, UsageError> {
             )));
         }
         out.push(scope);
+    }
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(out))
+    }
+}
+
+/// `token create --project NAME` once per name (RF-105 part 8, ADR-035):
+/// every name must be a valid project name and none may repeat. `None` when
+/// no `--project` was given, which lets the token reach every project.
+fn token_projects(p: &Parsed) -> Result<Option<Vec<String>>, UsageError> {
+    let mut out: Vec<String> = Vec::new();
+    for (name, v) in &p.values {
+        if *name != "--project" {
+            continue;
+        }
+        if !rustflow_core::is_project_name(v) {
+            return Err(usage(format!(
+                "--project must be 1 to {} characters of A-Z, a-z, 0-9, _ or -, not `{}`",
+                rustflow_core::MAX_PROJECT_NAME_LEN,
+                v.escape_default()
+            )));
+        }
+        if out.contains(v) {
+            return Err(usage(format!(
+                "--project {} was given more than once",
+                v.escape_default()
+            )));
+        }
+        out.push(v.clone());
     }
     if out.is_empty() {
         Ok(None)
@@ -1096,6 +1132,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         "--state-dir",
                         "--limit",
                         "--scope",
+                        "--project",
                     ],
                     flags: &[],
                 },
@@ -1112,6 +1149,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             };
             let expires_at = parse_expires_at(&p)?;
             let scopes = token_scopes(&p)?;
+            let projects = token_projects(&p)?;
             let action = match words.as_slice() {
                 ["list"] => TokenAction::List,
                 ["create", name] => {
@@ -1129,6 +1167,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         role,
                         expires_at,
                         scopes,
+                        projects,
                     }
                 }
                 ["rotate", name] => TokenAction::Rotate {
@@ -1200,6 +1239,11 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 && !matches!(action, TokenAction::Create { .. })
             {
                 return Err(usage("--scope is only valid for token create"));
+            }
+            if p.values.iter().any(|(n, _)| *n == "--project")
+                && !matches!(action, TokenAction::Create { .. })
+            {
+                return Err(usage("--project is only valid for token create"));
             }
             Ok(Command::Token {
                 action,

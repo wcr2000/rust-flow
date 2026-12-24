@@ -12,7 +12,8 @@ use rustflow_scheduler::{
 };
 use rustflow_storage::{
     AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, Role, RunRecord, Scope, Store,
-    StoreError, TaskRecord, TokenAuditRecord, TokenRecord, VariableRecord, WorkerRecord,
+    StoreError, TaskRecord, TokenAuditRecord, TokenLimits, TokenRecord, VariableRecord,
+    WorkerRecord,
 };
 
 use crate::http::{Request, Response};
@@ -776,10 +777,27 @@ fn token_json(t: &TokenRecord) -> String {
         .str("name", &t.name)
         .str("role", t.role.as_str())
         .raw("scopes", &scopes_json(t.scopes.as_deref()))
+        .raw("projects", &projects_json(t.projects.as_deref()))
         .time("created_at", t.created_at)
         .opt_time("expires_at", t.expires_at)
         .opt_time("revoked_at", t.revoked_at)
         .finish()
+}
+
+/// A token's projects as JSON: `null` when the token reaches every project,
+/// otherwise the sorted project names (RF-105 part 8, ADR-035).
+fn projects_json(projects: Option<&[String]>) -> String {
+    match projects {
+        None => "null".to_owned(),
+        Some(projects) => {
+            let mut names: Vec<String> = projects
+                .iter()
+                .map(|project| format!("\"{}\"", project.escape_default()))
+                .collect();
+            names.sort();
+            array(names)
+        }
+    }
 }
 
 /// A token's scopes as JSON: `null` when unscoped, otherwise the sorted
@@ -805,12 +823,14 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
     let Json::Object(members) = &doc else {
         return Err(ApiError::bad("the request body must be a JSON object"));
     };
-    if let Some((k, _)) = members
-        .iter()
-        .find(|(k, _)| !matches!(k.as_str(), "name" | "role" | "expires_at" | "scopes"))
-    {
+    if let Some((k, _)) = members.iter().find(|(k, _)| {
+        !matches!(
+            k.as_str(),
+            "name" | "role" | "expires_at" | "scopes" | "projects"
+        )
+    }) {
         return Err(ApiError::bad(format!(
-            "unknown field `{k}` in the request body; expected `name`, `role`, `expires_at` and `scopes`"
+            "unknown field `{k}` in the request body; expected `name`, `role`, `expires_at`, `scopes` and `projects`"
         )));
     }
     let name = match doc.get("name") {
@@ -875,17 +895,50 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
             ));
         }
     };
+    let projects = match doc.get("projects") {
+        None | Some(Json::Null) => None,
+        Some(Json::Array(items)) => {
+            let mut parsed: Vec<String> = Vec::with_capacity(items.len());
+            for item in items {
+                let Json::String(name) = item else {
+                    return Err(ApiError::bad(
+                        "`projects` must be an array of project names, not other values",
+                    ));
+                };
+                if !rustflow_core::is_project_name(name) {
+                    return Err(ApiError::bad(format!(
+                        "`projects` names an invalid project `{name}`; expected 1 to {} characters of A-Z, a-z, 0-9, `_` or `-`",
+                        rustflow_core::MAX_PROJECT_NAME_LEN
+                    )));
+                }
+                if parsed.contains(name) {
+                    return Err(ApiError::bad(format!(
+                        "`projects` repeats the project `{name}`"
+                    )));
+                }
+                parsed.push(name.clone());
+            }
+            if parsed.is_empty() {
+                return Err(ApiError::bad(
+                    "`projects` must name at least one project when present",
+                ));
+            }
+            Some(parsed)
+        }
+        Some(_) => {
+            return Err(ApiError::bad(
+                "`projects` must be an array of project names or null",
+            ));
+        }
+    };
     let value =
         Token::generate().map_err(|_| ApiError::new(500, "internal", "cannot generate a token"))?;
+    let limits = TokenLimits {
+        scopes: scopes.as_deref(),
+        projects: projects.as_deref(),
+    };
     let record = state.with_store(|st| {
-        st.create_token_with_scopes(
-            &name,
-            role,
-            value.expose(),
-            expires_at,
-            scopes.as_deref(),
-            now,
-        )
+        st.create_token_with_limits(&name, role, value.expose(), expires_at, limits, now)
     })?;
     Ok((
         201,
@@ -893,6 +946,7 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
             .str("name", &record.name)
             .str("role", record.role.as_str())
             .raw("scopes", &scopes_json(record.scopes.as_deref()))
+            .raw("projects", &projects_json(record.projects.as_deref()))
             .str("token", value.expose())
             .time("created_at", record.created_at)
             .opt_time("expires_at", record.expires_at)
@@ -949,6 +1003,7 @@ fn rotate_token(state: &ApiState, req: &Request, name: &str, now: UnixMillis) ->
                 .str("name", &record.name)
                 .str("role", record.role.as_str())
                 .raw("scopes", &scopes_json(record.scopes.as_deref()))
+                .raw("projects", &projects_json(record.projects.as_deref()))
                 .str("token", value.expose())
                 .time("created_at", record.created_at)
                 .opt_time("expires_at", record.expires_at)

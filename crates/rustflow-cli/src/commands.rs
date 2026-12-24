@@ -20,7 +20,9 @@ use rustflow_scheduler::{
     SecretConfig, StepReport, backfill_schedule, create_manual_run_with_params,
     evaluate_datasets_in, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
 };
-use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Scope, Store, StoreError};
+use rustflow_storage::{
+    AttemptRecord, HistoryReport, PruneReport, Scope, Store, StoreError, TokenLimits,
+};
 
 use crate::args::{
     ContainerArgs, DatasetAction, Execution, TokenAction, VariableAction, resolve_state_dir,
@@ -992,6 +994,22 @@ fn scopes_suffix(scopes: Option<&[Scope]>) -> String {
     }
 }
 
+/// Comma-joined project names in the order the store returns them, already
+/// sorted by name (RF-105 part 8, ADR-035).
+fn project_names(projects: &[String]) -> String {
+    projects.join(",")
+}
+
+/// ` projects=A,B` for `token list`, printed only for a project-restricted
+/// token after any scopes segment; an unrestricted token prints nothing
+/// (RF-105 part 8, ADR-035).
+fn projects_suffix(projects: Option<&[String]>) -> String {
+    match projects {
+        Some(list) if !list.is_empty() => format!(" projects={}", project_names(list)),
+        _ => String::new(),
+    }
+}
+
 /// `token list|create NAME --role ROLE [--scope NAME]... [--expires-at
 /// TIMESTAMP]|rotate NAME [--expires-at TIMESTAMP]|role NAME --role ROLE|revoke
 /// NAME|audit [NAME]` (RF-105 parts 1-5, part 7 scopes): named API tokens with
@@ -1010,21 +1028,24 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
                     .expires_at
                     .map_or_else(|| "no".to_owned(), |at| at.to_rfc3339());
                 let scopes = scopes_suffix(t.scopes.as_deref());
+                let projects = projects_suffix(t.projects.as_deref());
                 match t.revoked_at {
                     Some(at) => say!(
-                        "{} role={}{} created={} expires={} revoked={}",
+                        "{} role={}{}{} created={} expires={} revoked={}",
                         t.name,
                         t.role.as_str(),
                         scopes,
+                        projects,
                         t.created_at.to_rfc3339(),
                         expires,
                         at.to_rfc3339()
                     ),
                     None => say!(
-                        "{} role={}{} created={} expires={} revoked=no",
+                        "{} role={}{}{} created={} expires={} revoked=no",
                         t.name,
                         t.role.as_str(),
                         scopes,
+                        projects,
                         t.created_at.to_rfc3339(),
                         expires
                     ),
@@ -1085,37 +1106,43 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
             role,
             expires_at,
             scopes,
+            projects,
         } => {
             let (_, mut store) = open_store(state_flag, "cli")?;
             let value =
                 Token::generate().map_err(|e| failed(format!("cannot generate a token: {e}")))?;
+            let limits = TokenLimits {
+                scopes: scopes.as_deref(),
+                projects: projects.as_deref(),
+            };
             let t = store
-                .create_token_with_scopes(
-                    name,
-                    *role,
-                    value.expose(),
-                    *expires_at,
-                    scopes.as_deref(),
-                    now(),
-                )
+                .create_token_with_limits(name, *role, value.expose(), *expires_at, limits, now())
                 .map_err(|e| failed(format!("cannot create token {name}: {e}")))?;
             let chosen = match t.scopes.as_deref() {
                 Some(list) if !list.is_empty() => format!(", scopes {}", scope_names(list)),
                 _ => String::new(),
             };
+            let reach = match t.projects.as_deref() {
+                Some(list) if !list.is_empty() => {
+                    format!(", projects {}", project_names(list))
+                }
+                _ => String::new(),
+            };
             match t.expires_at {
                 Some(at) => say!(
-                    "token {} created (role {}{}, expires {})",
+                    "token {} created (role {}{}{}, expires {})",
                     t.name,
                     t.role.as_str(),
                     chosen,
+                    reach,
                     at.to_rfc3339()
                 ),
                 None => say!(
-                    "token {} created (role {}{})",
+                    "token {} created (role {}{}{})",
                     t.name,
                     t.role.as_str(),
-                    chosen
+                    chosen,
+                    reach
                 ),
             }
             say!("{}", value.expose());
