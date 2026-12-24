@@ -84,7 +84,7 @@ fn admin_creates_lists_and_revokes_named_tokens() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"viewer-one","role":"viewer","scopes":null,"token":"{value}","created_at":"{}","expires_at":null}}"#,
+            r#"{{"name":"viewer-one","role":"viewer","scopes":null,"projects":null,"token":"{value}","created_at":"{}","expires_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -95,7 +95,7 @@ fn admin_creates_lists_and_revokes_named_tokens() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"viewer-one","role":"viewer","scopes":null,"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"viewer-one","role":"viewer","scopes":null,"projects":null,"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
             T0.to_rfc3339()
         )
     );
@@ -393,7 +393,7 @@ fn a_token_with_an_expiry_stops_authenticating_at_that_instant() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"ci","role":"operator","scopes":null,"created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"ci","role":"operator","scopes":null,"projects":null,"created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
             T0.to_rfc3339(),
             expires.to_rfc3339()
         )
@@ -682,7 +682,7 @@ fn admin_rotates_a_token_and_the_old_value_stops_working() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci","role":"operator","scopes":null,"token":"{new}","created_at":"{}","expires_at":"{}","rotated_at":"{}"}}"#,
+            r#"{{"name":"ci","role":"operator","scopes":null,"projects":null,"token":"{new}","created_at":"{}","expires_at":"{}","rotated_at":"{}"}}"#,
             T0.to_rfc3339(),
             expires.to_rfc3339(),
             T0.to_rfc3339()
@@ -703,7 +703,7 @@ fn admin_rotates_a_token_and_the_old_value_stops_working() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"ci","role":"operator","scopes":null,"created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"ci","role":"operator","scopes":null,"projects":null,"created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
             T0.to_rfc3339(),
             expires.to_rfc3339()
         )
@@ -914,7 +914,7 @@ fn admin_changes_a_token_role_in_place_and_the_audit_records_it() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci","role":"admin","scopes":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            r#"{{"name":"ci","role":"admin","scopes":null,"projects":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1122,7 +1122,7 @@ fn admin_renames_a_token_in_place_and_the_same_value_keeps_working() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci-deploy","role":"operator","scopes":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            r#"{{"name":"ci-deploy","role":"operator","scopes":null,"projects":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1385,7 +1385,7 @@ fn admin_creates_a_scoped_token_and_every_response_shows_its_scopes() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci-run","role":"operator","scopes":["runs","workflows"],"token":"{value}","created_at":"{}","expires_at":null}}"#,
+            r#"{{"name":"ci-run","role":"operator","scopes":["runs","workflows"],"projects":null,"token":"{value}","created_at":"{}","expires_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1396,7 +1396,7 @@ fn admin_creates_a_scoped_token_and_every_response_shows_its_scopes() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"ci-run","role":"operator","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"ci-run","role":"operator","scopes":["runs","workflows"],"projects":null,"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1416,7 +1416,7 @@ fn admin_creates_a_scoped_token_and_every_response_shows_its_scopes() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci-run","role":"admin","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            r#"{{"name":"ci-run","role":"admin","scopes":["runs","workflows"],"projects":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1433,7 +1433,7 @@ fn admin_creates_a_scoped_token_and_every_response_shows_its_scopes() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            r#"{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"projects":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1449,7 +1449,7 @@ fn admin_creates_a_scoped_token_and_every_response_shows_its_scopes() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"token":"{rotated}","created_at":"{}","expires_at":null,"rotated_at":"{}"}}"#,
+            r#"{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"projects":null,"token":"{rotated}","created_at":"{}","expires_at":null,"rotated_at":"{}"}}"#,
             T0.to_rfc3339(),
             T0.to_rfc3339()
         )
@@ -1459,7 +1459,7 @@ fn admin_creates_a_scoped_token_and_every_response_shows_its_scopes() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"projects":null,"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1511,6 +1511,149 @@ fn scopes_are_validated_on_creation_and_a_refusal_stores_nothing() {
         let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
         assert_eq!(r.status, 201, "{body}: {}", r.body);
         assert!(r.body.contains(r#""scopes":null"#), "{body}: {}", r.body);
+    }
+}
+
+#[test]
+fn admin_creates_a_project_restricted_token_and_every_response_shows_its_projects() {
+    let s = state();
+
+    // Projects are stored and returned sorted by name after any scopes; the
+    // creation response carries its one-time value, the scopes and the
+    // projects.
+    let body = r#"{"name":"ci-qa","role":"operator","scopes":["runs"],"projects":["qa","prod"]}"#;
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let value = json_field(&r.body, "token");
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-qa","role":"operator","scopes":["runs"],"projects":["prod","qa"],"token":"{value}","created_at":"{}","expires_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+
+    // The list carries the sorted projects and never the value.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"tokens":[{{"name":"ci-qa","role":"operator","scopes":["runs"],"projects":["prod","qa"],"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    assert!(!r.body.contains(&value), "{}", r.body);
+
+    // A role change and a rename keep the scopes and the projects.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci-qa",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-qa","role":"admin","scopes":["runs"],"projects":["prod","qa"],"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci-qa",
+            Some(BOOT),
+            r#"{"name":"ci-qa-2"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-qa-2","role":"admin","scopes":["runs"],"projects":["prod","qa"],"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+
+    // Rotation keeps the projects on the response and in the list.
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/tokens/ci-qa-2/rotate", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rotated = json_field(&r.body, "token");
+    assert_ne!(rotated, value);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-qa-2","role":"admin","scopes":["runs"],"projects":["prod","qa"],"token":"{rotated}","created_at":"{}","expires_at":null,"rotated_at":"{}"}}"#,
+            T0.to_rfc3339(),
+            T0.to_rfc3339()
+        )
+    );
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"tokens":[{{"name":"ci-qa-2","role":"admin","scopes":["runs"],"projects":["prod","qa"],"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            T0.to_rfc3339()
+        )
+    );
+}
+
+#[test]
+fn projects_are_validated_on_creation_and_a_refusal_stores_nothing() {
+    let s = state();
+
+    // An empty list, an invalid name, a repeated name, a non-string element
+    // or a non-array value are refused, naming `projects`.
+    let long_body = format!(
+        r#"{{"name":"a","role":"operator","projects":["{}"]}}"#,
+        "a".repeat(65)
+    );
+    for body in [
+        r#"{"name":"a","role":"operator","projects":[]}"#.to_owned(),
+        r#"{"name":"a","role":"operator","projects":["bad name"]}"#.to_owned(),
+        r#"{"name":"a","role":"operator","projects":["a.b"]}"#.to_owned(),
+        long_body,
+        r#"{"name":"a","role":"operator","projects":["qa","qa"]}"#.to_owned(),
+        r#"{"name":"a","role":"operator","projects":["qa",1]}"#.to_owned(),
+        r#"{"name":"a","role":"operator","projects":"qa"}"#.to_owned(),
+        r#"{"name":"a","role":"operator","projects":true}"#.to_owned(),
+    ] {
+        let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), &body));
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"invalid_request""#),
+            "{body}: {}",
+            r.body
+        );
+        assert!(r.body.contains("projects"), "{body}: {}", r.body);
+    }
+
+    // Nothing was stored or audited by the refusals.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"tokens":[]}"#);
+    let r = call(&s, &req_with("GET", "/api/v1/audit/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"events":[]}"#);
+
+    // Absent and null both reach every project.
+    for body in [
+        r#"{"name":"plain","role":"viewer"}"#,
+        r#"{"name":"null-projects","role":"viewer","projects":null}"#,
+    ] {
+        let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
+        assert_eq!(r.status, 201, "{body}: {}", r.body);
+        assert!(r.body.contains(r#""projects":null"#), "{body}: {}", r.body);
     }
 }
 
