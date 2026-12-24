@@ -20,7 +20,7 @@ use rustflow_scheduler::{
     SecretConfig, StepReport, backfill_schedule, create_manual_run_with_params,
     evaluate_datasets_in, evaluate_schedules, register_dataset_trigger, register_schedule, tick,
 };
-use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Store, StoreError};
+use rustflow_storage::{AttemptRecord, HistoryReport, PruneReport, Scope, Store, StoreError};
 
 use crate::args::{
     ContainerArgs, DatasetAction, Execution, TokenAction, VariableAction, resolve_state_dir,
@@ -973,12 +973,31 @@ pub(crate) fn dataset(action: &DatasetAction, state_flag: Option<PathBuf>) -> Ou
 /// prints when `--limit` is not given.
 const TOKEN_AUDIT_DEFAULT_LIMIT: u32 = 50;
 
-/// `token list|create NAME --role ROLE [--expires-at TIMESTAMP]|rotate NAME
-/// [--expires-at TIMESTAMP]|role NAME --role ROLE|revoke NAME|audit [NAME]`
-/// (RF-105 parts 1-5): named API tokens with roles, an optional expiry,
-/// rotation, role changes and their audit trail. Only the SHA-256 hash of a
-/// value is stored, so `create` and `rotate` print the value once and `list`
-/// and `audit` never show it.
+/// Comma-joined scope names in the order the store returns them, already
+/// sorted by name (RF-105 part 7, ADR-034).
+fn scope_names(scopes: &[Scope]) -> String {
+    scopes
+        .iter()
+        .map(|scope| scope.as_str())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// ` scopes=A,B` for `token list`, printed only for a scoped token; an
+/// unscoped token prints nothing (RF-105 part 7, ADR-034).
+fn scopes_suffix(scopes: Option<&[Scope]>) -> String {
+    match scopes {
+        Some(list) if !list.is_empty() => format!(" scopes={}", scope_names(list)),
+        _ => String::new(),
+    }
+}
+
+/// `token list|create NAME --role ROLE [--scope NAME]... [--expires-at
+/// TIMESTAMP]|rotate NAME [--expires-at TIMESTAMP]|role NAME --role ROLE|revoke
+/// NAME|audit [NAME]` (RF-105 parts 1-5, part 7 scopes): named API tokens with
+/// roles, optional scopes and expiry, rotation, role changes and their audit
+/// trail. Only the SHA-256 hash of a value is stored, so `create` and `rotate`
+/// print the value once and `list` and `audit` never show it.
 pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcome {
     match action {
         TokenAction::List => {
@@ -990,19 +1009,22 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
                 let expires = t
                     .expires_at
                     .map_or_else(|| "no".to_owned(), |at| at.to_rfc3339());
+                let scopes = scopes_suffix(t.scopes.as_deref());
                 match t.revoked_at {
                     Some(at) => say!(
-                        "{} role={} created={} expires={} revoked={}",
+                        "{} role={}{} created={} expires={} revoked={}",
                         t.name,
                         t.role.as_str(),
+                        scopes,
                         t.created_at.to_rfc3339(),
                         expires,
                         at.to_rfc3339()
                     ),
                     None => say!(
-                        "{} role={} created={} expires={} revoked=no",
+                        "{} role={}{} created={} expires={} revoked=no",
                         t.name,
                         t.role.as_str(),
+                        scopes,
                         t.created_at.to_rfc3339(),
                         expires
                     ),
@@ -1062,21 +1084,39 @@ pub(crate) fn token(action: &TokenAction, state_flag: Option<PathBuf>) -> Outcom
             name,
             role,
             expires_at,
+            scopes,
         } => {
             let (_, mut store) = open_store(state_flag, "cli")?;
             let value =
                 Token::generate().map_err(|e| failed(format!("cannot generate a token: {e}")))?;
             let t = store
-                .create_token_with_expiry(name, *role, value.expose(), *expires_at, now())
+                .create_token_with_scopes(
+                    name,
+                    *role,
+                    value.expose(),
+                    *expires_at,
+                    scopes.as_deref(),
+                    now(),
+                )
                 .map_err(|e| failed(format!("cannot create token {name}: {e}")))?;
+            let chosen = match t.scopes.as_deref() {
+                Some(list) if !list.is_empty() => format!(", scopes {}", scope_names(list)),
+                _ => String::new(),
+            };
             match t.expires_at {
                 Some(at) => say!(
-                    "token {} created (role {}, expires {})",
+                    "token {} created (role {}{}, expires {})",
                     t.name,
                     t.role.as_str(),
+                    chosen,
                     at.to_rfc3339()
                 ),
-                None => say!("token {} created (role {})", t.name, t.role.as_str()),
+                None => say!(
+                    "token {} created (role {}{})",
+                    t.name,
+                    t.role.as_str(),
+                    chosen
+                ),
             }
             say!("{}", value.expose());
             Ok(ExitCode::SUCCESS)

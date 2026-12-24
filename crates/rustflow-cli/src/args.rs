@@ -5,7 +5,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use rustflow_core::{ParsedTimestamp, UnixMillis, parse_timestamp};
-use rustflow_storage::Role;
+use rustflow_storage::{Role, Scope};
 
 /// Default `serve --bind` address.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
@@ -14,7 +14,7 @@ pub const MAX_PARALLEL: usize = 256;
 /// Largest `--limit`.
 pub const MAX_LIMIT: u32 = 1000;
 /// Options that may be given more than once.
-const REPEATABLE: &[&str] = &["--param", "--pool"];
+const REPEATABLE: &[&str] = &["--param", "--pool", "--scope"];
 /// Largest `--drain-seconds` (one day).
 pub const MAX_DRAIN_SECONDS: u32 = 86_400;
 /// Largest `--log-retention-days`, `--history-retention-days` and
@@ -202,8 +202,8 @@ pub enum DatasetAction {
 pub enum TokenAction {
     /// `token list`: print every named token without its value or hash.
     List,
-    /// `token create NAME --role ROLE [--expires-at TIMESTAMP]`: create a
-    /// token and print its value once.
+    /// `token create NAME --role ROLE [--scope NAME]... [--expires-at TIMESTAMP]`:
+    /// create a token and print its value once.
     Create {
         /// Token name.
         name: String,
@@ -211,6 +211,9 @@ pub enum TokenAction {
         role: Role,
         /// When the token stops authenticating; `None` means never.
         expires_at: Option<UnixMillis>,
+        /// API groups the token may call; `None` keeps its role's full
+        /// access (RF-105 part 7, ADR-034).
+        scopes: Option<Vec<Scope>>,
     },
     /// `token rotate NAME [--expires-at TIMESTAMP]`: replace the value and
     /// expiry of a named token and print the new value once.
@@ -360,7 +363,8 @@ Usage:
   rustflow variable list|set NAME VALUE|delete NAME [--state-dir DIR]
   rustflow dataset update NAME [--state-dir DIR]
   rustflow token list|create NAME --role admin|operator|viewer
-                  [--expires-at TIMESTAMP]|rotate NAME [--expires-at TIMESTAMP]
+                  [--scope NAME]... [--expires-at TIMESTAMP]
+                  |rotate NAME [--expires-at TIMESTAMP]
                   |role NAME --role admin|operator|viewer|rename NAME NEW_NAME
                   |revoke NAME|audit [NAME] [--limit N] [--state-dir DIR]
   rustflow db status|upgrade [--state-dir DIR]
@@ -390,7 +394,8 @@ Commands:
             pipelines with a dataset trigger (RF-121)
   token     list, create, rotate, change the role of, rename, revoke or
             audit named API tokens (the value prints once at creation or
-            rotation)
+            rotation; --scope NAME on create narrows the token to those
+            API groups)
   db        show the store's schema version, or upgrade it and exit
 
 Container options (for tasks with `runtime: container`):
@@ -517,6 +522,41 @@ fn parse_expires_at(p: &Parsed) -> Result<Option<UnixMillis>, UsageError> {
                 text.escape_default()
             ))),
         },
+    }
+}
+
+/// `token create --scope NAME` once per name (RF-105 part 7, ADR-034): every
+/// name must be one of the fixed scopes and none may repeat. `None` when no
+/// `--scope` was given, which keeps the token's role's full access.
+fn token_scopes(p: &Parsed) -> Result<Option<Vec<Scope>>, UsageError> {
+    let mut out: Vec<Scope> = Vec::new();
+    for (name, v) in &p.values {
+        if *name != "--scope" {
+            continue;
+        }
+        let scope = Scope::parse(v).ok_or_else(|| {
+            usage(format!(
+                "--scope must be one of {}, not `{}`",
+                Scope::ALL
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                v.escape_default()
+            ))
+        })?;
+        if out.contains(&scope) {
+            return Err(usage(format!(
+                "--scope {} was given more than once",
+                scope.as_str()
+            )));
+        }
+        out.push(scope);
+    }
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(out))
     }
 }
 
@@ -1050,7 +1090,13 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
             let p = split(
                 rest,
                 &Spec {
-                    valued: &["--role", "--expires-at", "--state-dir", "--limit"],
+                    valued: &[
+                        "--role",
+                        "--expires-at",
+                        "--state-dir",
+                        "--limit",
+                        "--scope",
+                    ],
                     flags: &[],
                 },
             )?;
@@ -1065,6 +1111,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 ),
             };
             let expires_at = parse_expires_at(&p)?;
+            let scopes = token_scopes(&p)?;
             let action = match words.as_slice() {
                 ["list"] => TokenAction::List,
                 ["create", name] => {
@@ -1081,6 +1128,7 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                         name: (*name).to_owned(),
                         role,
                         expires_at,
+                        scopes,
                     }
                 }
                 ["rotate", name] => TokenAction::Rotate {
@@ -1147,6 +1195,11 @@ pub fn parse_invocation(args: &[String]) -> Result<Invocation, UsageError> {
                 return Err(usage(
                     "--expires-at is only valid for token create and token rotate",
                 ));
+            }
+            if p.values.iter().any(|(n, _)| *n == "--scope")
+                && !matches!(action, TokenAction::Create { .. })
+            {
+                return Err(usage("--scope is only valid for token create"));
             }
             Ok(Command::Token {
                 action,

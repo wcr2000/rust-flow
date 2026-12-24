@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use rustflow_core::UnixMillis;
-use rustflow_storage::{Role, Store, hash_token};
+use rustflow_storage::{Role, Scope, Store, hash_token};
 
 const BIN: &str = env!("CARGO_BIN_EXE_rustflow");
 
@@ -984,4 +984,293 @@ fn token_rename_changes_the_name_and_keeps_the_value() {
         let o = rustflow(&full);
         assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
     }
+}
+
+#[test]
+fn token_create_with_scopes_prints_stores_and_lists_them() {
+    let d = TempDir::new("rf105-scopes");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+
+    // `--scope` may repeat; names are stored and printed sorted by name,
+    // whatever order they were given in.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--scope",
+        "workflows",
+        "--scope",
+        "runs",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    let lines: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(
+        lines[0],
+        "token ci created (role operator, scopes runs,workflows)"
+    );
+    let value = lines[1].trim().to_owned();
+
+    // A token created without `--scope` stays unscoped and prints as before.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "plain",
+        "--role",
+        "viewer",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    assert_eq!(
+        out.lines().next().unwrap(),
+        "token plain created (role viewer)"
+    );
+
+    {
+        let store = Store::open(&db).unwrap();
+        let scoped = store.token("ci").unwrap().unwrap();
+        assert_eq!(scoped.scopes, Some(vec![Scope::Runs, Scope::Workflows]));
+        assert_eq!(store.token("plain").unwrap().unwrap().scopes, None);
+        let bearer = store.token_for_bearer(&value, AFTER_ALL).unwrap().unwrap();
+        assert_eq!(bearer.scopes, Some(vec![Scope::Runs, Scope::Workflows]));
+    }
+
+    // `token list` prints ` scopes=A,B` after `role=ROLE` only when scoped.
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    let scoped_line = listed
+        .lines()
+        .find(|l| l.starts_with("ci "))
+        .expect("the scoped token is listed");
+    assert!(
+        scoped_line.starts_with("ci role=operator scopes=runs,workflows created="),
+        "{listed}"
+    );
+    let plain_line = listed
+        .lines()
+        .find(|l| l.starts_with("plain "))
+        .expect("the unscoped token is listed");
+    assert!(
+        plain_line.starts_with("plain role=viewer created="),
+        "{listed}"
+    );
+    assert!(!plain_line.contains("scopes="), "{listed}");
+    assert!(!listed.contains(&value), "{listed}");
+}
+
+#[test]
+fn token_create_with_scopes_and_an_expiry_reports_both() {
+    let d = TempDir::new("rf105-scoped-expiry");
+    let state = d.state();
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "metrics-only",
+        "--role",
+        "viewer",
+        "--scope",
+        "metrics",
+        "--expires-at",
+        "2030-01-01T00:00:00Z",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out = text(&o.stdout);
+    assert_eq!(
+        out.lines().next().unwrap(),
+        "token metrics-only created (role viewer, scopes metrics, \
+         expires 2030-01-01T00:00:00.000Z)"
+    );
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(
+        listed.contains("metrics-only role=viewer scopes=metrics created="),
+        "{listed}"
+    );
+    assert!(
+        listed.contains("expires=2030-01-01T00:00:00.000Z"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn bad_scopes_are_usage_errors_and_store_nothing() {
+    let d = TempDir::new("rf105-scope-usage");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+
+    // An unknown, repeated, empty or missing scope name is a usage error and
+    // no store or token is written.
+    for (args, needle) in [
+        (
+            vec![
+                "token", "create", "a", "--role", "viewer", "--scope", "nope",
+            ],
+            "--scope must be one of",
+        ),
+        (
+            vec![
+                "token", "create", "a", "--role", "viewer", "--scope", "runs", "--scope", "runs",
+            ],
+            "more than once",
+        ),
+        (
+            vec!["token", "create", "a", "--role", "viewer", "--scope", ""],
+            "needs a value",
+        ),
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+        assert!(
+            text(&o.stderr).contains(needle),
+            "{args:?}: {}",
+            text(&o.stderr)
+        );
+    }
+    assert!(!db.exists(), "a refused creation wrote a store");
+
+    // A trailing `--scope` with nothing after it is a usage error too.
+    let o = rustflow(&["token", "create", "a", "--role", "viewer", "--scope"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains("needs a value"),
+        "{}",
+        text(&o.stderr)
+    );
+
+    // `--scope` is accepted by `token create` only.
+    let o = rustflow(&[
+        "token",
+        "create",
+        "base",
+        "--role",
+        "operator",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    for args in [
+        vec!["token", "list", "--scope", "runs"],
+        vec!["token", "rotate", "base", "--scope", "runs"],
+        vec![
+            "token", "role", "base", "--role", "viewer", "--scope", "runs",
+        ],
+        vec!["token", "rename", "base", "other", "--scope", "runs"],
+        vec!["token", "revoke", "base", "--scope", "runs"],
+        vec!["token", "audit", "--scope", "runs"],
+    ] {
+        let mut full = args.clone();
+        full.extend(["--state-dir", &state]);
+        let o = rustflow(&full);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", text(&o.stderr));
+        assert!(
+            text(&o.stderr).contains("only valid for token create"),
+            "{args:?}: {}",
+            text(&o.stderr)
+        );
+    }
+    let store = Store::open(&db).unwrap();
+    assert_eq!(store.tokens().unwrap().len(), 1);
+    assert_eq!(store.token("base").unwrap().unwrap().scopes, None);
+}
+
+#[test]
+fn rotate_role_change_and_rename_keep_scopes() {
+    let d = TempDir::new("rf105-scope-keep");
+    let state = d.state();
+    let db = d.path("state/rustflow.db");
+
+    let o = rustflow(&[
+        "token",
+        "create",
+        "ci",
+        "--role",
+        "operator",
+        "--scope",
+        "tokens",
+        "--scope",
+        "runs",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let old_value = text(&o.stdout).lines().nth(1).unwrap().trim().to_owned();
+
+    // Rotation replaces the value and expiry and keeps the scopes.
+    let o = rustflow(&["token", "rotate", "ci", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stdout).starts_with("token ci rotated (role operator)"),
+        "{}",
+        text(&o.stdout)
+    );
+    let new_value = text(&o.stdout).lines().nth(1).unwrap().trim().to_owned();
+    assert_ne!(new_value, old_value);
+    {
+        let store = Store::open(&db).unwrap();
+        assert!(
+            store
+                .token_for_bearer(&old_value, AFTER_ALL)
+                .unwrap()
+                .is_none()
+        );
+        let rotated = store
+            .token_for_bearer(&new_value, AFTER_ALL)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rotated.scopes, Some(vec![Scope::Runs, Scope::Tokens]));
+    }
+
+    // A role change and a rename keep the scopes too.
+    let o = rustflow(&[
+        "token",
+        "role",
+        "ci",
+        "--role",
+        "viewer",
+        "--state-dir",
+        &state,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout).trim(), "token ci role set to viewer");
+
+    let o = rustflow(&["token", "rename", "ci", "ci-viewer", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert_eq!(text(&o.stdout).trim(), "token ci renamed to ci-viewer");
+
+    {
+        let store = Store::open(&db).unwrap();
+        let record = store.token("ci-viewer").unwrap().unwrap();
+        assert_eq!(record.role, Role::Viewer);
+        assert_eq!(record.scopes, Some(vec![Scope::Runs, Scope::Tokens]));
+        let bearer = store
+            .token_for_bearer(&new_value, AFTER_ALL)
+            .unwrap()
+            .unwrap();
+        assert_eq!(bearer.name, "ci-viewer");
+        assert_eq!(bearer.scopes, Some(vec![Scope::Runs, Scope::Tokens]));
+    }
+
+    let o = rustflow(&["token", "list", "--state-dir", &state]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let listed = text(&o.stdout);
+    assert!(
+        listed.contains("ci-viewer role=viewer scopes=runs,tokens created="),
+        "{listed}"
+    );
+    assert!(!listed.contains(&new_value), "{listed}");
 }
