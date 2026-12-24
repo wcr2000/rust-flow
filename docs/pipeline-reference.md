@@ -129,6 +129,7 @@ rejects dependency cycles and tasks that depend on themselves (RF-002).
 |---|---|---|---|---|---|---|
 | `version` | integer | yes | — | must be `1` | schema version; other integers are `unsupported-version` | RF-001 |
 | `name` | string | yes | — | identifier | pipeline name | RF-001 |
+| `project` | string | no | `default` | 1–64 characters of `[A-Za-z0-9_-]` | project label; a token's `projects` allowlist is checked against it | RF-105 |
 | `schedule` | string | no | none (manual runs only) | cron syntax below | when to start runs | RF-006 |
 | `timezone` | string | no | `UTC` | IANA name; only with `schedule` | zone the cron fields are read in | RF-006 |
 | `catchup` | boolean | no | `false` | only with `schedule` | run every missed interval, not only the latest | RF-006 |
