@@ -3,10 +3,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use rustflow_core::UnixMillis;
+use rustflow_core::{MAX_PROJECT_NAME_LEN, UnixMillis, is_project_name};
 use rustflow_storage::{
     LATEST_SCHEMA_VERSION, MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, Scope, Store, StoreError,
-    TokenAuditAction, hash_token, is_token_name, is_token_value,
+    TokenAuditAction, TokenLimits, hash_token, is_token_name, is_token_value,
 };
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
@@ -858,6 +858,179 @@ fn rotation_role_change_and_rename_keep_scopes() {
             .unwrap()
             .unwrap()
             .scopes,
+        None
+    );
+}
+
+#[test]
+fn project_names_follow_the_token_name_rule() {
+    assert!(is_project_name("default"));
+    assert!(is_project_name("Team_1-prod"));
+    assert!(is_project_name(&"a".repeat(MAX_PROJECT_NAME_LEN)));
+    assert!(!is_project_name(""));
+    assert!(!is_project_name(&"a".repeat(MAX_PROJECT_NAME_LEN + 1)));
+    assert!(!is_project_name("has space"));
+    assert!(!is_project_name("dot.name"));
+    assert!(!is_project_name("slash/name"));
+    assert!(!is_project_name("next\nline"));
+}
+
+#[test]
+fn a_token_project_list_is_sorted_and_an_unrestricted_token_has_none() {
+    let mut s = store();
+    let names = ["prod".to_owned(), "team-a".to_owned()];
+    let restricted = s
+        .create_token_with_limits(
+            "ci-prod",
+            Role::Operator,
+            &value('a'),
+            Some(at(3600)),
+            TokenLimits {
+                scopes: Some(&[Scope::Workflows, Scope::Runs]),
+                projects: Some(&names),
+            },
+            T0,
+        )
+        .unwrap();
+    assert_eq!(
+        restricted.projects,
+        Some(vec!["prod".to_owned(), "team-a".to_owned()])
+    );
+    assert_eq!(restricted.scopes, Some(vec![Scope::Runs, Scope::Workflows]));
+    assert_eq!(s.token("ci-prod").unwrap(), Some(restricted.clone()));
+    assert_eq!(s.tokens().unwrap(), vec![restricted]);
+    assert_eq!(
+        s.token_for_bearer(&value('a'), T0)
+            .unwrap()
+            .unwrap()
+            .projects,
+        Some(vec!["prod".to_owned(), "team-a".to_owned()])
+    );
+
+    // A token created without a projects allowlist reaches every project.
+    let plain = s
+        .create_token("viewer-one", Role::Viewer, &value('b'), T0)
+        .unwrap();
+    assert_eq!(plain.projects, None);
+    assert_eq!(
+        s.token_for_bearer(&value('b'), T0)
+            .unwrap()
+            .unwrap()
+            .projects,
+        None
+    );
+}
+
+#[test]
+fn empty_repeated_or_invalid_projects_are_refused_without_storing_anything() {
+    let mut s = store();
+    s.set_actor("cli");
+    let empty: [String; 0] = [];
+    let repeated = ["prod".to_owned(), "prod".to_owned()];
+    let bad = ["has space".to_owned()];
+    let too_long = ["a".repeat(MAX_PROJECT_NAME_LEN + 1)];
+    for projects in [&empty[..], &repeated[..], &bad[..], &too_long[..]] {
+        let e = s
+            .create_token_with_limits(
+                "ci",
+                Role::Operator,
+                &value('a'),
+                None,
+                TokenLimits {
+                    scopes: None,
+                    projects: Some(projects),
+                },
+                T0,
+            )
+            .unwrap_err();
+        assert!(matches!(e, StoreError::Invalid(_)), "{e}");
+    }
+    assert!(s.tokens().unwrap().is_empty());
+    assert!(s.token_audit(None, 10).unwrap().is_empty());
+
+    // A refusal stored nothing: the name and value are still free.
+    let ok = s
+        .create_token_with_limits(
+            "ci",
+            Role::Operator,
+            &value('a'),
+            None,
+            TokenLimits {
+                scopes: None,
+                projects: Some(&["prod".to_owned()]),
+            },
+            T0,
+        )
+        .unwrap();
+    assert_eq!(ok.projects, Some(vec!["prod".to_owned()]));
+    assert_eq!(s.token_audit(Some("ci"), 10).unwrap().len(), 1);
+}
+
+#[test]
+fn rotation_role_change_and_rename_keep_projects() {
+    let mut s = store();
+    s.set_actor("api");
+    let projects = ["prod".to_owned(), "team-a".to_owned()];
+    s.create_token_with_limits(
+        "ci",
+        Role::Operator,
+        &value('a'),
+        Some(at(3600)),
+        TokenLimits {
+            scopes: None,
+            projects: Some(&projects),
+        },
+        T0,
+    )
+    .unwrap();
+
+    s.set_actor("cli");
+    let rotated = s
+        .rotate_token("ci", &value('b'), None, at(5))
+        .unwrap()
+        .unwrap();
+    assert_eq!(rotated.projects, Some(projects.to_vec()));
+    assert_eq!(
+        s.token_for_bearer(&value('b'), at(6))
+            .unwrap()
+            .unwrap()
+            .projects,
+        Some(projects.to_vec())
+    );
+    let changed = s
+        .set_token_role("ci", Role::Viewer, at(7))
+        .unwrap()
+        .unwrap();
+    assert_eq!(changed.projects, Some(projects.to_vec()));
+    let renamed = s.rename_token("ci", "ci-2", at(8)).unwrap().unwrap();
+    assert_eq!(renamed.projects, Some(projects.to_vec()));
+    assert_eq!(
+        s.token("ci-2").unwrap().unwrap().projects,
+        Some(projects.to_vec())
+    );
+
+    // An unrestricted token stays unrestricted through the same operations.
+    s.create_token("plain", Role::Operator, &value('c'), at(9))
+        .unwrap();
+    assert_eq!(
+        s.rotate_token("plain", &value('d'), None, at(10))
+            .unwrap()
+            .unwrap()
+            .projects,
+        None
+    );
+    assert_eq!(
+        s.set_token_role("plain", Role::Viewer, at(11))
+            .unwrap()
+            .unwrap()
+            .projects,
+        None
+    );
+    assert_eq!(
+        s.rename_token("plain", "plain-2", at(12))
+            .unwrap()
+            .unwrap()
+            .projects,
         None
     );
 }

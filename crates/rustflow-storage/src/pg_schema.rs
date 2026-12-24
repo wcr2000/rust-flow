@@ -332,6 +332,13 @@ ALTER TABLE token_audit ADD CONSTRAINT token_audit_action_check
 ALTER TABLE api_token ADD COLUMN scopes TEXT;
 "#,
     },
+    PgMigration {
+        version: 24,
+        sql: r#"
+ALTER TABLE workflow_version ADD COLUMN project TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE api_token ADD COLUMN projects TEXT;
+"#,
+    },
 ];
 
 #[cfg(test)]

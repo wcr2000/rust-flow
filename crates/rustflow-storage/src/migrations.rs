@@ -582,10 +582,23 @@ ALTER TABLE api_token ADD COLUMN scopes TEXT;
 "#,
         rebuilds_tables: false,
     },
+    Migration {
+        version: 24,
+        name: "project permissions",
+        sql: r#"
+-- RF-105 part 8 (ADR-035): every workflow version belongs to a project
+-- (`default` for rows stored before this migration), and a named token may
+-- carry an optional allowlist of project names, stored sorted and joined
+-- with commas; NULL means the token reaches every project.
+ALTER TABLE workflow_version ADD COLUMN project TEXT NOT NULL DEFAULT 'default';
+ALTER TABLE api_token ADD COLUMN projects TEXT;
+"#,
+        rebuilds_tables: false,
+    },
 ];
 
 /// The schema version this build creates and understands.
-pub const LATEST_SCHEMA_VERSION: u32 = 23;
+pub const LATEST_SCHEMA_VERSION: u32 = 24;
 
 #[cfg(test)]
 mod tests {
