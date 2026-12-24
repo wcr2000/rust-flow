@@ -184,10 +184,12 @@ pub fn handle(state: &ApiState, req: &Request, now: UnixMillis) -> Response {
             body: asset.body.to_owned(),
         };
     }
-    // Prometheus metrics (RF-131): plain text, behind the token like the API.
+    // Prometheus metrics (RF-131): plain text, behind the token like the API;
+    // a scoped token also needs the `metrics` scope (RF-105 part 7, ADR-034).
     let result = if path == "/metrics" {
         let checked = authenticate(state, req, now)
-            .and_then(|_role| only(req, "GET"))
+            .and_then(|auth| check_scope(&auth, Scope::Metrics))
+            .and_then(|()| only(req, "GET"))
             .and_then(|()| no_query(query));
         match checked {
             Ok(()) => {
@@ -282,7 +284,8 @@ fn dispatch(
         }
         _ => {}
     }
-    let role = authenticate(state, req, now)?;
+    let auth = authenticate(state, req, now)?;
+    let role = auth.role;
 
     let segments: Vec<&str> = path.split('/').skip(1).collect();
     for s in &segments {
@@ -315,6 +318,12 @@ fn dispatch(
             Role::Operator => "this action needs an operator or admin token",
             Role::Viewer => "this endpoint needs a valid token",
         }));
+    }
+    // A scoped token may call only its groups; the check runs after the role
+    // check and before the handler's method and query validation (RF-105
+    // part 7, ADR-034).
+    if let Some(group) = route_group(route) {
+        check_scope(&auth, group)?;
     }
     match route {
         ["workflows"] => {
@@ -490,7 +499,14 @@ fn dispatch(
     }
 }
 
-fn authenticate(state: &ApiState, req: &Request, now: UnixMillis) -> Result<Role, ApiError> {
+/// The caller a request authenticated as: its role and, for a named token
+/// created with scopes, the API groups it may call (RF-105 part 7, ADR-034).
+struct Auth {
+    role: Role,
+    scopes: Option<Vec<Scope>>,
+}
+
+fn authenticate(state: &ApiState, req: &Request, now: UnixMillis) -> Result<Auth, ApiError> {
     let candidate = match req.header("Authorization") {
         Ok(Some(value)) => match value.split_once(' ') {
             Some((scheme, token)) if scheme.eq_ignore_ascii_case("bearer") => Some(token),
@@ -502,13 +518,49 @@ fn authenticate(state: &ApiState, req: &Request, now: UnixMillis) -> Result<Role
         return Err(unauthorized());
     };
     // The bootstrap token (`--token-file` / `RUSTFLOW_API_TOKEN`) always
-    // acts as admin and is not stored in the token table.
+    // acts as admin and is not stored in the token table; it is unscoped.
     if state.token.matches(candidate) {
-        return Ok(Role::Admin);
+        return Ok(Auth {
+            role: Role::Admin,
+            scopes: None,
+        });
     }
     match state.with_store(|st| st.token_for_bearer(candidate, now))? {
-        Some(record) => Ok(record.role),
+        Some(record) => Ok(Auth {
+            role: record.role,
+            scopes: record.scopes,
+        }),
         None => Err(unauthorized()),
+    }
+}
+
+/// The API group a route belongs to (RF-105 part 7, ADR-034); `None` for a
+/// path that matches no group or route.
+fn route_group(route: &[&str]) -> Option<Scope> {
+    match route {
+        ["workflows", ..] => Some(Scope::Workflows),
+        ["runs", ..] | ["attempts", _, "logs"] => Some(Scope::Runs),
+        ["variables", ..] => Some(Scope::Variables),
+        ["datasets", ..] => Some(Scope::Datasets),
+        ["workers", ..] => Some(Scope::Workers),
+        ["tokens", ..] | ["audit", "tokens"] => Some(Scope::Tokens),
+        _ => None,
+    }
+}
+
+/// Refuse a scoped token outside its groups; an unscoped token keeps its
+/// role's full access.
+fn check_scope(auth: &Auth, group: Scope) -> Result<(), ApiError> {
+    let Some(scopes) = auth.scopes.as_deref() else {
+        return Ok(());
+    };
+    if scopes.contains(&group) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(format!(
+            "this token's scopes do not allow {}",
+            group.as_str()
+        )))
     }
 }
 
