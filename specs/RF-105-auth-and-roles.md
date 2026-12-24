@@ -497,7 +497,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   without them keeps its role's access; an empty, unknown, repeated or
   non-string scope is refused and stores nothing —
   `rf105_tokens_store.rs`, `rf105_tokens_api.rs`, `rf105_cli.rs`.
-- [ ] A scoped token is refused `403` naming the group outside its
+- [x] A scoped token is refused `403` naming the group outside its
   scopes, after the role check; a scope never exceeds the role;
   `/metrics` needs the `metrics` scope — `rf105_tokens_api.rs`.
 - [x] SQLite and PostgreSQL migration 23 add nullable

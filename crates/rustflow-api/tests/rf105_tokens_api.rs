@@ -1513,3 +1513,227 @@ fn scopes_are_validated_on_creation_and_a_refusal_stores_nothing() {
         assert!(r.body.contains(r#""scopes":null"#), "{body}: {}", r.body);
     }
 }
+
+/// Create a token with scopes as the bootstrap admin and return its value.
+fn create_scoped_token(s: &ApiState, name: &str, role: &str, scopes: &[&str]) -> String {
+    let list: Vec<String> = scopes.iter().map(|scope| format!(r#""{scope}""#)).collect();
+    let body = format!(
+        r#"{{"name":"{name}","role":"{role}","scopes":[{}]}}"#,
+        list.join(",")
+    );
+    let r = call(s, &req_with("POST", "/api/v1/tokens", Some(BOOT), &body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    json_field(&r.body, "token")
+}
+
+#[test]
+fn a_scoped_token_is_refused_outside_its_groups_naming_the_group() {
+    let s = state();
+    let runs_only = create_scoped_token(&s, "runs-only", "operator", &["runs"]);
+
+    // Its own group works.
+    let r = call(&s, &req_with("GET", "/api/v1/runs", Some(&runs_only), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Every other group is refused, naming the group and changing nothing.
+    for (method, target, group) in [
+        ("GET", "/api/v1/variables", "variables"),
+        ("PUT", "/api/v1/variables/one", "variables"),
+        ("GET", "/api/v1/workflows", "workflows"),
+        ("POST", "/api/v1/workflows/daily/runs", "workflows"),
+        ("GET", "/api/v1/datasets", "datasets"),
+        ("POST", "/api/v1/datasets/events", "datasets"),
+        ("GET", "/api/v1/workers", "workers"),
+        ("GET", "/api/v1/workers/unserved", "workers"),
+        ("GET", "/metrics", "metrics"),
+    ] {
+        let body = if method == "POST" { "{}" } else { "" };
+        let r = call(&s, &req_with(method, target, Some(&runs_only), body));
+        assert_eq!(r.status, 403, "{method} {target}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"forbidden""#),
+            "{method} {target}: {}",
+            r.body
+        );
+        assert!(
+            r.body
+                .contains(&format!("this token's scopes do not allow {group}")),
+            "{method} {target}: {}",
+            r.body
+        );
+    }
+
+    // The refused run was not created.
+    let r = call(&s, &req_with("GET", "/api/v1/runs", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"runs":[]}"#);
+}
+
+#[test]
+fn the_role_check_runs_before_the_scope_check() {
+    let s = state();
+
+    // A viewer token scoped to workflows may read them; a write is refused
+    // for its role, with the role message rather than the scope message.
+    let viewer = create_scoped_token(&s, "wf-viewer", "viewer", &["workflows"]);
+    let r = call(&s, &req_with("GET", "/api/v1/workflows", Some(&viewer), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/workflows/daily/runs", Some(&viewer), "{}"),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this action needs an operator or admin token"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("scopes do not allow"), "{}", r.body);
+
+    // An operator token scoped to tokens is still not admin.
+    let operator = create_scoped_token(&s, "tok-op", "operator", &["tokens"]);
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(&operator), ""));
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this endpoint needs an admin token"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("scopes do not allow"), "{}", r.body);
+
+    // An admin token scoped to tokens reaches the token endpoints and the
+    // audit trail, and nothing else.
+    let admin = create_scoped_token(&s, "tok-admin", "admin", &["tokens"]);
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(&admin), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/audit/tokens", Some(&admin), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(&s, &req_with("GET", "/api/v1/workflows", Some(&admin), ""));
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this token's scopes do not allow workflows"),
+        "{}",
+        r.body
+    );
+}
+
+#[test]
+fn the_scope_check_runs_before_method_and_query_validation() {
+    let s = state();
+    let runs_only = create_scoped_token(&s, "runs-only", "operator", &["runs"]);
+
+    // A wrong method in another group is 403, not 405.
+    let r = call(
+        &s,
+        &req_with("PATCH", "/api/v1/workflows", Some(&runs_only), ""),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this token's scopes do not allow workflows"),
+        "{}",
+        r.body
+    );
+
+    // A bad query in another group is 403, not 400.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/variables?limit=nope", Some(&runs_only), ""),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this token's scopes do not allow variables"),
+        "{}",
+        r.body
+    );
+
+    // /metrics is behind the scope check before its method check too.
+    let r = call(&s, &req_with("POST", "/metrics", Some(&runs_only), ""));
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's scopes do not allow metrics"),
+        "{}",
+        r.body
+    );
+
+    // Inside its group the handler's own checks still answer.
+    let r = call(
+        &s,
+        &req_with("DELETE", "/api/v1/runs", Some(&runs_only), ""),
+    );
+    assert_eq!(r.status, 405, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/attempts/1/logs", Some(&runs_only), ""),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+    assert!(r.body.contains(r#""code":"not_found""#), "{}", r.body);
+}
+
+#[test]
+fn metrics_needs_the_metrics_scope() {
+    let s = state();
+
+    // A scoped token with the metrics scope reads the metrics and nothing
+    // else; a wrong method is 405 once the group is allowed.
+    let metrics_only = create_scoped_token(&s, "metrics", "viewer", &["metrics"]);
+    let r = call(&s, &req_with("GET", "/metrics", Some(&metrics_only), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(&s, &req_with("POST", "/metrics", Some(&metrics_only), ""));
+    assert_eq!(r.status, 405, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/runs", Some(&metrics_only), ""),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's scopes do not allow runs"),
+        "{}",
+        r.body
+    );
+
+    // A scoped token without it is refused; an unscoped one keeps access.
+    let viewer = create_scoped_token(&s, "plain-viewer", "viewer", &["runs"]);
+    let r = call(&s, &req_with("GET", "/metrics", Some(&viewer), ""));
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(r.body.contains(r#""code":"forbidden""#), "{}", r.body);
+    let unscoped = create_token(&s, BOOT, "unscoped-viewer", "viewer");
+    let r = call(&s, &req_with("GET", "/metrics", Some(&unscoped), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+}
+
+#[test]
+fn an_unscoped_token_keeps_its_roles_access_and_an_unknown_path_is_404() {
+    let s = state();
+
+    // An unscoped token is decided by its role alone, as before.
+    let operator = create_token(&s, BOOT, "operator", "operator");
+    for target in [
+        "/api/v1/workflows",
+        "/api/v1/runs",
+        "/api/v1/variables",
+        "/api/v1/datasets",
+        "/api/v1/workers",
+    ] {
+        let r = call(&s, &req_with("GET", target, Some(&operator), ""));
+        assert_eq!(r.status, 200, "{target}: {}", r.body);
+    }
+
+    // A scoped token on a path that matches no group or route is 404.
+    let runs_only = create_scoped_token(&s, "runs-only", "operator", &["runs"]);
+    for target in ["/api/v1/nope", "/api/v1/attempts/1/bogus"] {
+        let r = call(&s, &req_with("GET", target, Some(&runs_only), ""));
+        assert_eq!(r.status, 404, "{target}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"not_found""#),
+            "{target}: {}",
+            r.body
+        );
+    }
+}
