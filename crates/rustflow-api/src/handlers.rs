@@ -11,7 +11,7 @@ use rustflow_scheduler::{
     pause_schedule, resolve_task, resume_dataset_trigger, resume_schedule, unserved_requirements,
 };
 use rustflow_storage::{
-    AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, Role, RunRecord, Store,
+    AttemptRecord, CreatedRun, LATEST_SCHEMA_VERSION, MissedBatch, Role, RunRecord, Scope, Store,
     StoreError, TaskRecord, TokenAuditRecord, TokenRecord, VariableRecord, WorkerRecord,
 };
 
@@ -723,10 +723,27 @@ fn token_json(t: &TokenRecord) -> String {
     Obj::new()
         .str("name", &t.name)
         .str("role", t.role.as_str())
+        .raw("scopes", &scopes_json(t.scopes.as_deref()))
         .time("created_at", t.created_at)
         .opt_time("expires_at", t.expires_at)
         .opt_time("revoked_at", t.revoked_at)
         .finish()
+}
+
+/// A token's scopes as JSON: `null` when unscoped, otherwise the sorted
+/// scope names (RF-105 part 7, ADR-034).
+fn scopes_json(scopes: Option<&[Scope]>) -> String {
+    match scopes {
+        None => "null".to_owned(),
+        Some(scopes) => {
+            let mut names: Vec<String> = scopes
+                .iter()
+                .map(|scope| format!("\"{}\"", scope.as_str()))
+                .collect();
+            names.sort();
+            array(names)
+        }
+    }
 }
 
 fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
@@ -738,10 +755,10 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
     };
     if let Some((k, _)) = members
         .iter()
-        .find(|(k, _)| !matches!(k.as_str(), "name" | "role" | "expires_at"))
+        .find(|(k, _)| !matches!(k.as_str(), "name" | "role" | "expires_at" | "scopes"))
     {
         return Err(ApiError::bad(format!(
-            "unknown field `{k}` in the request body; expected `name`, `role` and `expires_at`"
+            "unknown field `{k}` in the request body; expected `name`, `role`, `expires_at` and `scopes`"
         )));
     }
     let name = match doc.get("name") {
@@ -771,16 +788,59 @@ fn create_token(state: &ApiState, req: &Request, now: UnixMillis) -> ApiResult {
             ));
         }
     };
+    let scopes = match doc.get("scopes") {
+        None | Some(Json::Null) => None,
+        Some(Json::Array(items)) => {
+            let mut parsed = Vec::with_capacity(items.len());
+            for item in items {
+                let Json::String(name) = item else {
+                    return Err(ApiError::bad(
+                        "`scopes` must be an array of scope names, not other values",
+                    ));
+                };
+                let scope = Scope::parse(name).ok_or_else(|| {
+                    ApiError::bad(format!(
+                        "`scopes` names an unknown scope `{name}`; expected `workflows`, `runs`, `variables`, `datasets`, `workers`, `tokens` or `metrics`"
+                    ))
+                })?;
+                if parsed.contains(&scope) {
+                    return Err(ApiError::bad(format!(
+                        "`scopes` repeats the scope `{name}`"
+                    )));
+                }
+                parsed.push(scope);
+            }
+            if parsed.is_empty() {
+                return Err(ApiError::bad(
+                    "`scopes` must name at least one scope when present",
+                ));
+            }
+            Some(parsed)
+        }
+        Some(_) => {
+            return Err(ApiError::bad(
+                "`scopes` must be an array of scope names or null",
+            ));
+        }
+    };
     let value =
         Token::generate().map_err(|_| ApiError::new(500, "internal", "cannot generate a token"))?;
     let record = state.with_store(|st| {
-        st.create_token_with_expiry(&name, role, value.expose(), expires_at, now)
+        st.create_token_with_scopes(
+            &name,
+            role,
+            value.expose(),
+            expires_at,
+            scopes.as_deref(),
+            now,
+        )
     })?;
     Ok((
         201,
         Obj::new()
             .str("name", &record.name)
             .str("role", record.role.as_str())
+            .raw("scopes", &scopes_json(record.scopes.as_deref()))
             .str("token", value.expose())
             .time("created_at", record.created_at)
             .opt_time("expires_at", record.expires_at)
@@ -836,6 +896,7 @@ fn rotate_token(state: &ApiState, req: &Request, name: &str, now: UnixMillis) ->
             Obj::new()
                 .str("name", &record.name)
                 .str("role", record.role.as_str())
+                .raw("scopes", &scopes_json(record.scopes.as_deref()))
                 .str("token", value.expose())
                 .time("created_at", record.created_at)
                 .opt_time("expires_at", record.expires_at)

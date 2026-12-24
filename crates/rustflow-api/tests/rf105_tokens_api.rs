@@ -84,7 +84,7 @@ fn admin_creates_lists_and_revokes_named_tokens() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"viewer-one","role":"viewer","token":"{value}","created_at":"{}","expires_at":null}}"#,
+            r#"{{"name":"viewer-one","role":"viewer","scopes":null,"token":"{value}","created_at":"{}","expires_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -95,7 +95,7 @@ fn admin_creates_lists_and_revokes_named_tokens() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"viewer-one","role":"viewer","created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"viewer-one","role":"viewer","scopes":null,"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
             T0.to_rfc3339()
         )
     );
@@ -393,7 +393,7 @@ fn a_token_with_an_expiry_stops_authenticating_at_that_instant() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"ci","role":"operator","created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"ci","role":"operator","scopes":null,"created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
             T0.to_rfc3339(),
             expires.to_rfc3339()
         )
@@ -682,7 +682,7 @@ fn admin_rotates_a_token_and_the_old_value_stops_working() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci","role":"operator","token":"{new}","created_at":"{}","expires_at":"{}","rotated_at":"{}"}}"#,
+            r#"{{"name":"ci","role":"operator","scopes":null,"token":"{new}","created_at":"{}","expires_at":"{}","rotated_at":"{}"}}"#,
             T0.to_rfc3339(),
             expires.to_rfc3339(),
             T0.to_rfc3339()
@@ -703,7 +703,7 @@ fn admin_rotates_a_token_and_the_old_value_stops_working() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"tokens":[{{"name":"ci","role":"operator","created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
+            r#"{{"tokens":[{{"name":"ci","role":"operator","scopes":null,"created_at":"{}","expires_at":"{}","revoked_at":null}}]}}"#,
             T0.to_rfc3339(),
             expires.to_rfc3339()
         )
@@ -914,7 +914,7 @@ fn admin_changes_a_token_role_in_place_and_the_audit_records_it() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci","role":"admin","created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            r#"{{"name":"ci","role":"admin","scopes":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1122,7 +1122,7 @@ fn admin_renames_a_token_in_place_and_the_same_value_keeps_working() {
     assert_eq!(
         r.body,
         format!(
-            r#"{{"name":"ci-deploy","role":"operator","created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            r#"{{"name":"ci-deploy","role":"operator","scopes":null,"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
             T0.to_rfc3339()
         )
     );
@@ -1370,4 +1370,146 @@ fn rename_is_validated_and_refused_for_taken_revoked_unknown_and_low_roles() {
     );
     assert!(r.body.contains(r#""action":"created""#), "{}", r.body);
     assert!(!r.body.contains(r#""action":"renamed""#), "{}", r.body);
+}
+
+#[test]
+fn admin_creates_a_scoped_token_and_every_response_shows_its_scopes() {
+    let s = state();
+
+    // Scopes are stored and returned sorted by name; the creation response
+    // carries its one-time value and the scopes.
+    let body = r#"{"name":"ci-run","role":"operator","scopes":["workflows","runs"]}"#;
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let value = json_field(&r.body, "token");
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-run","role":"operator","scopes":["runs","workflows"],"token":"{value}","created_at":"{}","expires_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+
+    // The list carries the sorted scopes and never the value.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"tokens":[{{"name":"ci-run","role":"operator","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    assert!(!r.body.contains(&value), "{}", r.body);
+
+    // A role change and a rename keep the scopes and show them.
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci-run",
+            Some(BOOT),
+            r#"{"role":"admin"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-run","role":"admin","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    let r = call(
+        &s,
+        &req_with(
+            "PATCH",
+            "/api/v1/tokens/ci-run",
+            Some(BOOT),
+            r#"{"name":"ci-run-2"}"#,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}"#,
+            T0.to_rfc3339()
+        )
+    );
+
+    // Rotation keeps the scopes on the response and in the list.
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/tokens/ci-run-2/rotate", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let rotated = json_field(&r.body, "token");
+    assert_ne!(rotated, value);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"token":"{rotated}","created_at":"{}","expires_at":null,"rotated_at":"{}"}}"#,
+            T0.to_rfc3339(),
+            T0.to_rfc3339()
+        )
+    );
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        r.body,
+        format!(
+            r#"{{"tokens":[{{"name":"ci-run-2","role":"admin","scopes":["runs","workflows"],"created_at":"{}","expires_at":null,"revoked_at":null}}]}}"#,
+            T0.to_rfc3339()
+        )
+    );
+    assert!(
+        !r.body.contains(&rotated) && !r.body.contains(&value),
+        "{}",
+        r.body
+    );
+}
+
+#[test]
+fn scopes_are_validated_on_creation_and_a_refusal_stores_nothing() {
+    let s = state();
+
+    // An empty list, an unknown name, a repeated name, a non-string element
+    // or a non-array value are refused, naming `scopes`.
+    for body in [
+        r#"{"name":"a","role":"operator","scopes":[]}"#,
+        r#"{"name":"a","role":"operator","scopes":["nope"]}"#,
+        r#"{"name":"a","role":"operator","scopes":["runs","runs"]}"#,
+        r#"{"name":"a","role":"operator","scopes":["runs",1]}"#,
+        r#"{"name":"a","role":"operator","scopes":["runs",null]}"#,
+        r#"{"name":"a","role":"operator","scopes":"runs"}"#,
+        r#"{"name":"a","role":"operator","scopes":true}"#,
+    ] {
+        let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
+        assert_eq!(r.status, 400, "{body}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"invalid_request""#),
+            "{body}: {}",
+            r.body
+        );
+        assert!(r.body.contains("scopes"), "{body}: {}", r.body);
+    }
+
+    // Nothing was stored or audited by the refusals.
+    let r = call(&s, &req_with("GET", "/api/v1/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"tokens":[]}"#);
+    let r = call(&s, &req_with("GET", "/api/v1/audit/tokens", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"events":[]}"#);
+
+    // Absent and null both mean unscoped.
+    for body in [
+        r#"{"name":"plain","role":"viewer"}"#,
+        r#"{"name":"null-scopes","role":"viewer","scopes":null}"#,
+    ] {
+        let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), body));
+        assert_eq!(r.status, 201, "{body}: {}", r.body);
+        assert!(r.body.contains(r#""scopes":null"#), "{body}: {}", r.body);
+    }
 }

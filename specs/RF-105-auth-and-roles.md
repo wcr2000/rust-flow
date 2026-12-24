@@ -500,7 +500,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
 - [ ] A scoped token is refused `403` naming the group outside its
   scopes, after the role check; a scope never exceeds the role;
   `/metrics` needs the `metrics` scope — `rf105_tokens_api.rs`.
-- [ ] SQLite and PostgreSQL migration 23 add nullable
+- [x] SQLite and PostgreSQL migration 23 add nullable
   `api_token.scopes` and bump the version to 23 —
   `crates/rustflow-storage/src/{migrations,pg_schema}.rs`,
   `crates/rustflow-cli/tests/rf132_cli.rs`.
