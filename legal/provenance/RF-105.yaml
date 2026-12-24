@@ -28,6 +28,7 @@ destination_paths:
   - crates/rustflow-storage/tests/rf006_schedule_store.rs
   - crates/rustflow-storage/tests/rf007_logs.rs
   - crates/rustflow-storage/tests/rf105_tokens_store.rs
+  - crates/rustflow-storage/tests/rf121_dataset_events.rs
   - crates/rustflow-api/src/handlers.rs
   - crates/rustflow-api/tests/rf105_tokens_api.rs
   - crates/rustflow-cli/src/args.rs

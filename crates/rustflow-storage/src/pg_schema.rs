@@ -326,6 +326,12 @@ ALTER TABLE token_audit ADD CONSTRAINT token_audit_action_check
     CHECK (action IN ('created', 'revoked', 'rotated', 'role_changed', 'renamed'));
 "#,
     },
+    PgMigration {
+        version: 23,
+        sql: r#"
+ALTER TABLE api_token ADD COLUMN scopes TEXT;
+"#,
+    },
 ];
 
 #[cfg(test)]
