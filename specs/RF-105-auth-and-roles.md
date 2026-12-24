@@ -492,7 +492,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
 - [x] SQLite and PostgreSQL migration 22 allow the `renamed` audit action
   and bump the version to 22 — `crates/rustflow-storage/src/{migrations,pg_schema}.rs`,
   `crates/rustflow-cli/tests/rf132_cli.rs`.
-- [ ] A named token can be created with scopes (`workflows`, `runs`,
+- [x] A named token can be created with scopes (`workflows`, `runs`,
   `variables`, `datasets`, `workers`, `tokens`, `metrics`); a token
   without them keeps its role's access; an empty, unknown, repeated or
   non-string scope is refused and stores nothing —
@@ -504,7 +504,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   `api_token.scopes` and bump the version to 23 —
   `crates/rustflow-storage/src/{migrations,pg_schema}.rs`,
   `crates/rustflow-cli/tests/rf132_cli.rs`.
-- [ ] Rotation, role change and rename keep scopes; `GET
+- [x] Rotation, role change and rename keep scopes; `GET
   /api/v1/tokens`, creation, `PATCH`, rotation and `rustflow token
   list` show them — `rf105_tokens_store.rs`, `rf105_tokens_api.rs`,
   `rf105_cli.rs`.
