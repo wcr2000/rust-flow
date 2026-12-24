@@ -18,6 +18,7 @@ fn def(cursor: UnixMillis) -> ScheduleDef {
     ScheduleDef {
         workflow: "etl".into(),
         snapshot: SNAPSHOT.into(),
+        project: "default".into(),
         cron: "0 * * * *".into(),
         timezone: "UTC".into(),
         catchup: false,
@@ -30,6 +31,7 @@ fn backfill_run(start: i64, end: i64) -> NewRun {
     NewRun {
         workflow: "etl".into(),
         snapshot: SNAPSHOT.into(),
+        project: "default".into(),
         run_key: format!("schedule:{}", at(end).to_rfc3339()),
         trigger: Trigger::Schedule,
         logical_start: Some(at(start)),
@@ -167,6 +169,7 @@ fn runs_that_are_not_scheduled_runs_of_the_workflow_are_refused() {
     assert!(matches!(err, StoreError::Conflict(_)), "{err}");
     let wrong_workflow = NewRun {
         workflow: "other".into(),
+        project: "default".into(),
         ..backfill_run(200, 300)
     };
     let err = store

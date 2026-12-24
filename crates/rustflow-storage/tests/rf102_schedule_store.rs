@@ -17,6 +17,7 @@ fn def(start_date: Option<UnixMillis>) -> ScheduleDef {
     ScheduleDef {
         workflow: "etl".into(),
         snapshot: SNAPSHOT.into(),
+        project: "default".into(),
         cron: "0 * * * *".into(),
         timezone: "UTC".into(),
         catchup: false,
@@ -29,6 +30,7 @@ fn run(key: &str, start: Option<UnixMillis>, end: Option<UnixMillis>) -> NewRun 
     NewRun {
         workflow: "etl".into(),
         snapshot: SNAPSHOT.into(),
+        project: "default".into(),
         run_key: key.into(),
         trigger: Trigger::Manual,
         logical_start: start,

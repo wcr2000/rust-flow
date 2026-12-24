@@ -20,6 +20,7 @@ fn run_with_attempt(store: &mut Store, workflow: &str, created: UnixMillis) -> (
     let run = NewRun {
         workflow: workflow.into(),
         snapshot: format!("version: 1\nname: {workflow}\ntasks:\n  a:\n    command: [\"true\"]\n"),
+        project: "default".into(),
         run_key: format!("manual:{}", rustflow_core::random_hex(4)),
         trigger: Trigger::Manual,
         logical_start: None,
@@ -262,6 +263,7 @@ fn finished_run_with_hooks(
     let run = NewRun {
         workflow: workflow.into(),
         snapshot: format!("version: 1\nname: {workflow}\ntasks:\n  a:\n    command: [\"true\"]\n"),
+        project: "default".into(),
         run_key: format!("manual:{}", rustflow_core::random_hex(4)),
         trigger: Trigger::Manual,
         logical_start: None,

@@ -46,6 +46,9 @@ pub struct ConsumerDef {
     pub workflow: String,
     /// Pipeline text; runs are created from it.
     pub snapshot: String,
+    /// Project label of the pipeline (RF-105 part 8, ADR-035); `default`
+    /// when the pipeline sets none.
+    pub project: String,
     /// Datasets waited for (names never contain a newline).
     pub datasets: Vec<String>,
     /// All or any.
@@ -191,7 +194,7 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version_id = version_for(&tx, &def.workflow, &def.snapshot, now)?;
+        let version_id = version_for(&tx, &def.workflow, &def.snapshot, &def.project, now)?;
         let newest: i64 = tx.query_row(
             "SELECT COALESCE(MAX(event_id), 0) FROM dataset_event",
             (),

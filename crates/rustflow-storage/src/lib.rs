@@ -105,6 +105,10 @@ pub struct NewRun {
     pub workflow: String,
     /// Exact pipeline text the run is created from.
     pub snapshot: String,
+    /// Project label of the pipeline the run belongs to (RF-105 part 8,
+    /// ADR-035): 1-64 characters of `A-Za-z0-9_-`, `default` when the
+    /// pipeline sets none.
+    pub project: String,
     /// Unique key: schedule identity plus logical interval, or a manual
     /// idempotency token. Reusing a key returns the existing run.
     pub run_key: String,
@@ -908,6 +912,35 @@ impl Store {
                  JOIN workflow_version v ON v.version_id = r.version_id
                  WHERE r.run_id = ?1",
                 [run_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The project of the workflow version a run ran (RF-105 part 8,
+    /// ADR-035); `None` when no such run exists.
+    pub fn run_project(&self, run_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT v.project FROM run r
+                 JOIN workflow_version v ON v.version_id = r.version_id
+                 WHERE r.run_id = ?1",
+                [run_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The project carried by the newest stored version of `workflow`
+    /// (RF-105 part 8, ADR-035); `None` when the workflow has no version.
+    pub fn workflow_project(&self, workflow: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT project FROM workflow_version
+                 WHERE workflow = ?1 ORDER BY version_id DESC LIMIT 1",
+                [workflow],
                 |r| r.get(0),
             )
             .optional()?)
@@ -2052,7 +2085,7 @@ pub(crate) fn create_run_in(
         }
     }
 
-    let version_id = version_for(tx, &new.workflow, &new.snapshot, now)?;
+    let version_id = version_for(tx, &new.workflow, &new.snapshot, &new.project, now)?;
 
     let run_id = new_run_id();
     tx.execute(
@@ -2102,6 +2135,7 @@ pub(crate) fn version_for(
     conn: &Conn,
     workflow: &str,
     snapshot: &str,
+    project: &str,
     now: UnixMillis,
 ) -> Result<i64> {
     let fp = fingerprint(snapshot);
@@ -2121,9 +2155,9 @@ pub(crate) fn version_for(
         }
     }
     Ok(conn.query_row(
-        "INSERT INTO workflow_version (workflow, fingerprint, snapshot, created_at)
-         VALUES (?1, ?2, ?3, ?4) RETURNING version_id",
-        params![workflow, fp, snapshot, now.0],
+        "INSERT INTO workflow_version (workflow, fingerprint, snapshot, project, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5) RETURNING version_id",
+        params![workflow, fp, snapshot, project, now.0],
         |r| r.get(0),
     )?)
 }
@@ -2170,6 +2204,7 @@ mod tests {
         let run = NewRun {
             workflow: "w".into(),
             snapshot: "s".into(),
+            project: "default".into(),
             run_key: "k".into(),
             trigger: Trigger::Manual,
             logical_start: None,

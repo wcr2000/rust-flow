@@ -317,6 +317,7 @@ fn a_run_key_held_by_a_manual_run_is_a_conflict_and_creates_nothing() {
     let manual = NewRun {
         workflow: "etl".into(),
         snapshot: p.clone(),
+        project: "default".into(),
         run_key: "schedule:2026-12-11T00:00:00.000Z".into(),
         trigger: Trigger::Manual,
         logical_start: None,
@@ -439,6 +440,7 @@ fn a_scheduled_run_with_the_same_logical_key_but_another_key_is_existing() {
     let holder = NewRun {
         workflow: "etl".into(),
         snapshot: p.clone(),
+        project: "default".into(),
         run_key: "schedule:2026-12-99".into(),
         trigger: Trigger::Schedule,
         logical_start: Some(utc(2026, 12, 11, 0, 0)),

@@ -97,6 +97,7 @@ pub fn register_schedule(
         &ScheduleDef {
             workflow: spec.name,
             snapshot: pipeline.to_owned(),
+            project: spec.project,
             cron,
             timezone,
             catchup: spec.catchup,

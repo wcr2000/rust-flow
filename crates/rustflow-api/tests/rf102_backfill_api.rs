@@ -279,6 +279,7 @@ fn a_run_key_held_by_a_manual_run_is_a_conflict_and_creates_nothing() {
             &NewRun {
                 workflow: "etl".into(),
                 snapshot: SCHEDULED.into(),
+                project: "default".into(),
                 run_key: "schedule:2020-01-03T00:00:00.000Z".into(),
                 trigger: Trigger::Manual,
                 logical_start: None,

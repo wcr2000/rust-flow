@@ -11,7 +11,8 @@ a named token in place (`docs/adr/ADR-031-token-rename.md`),
 `rustflow token` and revocation without a restart, and token scopes
 (`docs/adr/ADR-034-token-scopes.md`). Project permissions (part 8) are
 specified below per `docs/adr/ADR-035-project-permissions.md`: the
-schema `project` key, migration 24 and the token `projects` allowlist on
+schema `project` key, migration 24, the project stored on the workflow
+version and carried by its runs, and the token `projects` allowlist on
 the store, API and CLI ship, and the per-route project checks land in
 following slices; user accounts and SSO are out of scope (ADR-035).
 Upstream reference: none. Behavior comes from RustFlow's own requirements

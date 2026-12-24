@@ -5,8 +5,9 @@
 
 use rustflow_core::{MAX_PROJECT_NAME_LEN, UnixMillis, is_project_name};
 use rustflow_storage::{
-    LATEST_SCHEMA_VERSION, MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, Scope, Store, StoreError,
-    TokenAuditAction, TokenLimits, hash_token, is_token_name, is_token_value,
+    ConsumeMode, ConsumerDef, LATEST_SCHEMA_VERSION, MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN,
+    NewRun, NewTask, Role, ScheduleDef, Scope, Store, StoreError, TokenAuditAction, TokenLimits,
+    Trigger, hash_token, is_token_name, is_token_value,
 };
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
@@ -1032,5 +1033,154 @@ fn rotation_role_change_and_rename_keep_projects() {
             .unwrap()
             .projects,
         None
+    );
+}
+
+const TEAM_A: &str =
+    "version: 1\nname: etl\nproject: team-a\ntasks:\n  a:\n    command: [\"true\"]\n";
+const TEAM_B: &str =
+    "version: 1\nname: etl\nproject: team-b\ntasks:\n  a:\n    command: [\"true\"]\n";
+const PLAIN: &str = "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n";
+
+fn project_run(workflow: &str, snapshot: &str, project: &str, key: &str) -> NewRun {
+    NewRun {
+        workflow: workflow.into(),
+        snapshot: snapshot.into(),
+        project: project.into(),
+        run_key: key.into(),
+        trigger: Trigger::Manual,
+        logical_start: None,
+        logical_end: None,
+        tasks: vec![NewTask {
+            task_id: "a".into(),
+            max_attempts: 1,
+        }],
+    }
+}
+
+#[test]
+fn a_run_carries_the_project_of_its_workflow_version() {
+    let mut s = store();
+    let first = s
+        .create_run(&project_run("etl", TEAM_A, "team-a", "k1"), T0)
+        .unwrap()
+        .run_id()
+        .to_owned();
+    assert_eq!(s.run_project(&first).unwrap(), Some("team-a".to_owned()));
+    assert_eq!(
+        s.workflow_project("etl").unwrap(),
+        Some("team-a".to_owned())
+    );
+
+    // A second run of the same snapshot shares the version and its project.
+    let second = s
+        .create_run(&project_run("etl", TEAM_A, "team-a", "k2"), at(1))
+        .unwrap()
+        .run_id()
+        .to_owned();
+    assert_eq!(s.run_project(&second).unwrap(), Some("team-a".to_owned()));
+    let one = s.run(&first).unwrap().unwrap();
+    let two = s.run(&second).unwrap().unwrap();
+    assert_eq!(one.version_id, two.version_id, "one stored version");
+
+    // A pipeline that sets no project stores `default`.
+    let plain = s
+        .create_run(&project_run("plain", PLAIN, "default", "k3"), at(2))
+        .unwrap()
+        .run_id()
+        .to_owned();
+    assert_eq!(s.run_project(&plain).unwrap(), Some("default".to_owned()));
+    assert_eq!(
+        s.workflow_project("plain").unwrap(),
+        Some("default".to_owned())
+    );
+
+    // Unknown names have no project.
+    assert_eq!(s.run_project("no-such-run").unwrap(), None);
+    assert_eq!(s.workflow_project("no-such-workflow").unwrap(), None);
+}
+
+#[test]
+fn editing_the_project_mints_a_new_version_and_old_runs_keep_theirs() {
+    let mut s = store();
+    let old = s
+        .create_run(&project_run("etl", TEAM_A, "team-a", "k1"), T0)
+        .unwrap()
+        .run_id()
+        .to_owned();
+    let new = s
+        .create_run(&project_run("etl", TEAM_B, "team-b", "k2"), at(1))
+        .unwrap()
+        .run_id()
+        .to_owned();
+    assert_ne!(
+        s.run(&old).unwrap().unwrap().version_id,
+        s.run(&new).unwrap().unwrap().version_id,
+        "a project edit is a new version"
+    );
+    assert_eq!(s.run_project(&old).unwrap(), Some("team-a".to_owned()));
+    assert_eq!(s.run_project(&new).unwrap(), Some("team-b".to_owned()));
+    assert_eq!(
+        s.workflow_project("etl").unwrap(),
+        Some("team-b".to_owned()),
+        "the newest version names the workflow's project"
+    );
+}
+
+#[test]
+fn a_schedule_and_a_dataset_trigger_store_the_project_of_their_version() {
+    let mut s = store();
+    let schedule = s
+        .upsert_schedule(
+            &ScheduleDef {
+                workflow: "etl".into(),
+                snapshot: TEAM_A.into(),
+                project: "team-a".into(),
+                cron: "0 * * * *".into(),
+                timezone: "UTC".into(),
+                catchup: false,
+                start_date: None,
+                cursor: None,
+            },
+            T0,
+        )
+        .unwrap();
+    assert_eq!(
+        s.workflow_project("etl").unwrap(),
+        Some("team-a".to_owned())
+    );
+    let run = s
+        .create_run(
+            &NewRun {
+                trigger: Trigger::Schedule,
+                run_key: "schedule:x".into(),
+                ..project_run("etl", TEAM_A, "team-a", "ignored")
+            },
+            at(1),
+        )
+        .unwrap();
+    assert_eq!(
+        s.run(run.run_id()).unwrap().unwrap().version_id,
+        schedule.version_id
+    );
+    assert_eq!(
+        s.run_project(run.run_id()).unwrap(),
+        Some("team-a".to_owned())
+    );
+
+    s.upsert_consumer(
+        &ConsumerDef {
+            workflow: "etl-ds".into(),
+            snapshot: TEAM_B.into(),
+            project: "team-b".into(),
+            datasets: vec!["orders".into()],
+            mode: ConsumeMode::All,
+        },
+        T0,
+    )
+    .unwrap();
+    assert_eq!(
+        s.workflow_project("etl-ds").unwrap(),
+        Some("team-b".to_owned())
     );
 }

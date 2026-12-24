@@ -38,6 +38,7 @@ fn new_run(key: &str) -> NewRun {
     NewRun {
         workflow: "etl".into(),
         snapshot: SNAPSHOT.into(),
+        project: "default".into(),
         run_key: key.into(),
         trigger: Trigger::Manual,
         logical_start: None,

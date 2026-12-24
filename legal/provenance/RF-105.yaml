@@ -53,6 +53,25 @@ destination_paths:
   - docs/operations.md
   - README.md
   - CHANGELOG.md
+  - crates/rustflow-storage/src/schedule.rs
+  - crates/rustflow-storage/src/datasets.rs
+  - crates/rustflow-scheduler/src/tick.rs
+  - crates/rustflow-scheduler/src/evaluate.rs
+  - crates/rustflow-scheduler/src/datasets.rs
+  - crates/rustflow-storage/tests/rf003_store.rs
+  - crates/rustflow-storage/tests/rf006_schedule_store.rs
+  - crates/rustflow-storage/tests/rf007_logs.rs
+  - crates/rustflow-storage/tests/rf008_retention.rs
+  - crates/rustflow-storage/tests/rf101_postgres.rs
+  - crates/rustflow-storage/tests/rf102_backfill_store.rs
+  - crates/rustflow-storage/tests/rf102_schedule_store.rs
+  - crates/rustflow-storage/tests/rf118_history.rs
+  - crates/rustflow-scheduler/tests/rf005_retry.rs
+  - crates/rustflow-scheduler/tests/rf006_schedule.rs
+  - crates/rustflow-scheduler/tests/rf102_backfill.rs
+  - crates/rustflow-scheduler/tests/rf102_intervals.rs
+  - crates/rustflow-scheduler/tests/rf121_datasets.rs
+  - crates/rustflow-api/tests/rf102_backfill_api.rs
 dependencies: [] # internal workspace crates only; no new third-party dependency
 obligations:
   license_copy: not_applicable

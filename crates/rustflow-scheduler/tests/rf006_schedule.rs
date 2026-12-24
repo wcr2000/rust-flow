@@ -534,6 +534,7 @@ fn one_broken_schedule_does_not_stop_the_others() {
             &rustflow_storage::ScheduleDef {
                 workflow: "broken".into(),
                 snapshot: pipeline("broken", "0 * * * *", ""),
+                project: "default".into(),
                 cron: "0 * * * *".into(),
                 timezone: "Nowhere/Atlantis".into(),
                 catchup: false,
@@ -613,6 +614,7 @@ fn a_schedule_that_cannot_be_evaluated_can_still_be_paused_and_resumed() {
             &rustflow_storage::ScheduleDef {
                 workflow: "broken".to_owned(),
                 snapshot: p,
+                project: "default".into(),
                 cron: "0 * * * *".to_owned(),
                 timezone: "Nowhere/Gone".to_owned(),
                 catchup: false,
