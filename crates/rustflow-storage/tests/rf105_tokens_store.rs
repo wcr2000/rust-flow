@@ -6,7 +6,7 @@
 use rustflow_core::{MAX_PROJECT_NAME_LEN, UnixMillis, is_project_name};
 use rustflow_storage::{
     LATEST_SCHEMA_VERSION, MAX_TOKEN_NAME_LEN, MIN_TOKEN_VALUE_LEN, Role, Scope, Store, StoreError,
-    TokenAuditAction, hash_token, is_token_name, is_token_value,
+    TokenAuditAction, TokenLimits, hash_token, is_token_name, is_token_value,
 };
 
 const T0: UnixMillis = UnixMillis(1_766_000_000_000);
@@ -880,13 +880,15 @@ fn a_token_project_list_is_sorted_and_an_unrestricted_token_has_none() {
     let mut s = store();
     let names = ["prod".to_owned(), "team-a".to_owned()];
     let restricted = s
-        .create_token_with_scopes_and_projects(
+        .create_token_with_limits(
             "ci-prod",
             Role::Operator,
             &value('a'),
             Some(at(3600)),
-            Some(&[Scope::Workflows, Scope::Runs]),
-            Some(&names),
+            TokenLimits {
+                scopes: Some(&[Scope::Workflows, Scope::Runs]),
+                projects: Some(&names),
+            },
             T0,
         )
         .unwrap();
@@ -929,13 +931,15 @@ fn empty_repeated_or_invalid_projects_are_refused_without_storing_anything() {
     let too_long = ["a".repeat(MAX_PROJECT_NAME_LEN + 1)];
     for projects in [&empty[..], &repeated[..], &bad[..], &too_long[..]] {
         let e = s
-            .create_token_with_scopes_and_projects(
+            .create_token_with_limits(
                 "ci",
                 Role::Operator,
                 &value('a'),
                 None,
-                None,
-                Some(projects),
+                TokenLimits {
+                    scopes: None,
+                    projects: Some(projects),
+                },
                 T0,
             )
             .unwrap_err();
@@ -946,13 +950,15 @@ fn empty_repeated_or_invalid_projects_are_refused_without_storing_anything() {
 
     // A refusal stored nothing: the name and value are still free.
     let ok = s
-        .create_token_with_scopes_and_projects(
+        .create_token_with_limits(
             "ci",
             Role::Operator,
             &value('a'),
             None,
-            None,
-            Some(&["prod".to_owned()]),
+            TokenLimits {
+                scopes: None,
+                projects: Some(&["prod".to_owned()]),
+            },
             T0,
         )
         .unwrap();
@@ -965,13 +971,15 @@ fn rotation_role_change_and_rename_keep_projects() {
     let mut s = store();
     s.set_actor("api");
     let projects = ["prod".to_owned(), "team-a".to_owned()];
-    s.create_token_with_scopes_and_projects(
+    s.create_token_with_limits(
         "ci",
         Role::Operator,
         &value('a'),
         Some(at(3600)),
-        None,
-        Some(&projects),
+        TokenLimits {
+            scopes: None,
+            projects: Some(&projects),
+        },
         T0,
     )
     .unwrap();

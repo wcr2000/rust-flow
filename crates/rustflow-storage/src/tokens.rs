@@ -119,6 +119,17 @@ impl Scope {
     }
 }
 
+/// Optional limits on a new named token (RF-105 part 8, ADR-035): the API
+/// groups its scopes allow (ADR-034) and the projects its allowlist
+/// reaches. Absent fields keep the role's full access and every project.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenLimits<'a> {
+    /// Allowed API groups; `None` keeps the role's full access.
+    pub scopes: Option<&'a [Scope]>,
+    /// Allowed projects; `None` reaches every project.
+    pub projects: Option<&'a [String]>,
+}
+
 /// A stored API token, without its value or hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenRecord {
@@ -419,13 +430,9 @@ impl Store {
         self.create_token_with_scopes(name, role, value, expires_at, None, now)
     }
 
-    /// Store a new named token for `role` that stops authenticating at
-    /// `expires_at` (`None` means it does not expire) and may call only
-    /// `scopes` (`None` keeps its role's full access) (RF-105 part 7,
-    /// ADR-034). `scopes`, when present, must name at least one scope and
-    /// must not repeat one; they are stored sorted by name. An expiry at or
-    /// before `now` is refused as invalid. Nothing is stored or audited on a
-    /// refusal. The other rules are those of [`Store::create_token`].
+    /// Store a new named token for `role` with an optional expiry and no
+    /// `projects` allowlist (RF-105 part 8, ADR-035). The other rules are
+    /// those of [`Store::create_token_with_limits`].
     pub fn create_token_with_scopes(
         &mut self,
         name: &str,
@@ -435,26 +442,37 @@ impl Store {
         scopes: Option<&[Scope]>,
         now: UnixMillis,
     ) -> Result<TokenRecord> {
-        self.create_token_with_scopes_and_projects(name, role, value, expires_at, scopes, None, now)
+        self.create_token_with_limits(
+            name,
+            role,
+            value,
+            expires_at,
+            TokenLimits {
+                scopes,
+                projects: None,
+            },
+            now,
+        )
     }
 
-    /// Store a new named token for `role` with an optional expiry, optional
-    /// `scopes` and an optional `projects` allowlist (RF-105 part 8,
-    /// ADR-035). A present `projects` list must name at least one project,
-    /// must not repeat one and every name must be a valid project name;
-    /// names are stored and returned sorted. `None` lets the token reach
-    /// every project. Nothing is stored or audited on a refusal. The other
-    /// rules are those of [`Store::create_token_with_scopes`].
-    pub fn create_token_with_scopes_and_projects(
+    /// Store a new named token for `role` with an optional expiry and the
+    /// optional `limits` (RF-105 parts 7 and 8, ADR-034, ADR-035): a present
+    /// scopes list must name at least one scope and must not repeat one, a
+    /// present projects list must name at least one project, must not repeat
+    /// one and every name must be a valid project name; both are stored and
+    /// returned sorted. Absent lists let the token keep its role's full
+    /// access and reach every project. Nothing is stored or audited on a
+    /// refusal. The other rules are those of [`Store::create_token`].
+    pub fn create_token_with_limits(
         &mut self,
         name: &str,
         role: Role,
         value: &str,
         expires_at: Option<UnixMillis>,
-        scopes: Option<&[Scope]>,
-        projects: Option<&[String]>,
+        limits: TokenLimits<'_>,
         now: UnixMillis,
     ) -> Result<TokenRecord> {
+        let TokenLimits { scopes, projects } = limits;
         check_name(name)?;
         check_value(value)?;
         check_scopes(scopes)?;

@@ -259,6 +259,7 @@ fn migration_2_adds_schedules_to_an_existing_database() {
              DROP TABLE task_output; DROP TABLE log_chunk; DROP TABLE schedule;
              DROP TABLE token_audit; DROP TABLE worker; DROP TABLE variable_audit; DROP TABLE variable; DROP TABLE api_token;
              DROP INDEX workflow_version_owner;
+             ALTER TABLE workflow_version DROP COLUMN project;
              DELETE FROM schema_migrations WHERE version >= 2;",
         )
         .unwrap();
