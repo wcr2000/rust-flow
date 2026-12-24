@@ -47,6 +47,7 @@ fn def(cron: &str, snapshot: &str) -> ScheduleDef {
     ScheduleDef {
         workflow: "etl".into(),
         snapshot: snapshot.into(),
+        project: "default".into(),
         cron: cron.into(),
         timezone: "UTC".into(),
         catchup: false,
@@ -114,6 +115,7 @@ fn a_schedule_and_its_runs_share_one_stored_version() {
     let run = NewRun {
         workflow: "etl".into(),
         snapshot: SNAPSHOT.into(),
+        project: "default".into(),
         run_key: "schedule:x".into(),
         trigger: Trigger::Schedule,
         logical_start: Some(at(0)),
@@ -238,6 +240,7 @@ fn migration_2_adds_schedules_to_an_existing_database() {
         let run = NewRun {
             workflow: "etl".into(),
             snapshot: SNAPSHOT.into(),
+            project: "default".into(),
             run_key: "manual:1".into(),
             trigger: Trigger::Manual,
             logical_start: None,
@@ -330,6 +333,7 @@ fn scheduled_run(key: &str, trigger: Trigger) -> NewRun {
     NewRun {
         workflow: "etl".into(),
         snapshot: SNAPSHOT.into(),
+        project: "default".into(),
         run_key: key.into(),
         trigger,
         logical_start: Some(at(0)),

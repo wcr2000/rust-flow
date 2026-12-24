@@ -88,6 +88,7 @@ pub(crate) fn new_run_from_pipeline(
     Ok(NewRun {
         workflow: spec.name.clone(),
         snapshot: pipeline.to_owned(),
+        project: spec.project.clone(),
         run_key: run_key.to_owned(),
         trigger,
         logical_start: interval.map(|(s, _)| s),

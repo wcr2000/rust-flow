@@ -347,6 +347,7 @@ fn a_key_taken_by_another_version_counts_as_that_run() {
     let other = NewRun {
         workflow: "report".into(),
         snapshot: "version: 1\nname: report\ntasks:\n  other:\n    command: [\"true\"]\n".into(),
+        project: "default".into(),
         run_key: key.clone(),
         trigger: Trigger::Dataset,
         logical_start: None,

@@ -42,6 +42,7 @@ fn attempt(store: &mut Store) -> i64 {
     let run = NewRun {
         workflow: "etl".into(),
         snapshot: "version: 1\nname: etl\ntasks:\n  a:\n    command: [\"true\"]\n".into(),
+        project: "default".into(),
         run_key: format!("manual:{}", rustflow_core::random_hex(4)),
         trigger: Trigger::Manual,
         logical_start: None,

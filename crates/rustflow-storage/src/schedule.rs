@@ -63,6 +63,9 @@ pub struct ScheduleDef {
     pub workflow: String,
     /// Exact pipeline text scheduled runs are created from.
     pub snapshot: String,
+    /// Project label of the pipeline (RF-105 part 8, ADR-035); `default`
+    /// when the pipeline sets none.
+    pub project: String,
     /// Cron expression.
     pub cron: String,
     /// IANA timezone name.
@@ -179,7 +182,7 @@ impl Store {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version_id = version_for(&tx, &def.workflow, &def.snapshot, now)?;
+        let version_id = version_for(&tx, &def.workflow, &def.snapshot, &def.project, now)?;
         tx.execute(
             "INSERT INTO schedule (workflow, version_id, cron, timezone, catchup, paused, cursor,
                                    start_date, created_at, updated_at)

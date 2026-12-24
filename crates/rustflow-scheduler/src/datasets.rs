@@ -52,6 +52,7 @@ pub fn register_dataset_trigger(
         &ConsumerDef {
             workflow: spec.name,
             snapshot: pipeline.to_owned(),
+            project: spec.project,
             datasets: trigger.datasets,
             mode: match trigger.mode {
                 DatasetMode::All => ConsumeMode::All,

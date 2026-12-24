@@ -675,6 +675,7 @@ fn a_run_with_a_broken_snapshot_is_skipped_and_others_continue() {
             &rustflow_storage::NewRun {
                 workflow: "broken".into(),
                 snapshot: "version: 1\nname: broken\ntasks: [not, a, map]\n".into(),
+                project: "default".into(),
                 run_key: "k-broken".into(),
                 trigger: Trigger::Manual,
                 logical_start: None,
@@ -710,6 +711,7 @@ fn a_result_for_a_run_with_a_broken_snapshot_is_still_recorded() {
             &rustflow_storage::NewRun {
                 workflow: "broken".into(),
                 snapshot: "not: [valid".into(),
+                project: "default".into(),
                 run_key: "k".into(),
                 trigger: Trigger::Manual,
                 logical_start: None,

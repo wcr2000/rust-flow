@@ -323,6 +323,7 @@ fn a_logical_date_already_held_by_another_run_is_not_created_again() {
             &NewRun {
                 workflow: "etl".into(),
                 snapshot: p.clone(),
+                project: "default".into(),
                 run_key: "manual:seeded".into(),
                 trigger: Trigger::Manual,
                 logical_start: Some(utc(2026, 12, 18, 0, 0)),
