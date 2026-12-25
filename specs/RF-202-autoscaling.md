@@ -1,6 +1,8 @@
 # RF-202 — Autoscaling signals, safe scale-down and cost controls
 
-Status: specified (design only; nothing implemented yet) —
+Status: implemented — `GET /metrics` exports the three per-pool series
+(`rustflow_ready_tasks`, `rustflow_pool_slots`, `rustflow_unserved_tasks`)
+from the same walk as `GET /api/v1/workers/unserved`; design record
 `docs/adr/ADR-036-autoscaling-signals.md`
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD RF-202 row, gate "backlog/worker metrics, safe scale down/drain, cost
@@ -87,17 +89,17 @@ RustFlow enforces no quota and measures no money (ADR-036 decision 5).
 
 ## Acceptance
 
-- [ ] `GET /metrics` exports `rustflow_ready_tasks{pool}`,
+- [x] `GET /metrics` exports `rustflow_ready_tasks{pool}`,
   `rustflow_pool_slots{pool}` and `rustflow_unserved_tasks{pool,bundle}`
   with the meanings above; a pool-less worker counts under `pool=""`; a
   stale worker is not counted; the existing series are unchanged —
   `crates/rustflow-api/tests/rf202_scaling_metrics.rs`.
-- [ ] The three series and `/api/v1/workers/unserved` agree on the same
+- [x] The three series and `/api/v1/workers/unserved` agree on the same
   store state (same pool, bundle and counts) —
   `crates/rustflow-api/tests/rf202_scaling_metrics.rs`.
-- [ ] `docs/operations.md` states the scale-down rules (Kubernetes grace
+- [x] `docs/operations.md` states the scale-down rules (Kubernetes grace
   period, HPA scale-down window, PodDisruptionBudget; systemd
   `TimeoutStopSec`) and the `--parallel` and pool cost controls — reviewed
   in the PR that lands this.
-- [ ] `GET /metrics` stays behind the same token rule as today and a
+- [x] `GET /metrics` stays behind the same token rule as today and a
   scrape with no ready tasks and no workers adds no per-pool sample.

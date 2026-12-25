@@ -61,4 +61,4 @@ pub use tick::{
     RunChange, TaskChange, TickReport, create_run_from_pipeline, record_result,
     record_result_with_output, tick, tick_scoped,
 };
-pub use unserved::unserved_requirements;
+pub use unserved::{ScalingSignals, scaling_signals, unserved_requirements};

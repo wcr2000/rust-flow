@@ -23,6 +23,10 @@ derived_code: none
 destination_paths:
   - docs/adr/ADR-036-autoscaling-signals.md
   - specs/RF-202-autoscaling.md
+  - crates/rustflow-scheduler/src/unserved.rs
+  - crates/rustflow-api/src/metrics.rs
+  - crates/rustflow-api/tests/rf202_scaling_metrics.rs
+  - docs/operations.md
 dependencies: []
 obligations:
   license_copy: not_applicable

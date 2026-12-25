@@ -264,6 +264,7 @@ rustflow token revoke ci-deploy
   this build expects. Use it as the readiness check.
 - `GET /metrics`: Prometheus text format, from `serve`. It covers runs, task
   instances and attempts by state, the age of the oldest ready task, the
+  per-pool scaling signals ([Scaling workers](#scaling-workers)), the
   scheduler leader and lease, schedules, dataset triggers, and the `serve`
   process's memory and CPU (on Linux; these two come from `/proc`). Every series: `specs/RF-131-metrics-and-logs.md`.
   Workers have no HTTP port; take their CPU and memory from your host or
@@ -275,7 +276,57 @@ Signs worth an alert:
 - No `rustflow_scheduler_leader` series is 1 for more than a minute.
 - `rustflow_ready_oldest_age_seconds` keeps growing: tasks are ready but no
   worker takes them (no worker for that pool, or all slots busy).
+- `rustflow_unserved_tasks` is above 0 for a pool: ready tasks wait on a
+  pool and bundle no live worker serves.
 - `rustflow_runs{state="failed"}` rises.
+
+## Scaling workers
+
+RustFlow does not start or stop workers (ADR-036): the platform that owns
+the processes — a Kubernetes `Deployment` scaled by an `HPA`, systemd units
+or an operator script — decides how many run, and RustFlow exports the
+signals it scales on. Workers are safe to duplicate: claims and leases
+already fence them.
+
+`GET /metrics` exports, per pool (RF-202):
+
+- `rustflow_ready_tasks{pool}`: ready tasks in open runs, by the pool
+  their task spec names. A pool with no ready task has no sample.
+- `rustflow_pool_slots{pool}`: task slots (`--parallel`) of live, non-stale
+  workers that serve the pool. A worker started without `--pool` serves
+  every pool and counts under `pool=""`, so a pool's capacity is
+  `rustflow_pool_slots{pool}` plus `rustflow_pool_slots{""}`.
+- `rustflow_unserved_tasks{pool,bundle}`: ready tasks no live worker
+  serves, the same rows as `GET /api/v1/workers/unserved` (`bundle=""`
+  when the pipeline names no bundle). Alert on it being above 0.
+
+A worker is stale after 15 seconds without a heartbeat; it counts no slots
+and serves nothing.
+
+Scale down only through the drain path (ADR-036). On SIGTERM or SIGINT a
+worker stops claiming, lets running tasks finish for up to `--drain-seconds`
+and records their results (RF-113). Make the platform wait at least that
+long before it kills the process:
+
+- Kubernetes: `terminationGracePeriodSeconds` longer than the worker's
+  `--drain-seconds`; the `HPA` `scaleDown` stabilization window at least
+  that long; and a `PodDisruptionBudget` per pool so an eviction does not
+  stop a pool's last worker while it drains.
+- systemd: `TimeoutStopSec` longer than `--drain-seconds`.
+
+A worker killed before its drain ends leaves its running attempts to lease
+expiry (RF-005): an `idempotent` task is retried, the rest end
+`needs_review`.
+
+Cost controls are limits you set, not quotas RustFlow enforces (ADR-036):
+
+- Set `--parallel` from the host's CPU cores for CPU-bound tasks.
+- For tasks with `resources.memory` (ADR-033), keep `--parallel` times the
+  largest task memory below host memory: each task's cgroup limits that
+  task, and the tasks share the host.
+- Keep heavy or container tasks on their own pool (RF-113, RF-120) so a
+  light pool stays small.
+- Cap each pool's maximum replicas in the platform, not in RustFlow.
 
 ## Logs
 
