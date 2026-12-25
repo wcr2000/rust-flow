@@ -1,9 +1,11 @@
 //! RF-107 database failure trials against PostgreSQL: the server ends a
 //! running worker's connection in the middle of a run (the task keeps
 //! running, the loop reconnects, one result per task is committed and the
-//! run finishes), and a `serve` behind a closed TCP relay pauses scheduling,
+//! run finishes), a `serve` behind a closed TCP relay pauses scheduling,
 //! answers 503 and, when the database returns, makes one run for the
-//! interval it missed. See specs/RF-107-ha-failover.md.
+//! interval it missed, and a leader whose connection is lost longer than
+//! the lease stands by when it reconnects while another `serve` schedules.
+//! See specs/RF-107-ha-failover.md.
 //!
 //! Runs only when `RUSTFLOW_TEST_POSTGRES_URL` names a database the test may
 //! create schemas in (CI starts a PostgreSQL service); otherwise it returns
@@ -239,7 +241,11 @@ fn spawn(db: &str, a: &[&str]) -> (Child, Receiver<String>) {
 }
 
 fn wait_line(rx: &Receiver<String>, prefix: &str) -> String {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    wait_line_within(rx, prefix, Duration::from_secs(20))
+}
+
+fn wait_line_within(rx: &Receiver<String>, prefix: &str, timeout: Duration) -> String {
+    let deadline = Instant::now() + timeout;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(left) {
@@ -497,4 +503,151 @@ fn a_serve_pauses_while_the_database_is_unreachable_and_schedules_the_missed_int
     );
 
     assert_eq!(stop(&mut serve), 0);
+}
+
+#[test]
+fn an_old_leader_stands_by_after_its_connection_loss_and_another_serve_takes_over() {
+    let Some(t) = TestDb::fresh() else {
+        eprintln!("skipped: RUSTFLOW_TEST_POSTGRES_URL is not set");
+        return;
+    };
+    let d = TempDir::new("rf107-takeover");
+    d.write(
+        "dags/p.yaml",
+        "version: 1\nname: p\nschedule: \"* * * * *\"\ntimezone: UTC\ntasks:\n  a:\n    command: [\"true\"]\n",
+    );
+    let leader_proxy = Proxy::to(&host_port(&t.base));
+    let standby_proxy = Proxy::to(&host_port(&t.base));
+    let (mut old, olrx) = spawn(
+        &t.url_via(leader_proxy.addr, "rf107_trial_old_leader"),
+        &[
+            "serve",
+            "--pipelines",
+            d.path("dags").to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+            "--no-execute",
+            "--state-dir",
+            &d.state("old"),
+        ],
+    );
+    let old_addr: SocketAddr = wait_line(&olrx, "listening on ")
+        .trim_start_matches("listening on ")
+        .parse()
+        .unwrap();
+    let first = wait_line(&olrx, "scheduling: ");
+    assert!(first.ends_with(" leads"), "{first}");
+    let (mut other, orx) = spawn(
+        &t.url_via(standby_proxy.addr, "rf107_trial_new_leader"),
+        &[
+            "serve",
+            "--pipelines",
+            d.path("dags").to_str().unwrap(),
+            "--bind",
+            "127.0.0.1:0",
+            "--no-execute",
+            "--state-dir",
+            &d.state("other"),
+        ],
+    );
+    let other_addr: SocketAddr = wait_line(&orx, "listening on ")
+        .trim_start_matches("listening on ")
+        .parse()
+        .unwrap();
+    assert!(
+        wait_line(&orx, "standby: ").contains("serve-"),
+        "the second serve did not start as a standby"
+    );
+
+    // Lose the leader's database connection: its renewals fail at once.
+    let before = run_keys(&get(other_addr, "/api/v1/runs?workflow=p"));
+    leader_proxy.down();
+    assert!(
+        t.terminate("rf107_trial_old_leader") >= 1,
+        "the leader had a connection to end"
+    );
+    let lost = wait_line(
+        &olrx,
+        "cannot renew the scheduler lease, pausing scheduling: ",
+    );
+    assert!(lost.contains("database"), "{lost}");
+    assert!(old.try_wait().unwrap().is_none(), "the old leader exited");
+
+    // The other serve takes over, but only after the lease runs out.
+    let started = Instant::now();
+    let leads = wait_line_within(&orx, "scheduling: ", Duration::from_secs(40));
+    assert!(leads.ends_with(" leads"), "{leads}");
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(5) && took < Duration::from_secs(40),
+        "the second serve took over after {took:?}"
+    );
+    let holder = leads
+        .trim_start_matches("scheduling: this serve (")
+        .trim_end_matches(") leads")
+        .to_owned();
+    assert!(holder.starts_with("serve-"), "{leads}");
+
+    // The old leader reconnects, finds the lease taken and stands by.
+    leader_proxy.up();
+    let back = wait_line(&olrx, "standby: ");
+    assert!(back.contains(holder.as_str()), "{back}");
+    // Its API has its own connection: the first statement after a broken
+    // connection fails, the next one reconnects (RF-101).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let ready = get(old_addr, "/api/v1/health/ready");
+        if ready.starts_with("HTTP/1.1 200") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the old leader's API did not reconnect: {ready}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // While it stands by, the next schedule interval is made once, by the
+    // serve that holds the lease; the old leader never leads or schedules.
+    let deadline = Instant::now() + Duration::from_secs(75);
+    let after = loop {
+        while let Ok(line) = olrx.try_recv() {
+            assert!(
+                !line.starts_with("scheduling: "),
+                "the old leader led while it stood by: {line}"
+            );
+        }
+        let keys = run_keys(&get(other_addr, "/api/v1/runs?workflow=p"));
+        if keys.len() > before.len() {
+            break keys;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no run for the interval while the old leader stood by"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    let mut unique = after.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(
+        unique.len(),
+        after.len(),
+        "two runs for one interval: {after:?}"
+    );
+    assert_eq!(
+        after.len(),
+        before.len() + 1,
+        "one run for the interval: {before:?} then {after:?}"
+    );
+    assert!(
+        after.iter().all(|k| k.starts_with("schedule:")),
+        "{after:?}"
+    );
+
+    // The role returns to the old leader only when the holder stops.
+    assert_eq!(stop(&mut other), 0);
+    let again = wait_line(&olrx, "scheduling: ");
+    assert!(again.ends_with(" leads"), "{again}");
+    assert_eq!(stop(&mut old), 0);
 }

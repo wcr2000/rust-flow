@@ -97,7 +97,30 @@ them create the same run twice. Workers can run anywhere and in any number.
 When a worker disappears, its running attempts end as `lost` once their
 lease expires: a task marked `idempotent: true` is retried if it has
 attempts left, any other task waits in `needs_review` for a person (RF-005).
-Details: `specs/RF-130-scheduler-failover.md`.
+A `serve` that loses its database connection stops scheduling at once and
+leads again only by winning the lease after the database returns.
+
+### The database
+
+RustFlow assumes the database never loses a committed transaction
+(recovery point objective, RPO 0). It does not replicate, promote, proxy or
+back up the database: PostgreSQL high availability (a managed service, or a
+synchronous standby with promotion) is chosen and operated on your side.
+Asynchronous replication is a backup target, not an HA target — a failover
+that loses committed transactions can re-grant a claim while its worker
+still runs the task, or forget a run key, and RustFlow cannot detect that.
+Use a database whose failover may lose commits only for workloads whose
+tasks are `idempotent` and whose runs may repeat.
+
+While the database is unreachable, `serve` and `worker` keep running and
+retry; the API answers `503 unavailable` and `GET /api/v1/health/ready`
+answers 503. When it returns, the loops resume and the lease decides which
+`serve` schedules.
+
+Details: `specs/RF-130-scheduler-failover.md` (the lease),
+`specs/RF-107-ha-failover.md` and
+`docs/adr/ADR-037-ha-and-database-failover.md` (database failures and
+RPO 0).
 
 ## Access
 
