@@ -332,27 +332,27 @@ fn dispatch(
         ["workflows"] => {
             only(req, "GET")?;
             no_query(query)?;
-            list_workflows(state)
+            list_workflows(state, &auth)
         }
         ["workflows", name] => {
             only(req, "GET")?;
             no_query(query)?;
-            get_workflow(state, name)
+            get_workflow(state, name, &auth)
         }
         ["workflows", name, "runs"] => {
             only(req, "POST")?;
             no_query(query)?;
-            create_run(state, req, name, now)
+            create_run(state, req, name, &auth, now)
         }
         ["workflows", name, action @ ("pause" | "resume")] => {
             only(req, "POST")?;
             no_query(query)?;
-            set_paused(state, name, *action == "pause", now)
+            set_paused(state, name, *action == "pause", &auth, now)
         }
         ["workflows", name, "backfill"] => {
             only(req, "POST")?;
             no_query(query)?;
-            backfill(state, req, name, now)
+            backfill(state, req, name, &auth, now)
         }
         ["datasets"] => {
             only(req, "GET")?;
@@ -582,6 +582,35 @@ fn check_scope(auth: &Auth, group: Scope) -> Result<(), ApiError> {
     }
 }
 
+/// Refuse a token whose projects allowlist omits `project`; a known record
+/// outside the allowlist is `403 forbidden` naming its project (RF-105
+/// part 8, ADR-035).
+fn check_project(auth: &Auth, project: &str) -> Result<(), ApiError> {
+    if auth.allows_project(project) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(format!(
+            "this token's projects do not allow {project}"
+        )))
+    }
+}
+
+/// The project of the workflow `name` names: the loaded pipeline's label,
+/// or the newest stored version's when the pipeline is not loaded; `None`
+/// when the name is unknown.
+fn workflow_project(state: &ApiState, name: &str) -> Option<String> {
+    if let Some(spec) = state
+        .workflow_text(name)
+        .and_then(|text| load_pipeline(&text).ok())
+    {
+        return Some(spec.project);
+    }
+    state
+        .with_store(|st| st.workflow_project(name))
+        .ok()
+        .flatten()
+}
+
 fn unauthorized() -> ApiError {
     let mut e = ApiError::new(401, "unauthorized", "a valid bearer token is required");
     e.extra_headers
@@ -658,19 +687,25 @@ impl<'a> Query<'a> {
 
 // ---- handlers ----
 
-fn list_workflows(state: &ApiState) -> ApiResult {
+/// Loaded pipelines in the token's projects (all of them for an unrestricted
+/// token), each carrying its `project` after `name` (RF-105 part 8, ADR-035).
+fn list_workflows(state: &ApiState, auth: &Auth) -> ApiResult {
     let loaded = lock(&state.workflows).clone();
     let mut items = Vec::new();
     for (name, text) in &loaded {
         let Ok(spec) = load_pipeline(text) else {
             continue;
         };
+        if !auth.allows_project(&spec.project) {
+            continue;
+        }
         items.push(workflow_obj(state, name, &spec)?.finish());
     }
     Ok((200, Obj::new().raw("workflows", &array(items)).finish()))
 }
 
-/// Name, task count, schedule, time zone and paused flag of a workflow.
+/// Name, project, task count, schedule, time zone and paused flag of a
+/// workflow.
 fn workflow_obj(state: &ApiState, name: &str, spec: &PipelineSpec) -> Result<Obj, ApiError> {
     let schedule = spec.schedule.as_deref();
     let timezone = schedule.map(|_| spec.timezone.as_deref().unwrap_or("UTC"));
@@ -689,6 +724,7 @@ fn workflow_obj(state: &ApiState, name: &str, spec: &PipelineSpec) -> Result<Obj
     );
     Ok(Obj::new()
         .str("name", name)
+        .str("project", &spec.project)
         .int("tasks", i64::try_from(spec.tasks.len()).unwrap_or(i64::MAX))
         .opt_str("schedule", schedule)
         .opt_str("timezone", timezone)
@@ -1244,11 +1280,12 @@ fn delete_variable(state: &ApiState, name: &str, now: UnixMillis) -> ApiResult {
     }
 }
 
-fn get_workflow(state: &ApiState, name: &str) -> ApiResult {
+fn get_workflow(state: &ApiState, name: &str, auth: &Auth) -> ApiResult {
     let spec = state
         .workflow_text(name)
         .and_then(|text| load_pipeline(&text).ok())
         .ok_or_else(|| ApiError::not_found(format!("workflow `{name}`")))?;
+    check_project(auth, &spec.project)?;
     let body = workflow_obj(state, name, &spec)?
         .raw("graph", &graph_json(&spec))
         .finish();
@@ -1281,10 +1318,21 @@ fn run_graph(state: &ApiState, id: &str) -> ApiResult {
     ))
 }
 
-fn create_run(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+fn create_run(
+    state: &ApiState,
+    req: &Request,
+    name: &str,
+    auth: &Auth,
+    now: UnixMillis,
+) -> ApiResult {
     let text = state
         .workflow_text(name)
         .ok_or_else(|| ApiError::not_found(format!("workflow `{name}`")))?;
+    // A token restricted to some projects starts nothing outside them
+    // (RF-105 part 8, ADR-035); an unreadable pipeline keeps its own error.
+    if let Ok(spec) = load_pipeline(&text) {
+        check_project(auth, &spec.project)?;
+    }
     let key = match req.header("Idempotency-Key") {
         Err(()) => return Err(ApiError::bad("Idempotency-Key sent more than once")),
         Ok(None) => None,
@@ -1333,7 +1381,16 @@ fn create_run(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> A
     Ok((status, run_json(&run)))
 }
 
-fn set_paused(state: &ApiState, name: &str, pause: bool, now: UnixMillis) -> ApiResult {
+fn set_paused(
+    state: &ApiState,
+    name: &str,
+    pause: bool,
+    auth: &Auth,
+    now: UnixMillis,
+) -> ApiResult {
+    if let Some(project) = workflow_project(state, name) {
+        check_project(auth, &project)?;
+    }
     let body = state.with_store(|st| -> Result<String, ApiError> {
         // A dataset trigger (RF-121) is paused and resumed with the
         // schedule; a pipeline may have either or both.
@@ -1385,7 +1442,16 @@ fn set_paused(state: &ApiState, name: &str, pause: bool, now: UnixMillis) -> Api
     Ok((200, body))
 }
 
-fn backfill(state: &ApiState, req: &Request, name: &str, now: UnixMillis) -> ApiResult {
+fn backfill(
+    state: &ApiState,
+    req: &Request,
+    name: &str,
+    auth: &Auth,
+    now: UnixMillis,
+) -> ApiResult {
+    if let Some(project) = workflow_project(state, name) {
+        check_project(auth, &project)?;
+    }
     let body = std::str::from_utf8(&req.body)
         .map_err(|_| ApiError::bad("the request body is not UTF-8"))?;
     let doc = Json::parse(body).map_err(|e| ApiError::bad(format!("request body: {e}")))?;

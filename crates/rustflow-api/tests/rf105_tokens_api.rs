@@ -2148,3 +2148,298 @@ fn a_project_restricted_token_cannot_post_dataset_events() {
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(item_names(&r.body, "datasets"), ["warehouse/orders"]);
 }
+
+const ALPHA_ETL: &str = "version: 1\nname: alpha-etl\nproject: alpha\nschedule: \"0 0 * * *\"\ntimezone: UTC\nstart_date: \"2020-01-01\"\ntasks:\n  w:\n    command: [\"true\"]\n";
+const BETA_ETL: &str = "version: 1\nname: beta-etl\nproject: beta\nschedule: \"0 0 * * *\"\ntimezone: UTC\nstart_date: \"2020-01-01\"\ntasks:\n  w:\n    command: [\"true\"]\n";
+const PLAIN_ETL: &str = "version: 1\nname: plain-etl\nschedule: \"0 0 * * *\"\ntimezone: UTC\nstart_date: \"2020-01-01\"\ntasks:\n  w:\n    command: [\"true\"]\n";
+
+/// Three scheduled pipelines: one in project alpha, one in beta and one
+/// without a project label (so in `default`), each with its schedule
+/// registered.
+fn workflow_project_state() -> ApiState {
+    use rustflow_scheduler::register_schedule;
+    use std::collections::BTreeMap;
+
+    let mut store = Store::open_for_tests().unwrap();
+    for text in [ALPHA_ETL, BETA_ETL, PLAIN_ETL] {
+        register_schedule(&mut store, text, T0).unwrap();
+    }
+    let s = ApiState::new(store, Token::new(BOOT).unwrap());
+    let mut w = BTreeMap::new();
+    for (name, text) in [
+        ("alpha-etl", ALPHA_ETL),
+        ("beta-etl", BETA_ETL),
+        ("plain-etl", PLAIN_ETL),
+    ] {
+        w.insert(name.to_owned(), text.to_owned());
+    }
+    s.set_workflows(w);
+    s
+}
+
+#[test]
+fn a_project_restricted_token_lists_and_reads_only_its_projects_workflows() {
+    let s = workflow_project_state();
+
+    // An unrestricted token sees every workflow, each carrying its project
+    // after its name; a pipeline without the label is in `default`.
+    let r = call(&s, &req_with("GET", "/api/v1/workflows", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        item_names(&r.body, "workflows"),
+        ["alpha-etl", "beta-etl", "plain-etl"]
+    );
+    assert!(
+        r.body.contains(r#""name":"alpha-etl","project":"alpha","#),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body
+            .contains(r#""name":"plain-etl","project":"default","#),
+        "{}",
+        r.body
+    );
+
+    // Alpha lists its own workflow only.
+    let alpha = create_project_token(&s, "alpha-viewer", "viewer", &["alpha"]);
+    let r = call(&s, &req_with("GET", "/api/v1/workflows", Some(&alpha), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(item_names(&r.body, "workflows"), ["alpha-etl"]);
+    assert!(!r.body.contains("beta-etl"), "{}", r.body);
+    assert!(!r.body.contains("plain-etl"), "{}", r.body);
+
+    // A project with no workflows lists none, not a refusal.
+    let gamma = create_project_token(&s, "gamma-viewer", "viewer", &["gamma"]);
+    let r = call(&s, &req_with("GET", "/api/v1/workflows", Some(&gamma), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"workflows":[]}"#);
+
+    // A token allowing two projects sees those two.
+    let both = create_project_token(&s, "both-viewer", "viewer", &["alpha", "default"]);
+    let r = call(&s, &req_with("GET", "/api/v1/workflows", Some(&both), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(item_names(&r.body, "workflows"), ["alpha-etl", "plain-etl"]);
+
+    // The detail of an allowed workflow is served with its project.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/workflows/alpha-etl", Some(&alpha), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""project":"alpha""#), "{}", r.body);
+
+    // A known workflow in another project is 403 forbidden naming its
+    // project; an unknown name stays 404.
+    for (name, project) in [("beta-etl", "beta"), ("plain-etl", "default")] {
+        let r = call(
+            &s,
+            &req_with(
+                "GET",
+                &format!("/api/v1/workflows/{name}"),
+                Some(&alpha),
+                "",
+            ),
+        );
+        assert_eq!(r.status, 403, "{name}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"forbidden""#),
+            "{name}: {}",
+            r.body
+        );
+        assert!(
+            r.body
+                .contains(&format!("this token's projects do not allow {project}")),
+            "{name}: {}",
+            r.body
+        );
+    }
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/workflows/nope", Some(&alpha), ""),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+
+    // Unrestricted tokens read every detail as before.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/workflows/beta-etl", Some(BOOT), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""project":"beta""#), "{}", r.body);
+}
+
+#[test]
+fn a_project_restricted_token_changes_nothing_outside_its_projects() {
+    let s = workflow_project_state();
+    let alpha_ops = create_project_token(&s, "alpha-ops", "operator", &["alpha"]);
+
+    // Triggering another project's workflow is 403 naming its project and
+    // records no run.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/workflows/beta-etl/runs",
+            Some(&alpha_ops),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's projects do not allow beta"),
+        "{}",
+        r.body
+    );
+    let r = call(&s, &req_with("GET", "/api/v1/runs", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"runs":[]}"#);
+
+    // Its own project starts runs as before.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/workflows/alpha-etl/runs",
+            Some(&alpha_ops),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 201, "{}", r.body);
+
+    // Pausing and resuming another project's workflow are refused and
+    // change nothing.
+    for action in ["pause", "resume"] {
+        let r = call(
+            &s,
+            &req_with(
+                "POST",
+                &format!("/api/v1/workflows/beta-etl/{action}"),
+                Some(&alpha_ops),
+                "",
+            ),
+        );
+        assert_eq!(r.status, 403, "{action}: {}", r.body);
+        assert!(
+            r.body.contains("this token's projects do not allow beta"),
+            "{action}: {}",
+            r.body
+        );
+    }
+    assert!(!s.with_store(|st| st.schedule("beta-etl").unwrap().unwrap().paused));
+
+    // Pausing and resuming its own project's workflow still works.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/workflows/alpha-etl/pause",
+            Some(&alpha_ops),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""changed":true"#), "{}", r.body);
+    assert!(s.with_store(|st| st.schedule("alpha-etl").unwrap().unwrap().paused));
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/workflows/alpha-etl/resume",
+            Some(&alpha_ops),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Backfilling another project's workflow is refused and creates nothing.
+    let body = r#"{"from":"2020-01-02","to":"2020-01-03"}"#;
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/workflows/beta-etl/backfill",
+            Some(&alpha_ops),
+            body,
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's projects do not allow beta"),
+        "{}",
+        r.body
+    );
+    assert!(
+        s.with_store(|st| st.runs(Some("beta-etl"), 100))
+            .unwrap()
+            .is_empty()
+    );
+    // The same request on its own project is accepted.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/workflows/alpha-etl/backfill",
+            Some(&alpha_ops),
+            body,
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body.contains(r#""workflow":"alpha-etl""#), "{}", r.body);
+    // The refused backfill created nothing for beta either.
+    assert!(
+        s.with_store(|st| st.runs(Some("beta-etl"), 100))
+            .unwrap()
+            .is_empty()
+    );
+
+    // An unknown workflow keeps its 404 for a run.
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/workflows/nope/runs", Some(&alpha_ops), ""),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+
+    // The order is authentication, role, scope, then project.
+    let r = call(
+        &s,
+        &req_with("POST", "/api/v1/workflows/beta-etl/runs", None, ""),
+    );
+    assert_eq!(r.status, 401, "{}", r.body);
+
+    let alpha_viewer = create_project_token(&s, "alpha-viewer", "viewer", &["alpha"]);
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            "/api/v1/workflows/beta-etl/runs",
+            Some(&alpha_viewer),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this action needs an operator or admin token"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("projects do not allow"), "{}", r.body);
+
+    let scoped = r#"{"name":"runs-only","role":"operator","scopes":["runs"],"projects":["alpha"]}"#;
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), scoped));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let runs_only = json_field(&r.body, "token");
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/workflows/beta-etl", Some(&runs_only), ""),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this token's scopes do not allow workflows"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("projects do not allow"), "{}", r.body);
+}

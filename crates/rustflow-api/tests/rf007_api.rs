@@ -352,7 +352,7 @@ fn workflows_lists_loaded_pipelines_with_schedule_state() {
     assert_eq!(r.status, 200);
     assert_eq!(
         r.body,
-        "{\"workflows\":[{\"name\":\"adhoc\",\"tasks\":1,\"schedule\":null,\"timezone\":null,\"trigger\":null,\"paused\":false},{\"name\":\"etl\",\"tasks\":2,\"schedule\":\"0 * * * *\",\"timezone\":\"UTC\",\"trigger\":null,\"paused\":false}]}"
+        "{\"workflows\":[{\"name\":\"adhoc\",\"project\":\"default\",\"tasks\":1,\"schedule\":null,\"timezone\":null,\"trigger\":null,\"paused\":false},{\"name\":\"etl\",\"project\":\"default\",\"tasks\":2,\"schedule\":\"0 * * * *\",\"timezone\":\"UTC\",\"trigger\":null,\"paused\":false}]}"
     );
 }
 
