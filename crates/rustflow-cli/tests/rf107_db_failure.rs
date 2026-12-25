@@ -128,6 +128,7 @@ struct Proxy {
 impl Proxy {
     /// Relays to the PostgreSQL server `pg` (`host:port`).
     fn to(pg: &str) -> Self {
+        let pg = pg.to_owned();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let down = Arc::new(AtomicBool::new(false));
@@ -137,7 +138,7 @@ impl Proxy {
                 if flag.load(Ordering::SeqCst) {
                     continue;
                 }
-                let Ok(server) = TcpStream::connect(pg) else {
+                let Ok(server) = TcpStream::connect(pg.as_str()) else {
                     continue;
                 };
                 pipe(client.try_clone().unwrap(), server.try_clone().unwrap());
