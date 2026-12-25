@@ -2,8 +2,9 @@
 
 Status: part implemented — the lease and fencing parts ship in RF-130
 (scheduler leader lease), RF-101 (shared store, reconnect, timeouts) and
-RF-003 / RF-005 (claims, fences, attempt leases); the database-failure
-trials and the operations section below are owed. Design record
+RF-003 / RF-005 (claims, fences, attempt leases); the worker
+connection-loss trial ships in `crates/rustflow-cli/tests/rf107_db_failure.rs`;
+the outage and leader trials and the operations section below are owed. Design record
 `docs/adr/ADR-037-ha-and-database-failover.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD RF-107 row, gate "fencing/lease and database failure trials; no
@@ -83,7 +84,7 @@ whose tasks are `idempotent` and whose runs may repeat.
 
 ## Acceptance
 
-- [ ] `crates/rustflow-cli/tests/rf107_db_failure.rs` (PostgreSQL, like the
+- [x] `crates/rustflow-cli/tests/rf107_db_failure.rs` (PostgreSQL, like the
   RF-101 and RF-130 PostgreSQL tests): terminating the backend of a
   running `worker` or `serve` (`pg_terminate_backend`) in the middle of a
   run leaves one committed result per task, the loop reconnects and the
