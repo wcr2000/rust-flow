@@ -1,0 +1,4 @@
+ts_ms,component,cpu_seconds_total,mem_bytes
+1797830580499,rustflow,0.300,6291456
+1797830595499,rustflow,0.705,10485760
+1797830610499,rustflow,1.065,9437184

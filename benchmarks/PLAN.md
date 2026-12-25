@@ -161,6 +161,17 @@ airflow-celery 25.98 s / 11.87 s — all 10/10, seeded run retained every time. 
 3 warm, reduced): 6.29 s cold, 1.89 s warm, seeded run retained across all 3 rollout restarts. See
 [results/2026-12-20/17ed61a/README.md](results/2026-12-20/17ed61a/README.md).
 
+Re-measured 2026-12-21 (`63319a5`), same shared host, complete sweep: single-host 79/79 windows pass,
+kind 28/31 (the three `w5_cron_fleet` `airflow-k8s` repeats did not drain — 38 / 35 / 40 runs still
+`running` at collection after ≈3,600 s), idle / cold-warm B01+B02 12/12 pass. Criterion 4 met on the
+single-host evidence: idle core RSS p50 **6.19 MiB**, cold p50 **708.54 ms**, warm p50 **938.89 ms**
+(stop 639.86 ms + start-to-ready 296.58 ms). Criterion 1 met on single host and on the kind numbers
+(RF-K w4 `first_user_ms` p95 **206 ms** vs AF-K 70,239 / AF-M 2,214; w5 245 ms vs AF-M 1,916, AF-K
+invalid); criterion 3 still not met because of AF-K w5, so nothing is published. See
+[results/2026-12-21/63319a5/README.md](results/2026-12-21/63319a5/README.md).
+
+Newest run (2026-12-21, `63319a5`), cells are repeats passing the correctness gate / repeats run:
+
 | Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |
 |---|---|---|---|---|---|---|
 | w1 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 | 1/1 |
@@ -168,10 +179,10 @@ airflow-celery 25.98 s / 11.87 s — all 10/10, seeded run retained every time. 
 | w2 mapped | N/A | 5/5 | 5/5 | 1/1 | 1/1 | N/A |
 | w3 | 5/5 | 5/5 | 5/5 | 1/1 | 1/1 | 1/1 |
 | w4 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 |
-| w5 | 3/3 | 3/3 | 3/3 | **0/1** | 1/1 | 1/1 |
+| w5 | 3/3 | 3/3 | 3/3 | **0/3** | 3/3 | 3/3 |
 | w6 | N/A | 3/3 | 3/3 | 1/1 | 1/1 | N/A |
-| B01 | pass | invalid (not cold) | invalid (not cold) | pass | pass | pass (memory sample unusable) |
-| B02 cold / warm | 10/10, 10/10 | invalid (not cold), 10/10 | invalid (not cold), 10/10 | 3/3, 2/3 (warm invalid) | 3/3, 0/3 (warm invalid) | 3/3, 3/3 (warm invalid) |
+| B01 | pass | pass | pass | pass | pass | pass (memory sample unusable) |
+| B02 cold / warm | 10/10, 10/10 | 10/10, 10/10 | 10/10, 10/10 | 3/3, 3/3 | 3/3, 3/3 | 3/3, 3/3 |
 
 ## Order of work
 
