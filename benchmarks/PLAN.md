@@ -74,11 +74,11 @@ One dedicated machine for both profiles, recorded by `scripts/env_manifest.sh`:
 |---|---|---|---|---|
 | w1 | chain of 20 tasks, 0.1 s / 1 s / 3 s | B03 | all | supported |
 | w2 static | 1 → 100 parallel → 1, 1 s, concurrency 4 and 16 | B04 | all | supported |
-| w2 mapped | same, width from the first task's output; fan-in runs even after failures | B04 | Airflow only | N/A until #29, #23, #24 |
+| w2 mapped | same, width from the first task's output; fan-in runs even after failures | B04 | all | supported (RF-117 `map.over`/`map.path`; not measured yet) |
 | w3 | fail-then-retry task, downstream task, task that exceeds a 2 s timeout | B07 | all | supported |
 | w4 | 20 pipelines × 3 tasks × 3 s, random arrivals at 6 and 30 runs/min for 30 min | B06 | all | supported |
 | w5 | 10 pipelines every minute + 10 every 5 minutes, 3 × 3 s, 30 min, engine's own scheduler | B06 | all | supported |
-| w6 | 3-task chain + success and failure notification tasks (trigger rules) | B07 | Airflow only | N/A until #24 |
+| w6 | 3-task chain + success and failure notification tasks (trigger rules) | B07 | all | supported (RF-112 `trigger_rule`; not measured yet) |
 | B01 | idle 10 min after start | B01 | all | supported |
 | B02 | cold start to ready; warm restart | B02 | all | supported |
 | B08 | kill the scheduler / worker mid-run, restart | B08 | later | planned after RF-101 |
@@ -189,4 +189,4 @@ Newest run (2026-12-21, `63319a5`), cells are repeats passing the correctness ga
 1. This PR: suite, configs, unit tests and a CI smoke job (shared runner; smoke output only).
 2. Single-host runs on the dedicated machine. (A reduced first run on a non-dedicated host: 2026-12-19.)
 3. kind runs. (A reduced first run: 2026-12-19; kind warm-restart timing fixed afterwards.)
-4. Re-run after RF-113 (#25), and add w2 mapped / w6 after #29, #23 and #24.
+4. Re-run after RF-113 (#25), and add w2 mapped / w6 after #29, #23 and #24. (Harness side done: 2026-12-26, `gen_rustflow.py` generates w2 mapped with `map.over`/`map.path`, `max_concurrency` and the item list in `$RUSTFLOW_OUTPUT_FILE`, and w6 with `trigger_rule`; `collect.py` splits a RustFlow copy ID `work[i]` into task plus map index. CI smoke covers both; a measured sweep has not been run.)

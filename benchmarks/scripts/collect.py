@@ -34,6 +34,7 @@ import argparse
 import csv
 import io
 import json
+import re
 import shlex
 import sqlite3
 import subprocess
@@ -44,10 +45,25 @@ COLUMNS = ["engine", "pipeline", "run_id", "trigger", "run_due_ms", "run_created
            "run_start_ms", "run_end_ms", "run_state", "task_id", "map_index", "attempt",
            "state", "ready_ms", "queued_ms", "start_ms", "end_ms"]
 
+# A RustFlow mapped copy's task ID is <task>[<index>] (RF-117).
+COPY_ID_RE = re.compile(r"^(.+)\[(\d+)\]$")
+
 # Collect a little before and after the window so runs that straddle it are kept.
 # 330s so Airflow cron catch-up runs of every-5-minute DAGs are
 # included in attempts.csv instead of being counted as duplicate effects.
 MARGIN_MS = 330_000
+
+
+def base_task_id(task_id: str) -> str:
+    """The task ID of a mapped copy: ``work[3]`` -> ``work`` (RF-117)."""
+    m = COPY_ID_RE.match(task_id)
+    return m.group(1) if m else task_id
+
+
+def copy_map_index(task_id: str) -> str:
+    """The copy index of a RustFlow mapped copy ID, or "" for a plain task."""
+    m = COPY_ID_RE.match(task_id)
+    return m.group(2) if m else ""
 
 
 def rustflow_rows(db: str, pipelines: list[str], since_ms: int, until_ms: int) -> list[dict]:
@@ -80,8 +96,8 @@ def rustflow_rows(db: str, pipelines: list[str], since_ms: int, until_ms: int) -
             "run_start_ms": row["run_started"],
             "run_end_ms": row["run_ended"],
             "run_state": row["run_state"],
-            "task_id": row["task_id"],
-            "map_index": "",
+            "task_id": base_task_id(row["task_id"]),
+            "map_index": copy_map_index(row["task_id"]),
             "attempt": row["number"],
             "state": row["attempt_state"],
             "ready_ms": row["eligible_at"] if current else "",
