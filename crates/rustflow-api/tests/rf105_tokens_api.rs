@@ -2539,7 +2539,7 @@ fn a_project_restricted_token_lists_and_reads_only_its_projects_runs() {
     let alpha = create_project_token(&s, "runs-alpha-viewer", "viewer", &["alpha"]);
     let r = call(&s, &req_with("GET", "/api/v1/runs", Some(&alpha), ""));
     assert_eq!(r.status, 200, "{}", r.body);
-    assert_eq!(run_ids(&r.body), [alpha_run.clone()]);
+    assert_eq!(run_ids(&r.body), vec![alpha_run.clone()]);
     assert!(!r.body.contains(&beta_run), "{}", r.body);
     assert!(!r.body.contains(&plain_run), "{}", r.body);
 
@@ -2555,7 +2555,7 @@ fn a_project_restricted_token_lists_and_reads_only_its_projects_runs() {
         &req_with("GET", "/api/v1/runs?workflow=alpha-etl", Some(&alpha), ""),
     );
     assert_eq!(r.status, 200, "{}", r.body);
-    assert_eq!(run_ids(&r.body), [alpha_run.clone()]);
+    assert_eq!(run_ids(&r.body), vec![alpha_run.clone()]);
 
     // `?workflow` naming another project's workflow is refused naming its
     // project.
