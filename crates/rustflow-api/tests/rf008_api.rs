@@ -152,7 +152,8 @@ fn a_workflow_shows_its_graph() {
     let r = handle(&s, &req("GET", "/api/v1/workflows/etl", true), T0);
     assert_eq!(r.status, 200, "{}", r.body);
     assert!(
-        r.body.starts_with("{\"name\":\"etl\",\"tasks\":3,"),
+        r.body
+            .starts_with("{\"name\":\"etl\",\"project\":\"default\",\"tasks\":3,"),
         "{}",
         r.body
     );

@@ -12,9 +12,12 @@ a named token in place (`docs/adr/ADR-031-token-rename.md`),
 (`docs/adr/ADR-034-token-scopes.md`). Project permissions (part 8) are
 specified below per `docs/adr/ADR-035-project-permissions.md`: the
 schema `project` key, migration 24, the project stored on the workflow
-version and carried by its runs, and the token `projects` allowlist on
-the store, API and CLI ship, and the per-route project checks land in
-following slices; user accounts and SSO are out of scope (ADR-035).
+version and carried by its runs, the token `projects` allowlist on the
+store, API and CLI, the project checks and listing filter on every
+`/api/v1/workflows...` route (`GET /workflows`, get, trigger, pause,
+resume, backfill) ship; the `/api/v1/runs/<id>...` and
+`GET /api/v1/attempts/<id>/logs` checks and the `GET /api/v1/runs` filter
+land in following slices; user accounts and SSO are out of scope (ADR-035).
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD row RF-105, P1 pilot track issue #34); no Airflow code, docs, issues
 or tests were consulted.
@@ -288,12 +291,14 @@ and the dashboard assets stay as in RF-008.
   handler's method and query validation; the project check runs where the
   handler has resolved the record a route names.
 - **Routes that name a record.** `/api/v1/workflows/<name>...` (trigger,
-  pause, resume, backfill) resolves the loaded pipeline; `/api/v1/runs/<id>...`
-  (get, cancel, tasks, retry, mark-succeeded, mark-failed) and
-  `GET /api/v1/attempts/<id>/logs` resolve the run and its version's
-  project. An unknown name or id is `404` as today; a known record outside
-  the allowlist is `403 forbidden` with the message `this token's projects
-  do not allow PROJECT`, and nothing is performed.
+  pause, resume, backfill) resolves the loaded pipeline; pause, resume and
+  backfill fall back to the newest stored version's project when the
+  pipeline is not loaded, and an unknown name keeps its old answer.
+  `/api/v1/runs/<id>...` (get, cancel, tasks, retry, mark-succeeded,
+  mark-failed) and `GET /api/v1/attempts/<id>/logs` resolve the run and its
+  version's project. An unknown name or id is `404` as today; a known
+  record outside the allowlist is `403 forbidden` with the message `this
+  token's projects do not allow PROJECT`, and nothing is performed.
 - **Listing routes filter.** `GET /api/v1/workflows` returns only the
   workflows in the allowed projects (possibly an empty list), each item
   carrying `"project"` after `"name"`; `GET /api/v1/runs` without a
@@ -594,11 +599,11 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   /api/v1/tokens`, creation, `PATCH`, rotation and `rustflow token
   list` show them — `rf105_tokens_store.rs`, `rf105_tokens_api.rs`,
   `rf105_cli.rs`.
-- [ ] A pipeline document may set `project: NAME` (1–64 characters of
+- [x] A pipeline document may set `project: NAME` (1–64 characters of
   `A-Za-z0-9_-`, absent means `default`); the project is stored on the
   workflow version and carried by every run of it, an invalid value is a
   schema diagnostic naming `project` and loads nothing, and rows stored
-  before migration 24 read `default` — `rf001_schema.rs`,
+  before migration 24 read `default` — `rf105_project_schema.rs`,
   `rf105_tokens_store.rs`, `rf105_tokens_api.rs`.
 - [x] A named token can be created with a `projects` allowlist (API
   `projects` array, CLI `--project NAME` repeatable); an empty, repeated,
