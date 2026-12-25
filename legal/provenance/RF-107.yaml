@@ -22,6 +22,7 @@ derived_code: none
 destination_paths:
   - docs/adr/ADR-037-ha-and-database-failover.md
   - specs/RF-107-ha-failover.md
+  - crates/rustflow-cli/tests/rf107_db_failure.rs
 dependencies: []
 obligations:
   license_copy: not_applicable
