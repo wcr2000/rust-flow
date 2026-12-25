@@ -1,0 +1,197 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w5_cron_fleet",
+    "pipelines": [
+      "w5_m01",
+      "w5_m02",
+      "w5_m03",
+      "w5_m04",
+      "w5_m05",
+      "w5_m06",
+      "w5_m07",
+      "w5_m08",
+      "w5_m09",
+      "w5_m10",
+      "w5_f01",
+      "w5_f02",
+      "w5_f03",
+      "w5_f04",
+      "w5_f05",
+      "w5_f06",
+      "w5_f07",
+      "w5_f08",
+      "w5_f09",
+      "w5_f10"
+    ],
+    "kind": "cron",
+    "repeat": 1,
+    "start_ms": 1797835950000,
+    "minutes": 2.0,
+    "end_ms": 1797836070220,
+    "drain": {
+      "drained": false,
+      "waited_ms": 3602086,
+      "still_pending": 35
+    }
+  },
+  "runs_triggered": 0,
+  "runs_seen": 40,
+  "pre_window_runs": 20,
+  "run_states": {
+    "success": 5,
+    "running": 35
+  },
+  "attempts": 73,
+  "effects": 73,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 20,
+      "p50": 52875,
+      "p95": 84098,
+      "p99": 84410,
+      "min": 32183,
+      "max": 84410
+    },
+    "first_user_ms": {
+      "n": 20,
+      "p50": 55026.9794921875,
+      "p95": 84933.1474609375,
+      "p99": 85251.41259765625,
+      "min": 34962.964599609375,
+      "max": 85251.41259765625
+    },
+    "dispatch_ms": {
+      "n": 28,
+      "p50": 69030,
+      "p95": 82593,
+      "p99": 82793,
+      "min": 30609,
+      "max": 82793
+    },
+    "handoff_ms": {
+      "n": 8,
+      "p50": 72197,
+      "p95": 79662,
+      "p99": 79662,
+      "min": 68181,
+      "max": 79662
+    },
+    "handoff_user_ms": {
+      "n": 8,
+      "p50": 75926.02319335938,
+      "p95": 84037.42846679688,
+      "p99": 84037.42846679688,
+      "min": 70827.66088867188,
+      "max": 84037.42846679688
+    },
+    "overhead_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": false,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "api-server": {
+        "samples": 255,
+        "mem_mib": {
+          "n": 255,
+          "p50": 359.0,
+          "p95": 370.0,
+          "p99": 370.0,
+          "min": 290.0,
+          "max": 370.0
+        },
+        "cpu_seconds": 507.84
+      },
+      "dag-processor": {
+        "samples": 255,
+        "mem_mib": {
+          "n": 255,
+          "p50": 337.0,
+          "p95": 419.0,
+          "p99": 547.0,
+          "min": 259.0,
+          "max": 551.0
+        },
+        "cpu_seconds": 469.411
+      },
+      "postgresql": {
+        "samples": 255,
+        "mem_mib": {
+          "n": 255,
+          "p50": 61.0,
+          "p95": 63.0,
+          "p99": 63.0,
+          "min": 47.0,
+          "max": 63.0
+        },
+        "cpu_seconds": 188.37
+      },
+      "scheduler": {
+        "samples": 255,
+        "mem_mib": {
+          "n": 255,
+          "p50": 487.0,
+          "p95": 498.0,
+          "p99": 697.0,
+          "min": 371.0,
+          "max": 698.0
+        },
+        "cpu_seconds": 373.939
+      },
+      "task-pods": {
+        "samples": 11,
+        "mem_mib": {
+          "n": 11,
+          "p50": 2131.0,
+          "p95": 2660.0,
+          "p99": 2660.0,
+          "min": 1741.0,
+          "max": 2660.0
+        },
+        "cpu_seconds": 1441.25
+      }
+    },
+    "total_mem_mib": {
+      "n": 255,
+      "p50": 1248.0,
+      "p95": 1476.0,
+      "p99": 3767.0,
+      "min": 967.0,
+      "max": 3958.0
+    },
+    "total_peak_mib": 3958.0,
+    "total_cpu_seconds": 2980.8100000000004
+  }
+}

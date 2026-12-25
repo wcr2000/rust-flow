@@ -1,0 +1,37 @@
+{
+  "engine": "rustflow",
+  "profile": "single-host",
+  "idle_seconds": 600.0,
+  "interval_s": 1.0,
+  "startup_ms": 845.35,
+  "startup_ready_ms": 145.69,
+  "startup_detail": "ok",
+  "health_detail": "ok",
+  "samples": 600,
+  "core_rss_mib": {
+    "n": 600,
+    "p50": 6.19,
+    "p95": 6.19,
+    "min": 6.19,
+    "max": 6.19
+  },
+  "total_mem_mib": {
+    "n": 600,
+    "p50": 9.3,
+    "p95": 9.53,
+    "min": 9.04,
+    "max": 9.77
+  },
+  "health_checks": {
+    "checked": 10,
+    "ok": 10,
+    "last": "ok"
+  },
+  "last_components": {
+    "rustflow": 9.53
+  },
+  "correctness": {
+    "pass": true,
+    "reason": "healthy during idle"
+  }
+}

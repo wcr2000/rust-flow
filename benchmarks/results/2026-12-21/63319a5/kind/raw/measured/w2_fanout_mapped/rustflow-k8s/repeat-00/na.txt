@@ -1,0 +1,1 @@
+N/A: w2_fanout_mapped is not_supported_until RF-117 (#29), RF-111 (#23), RF-112 (#24)
