@@ -1,0 +1,34 @@
+id: RF-107
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/MASTER_PLAN.md
+    - specs/RF-101-postgres-store.md
+    - specs/RF-130-scheduler-failover.md
+    - specs/RF-005-retry-and-recovery.md
+    - docs/adr/ADR-002-sqlite-state-and-claims.md
+    - docs/adr/ADR-016-worker-registry.md
+    - docs/adr/ADR-037-ha-and-database-failover.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (PRD RF-107 row)
+derived_code: none
+destination_paths:
+  - docs/adr/ADR-037-ha-and-database-failover.md
+  - specs/RF-107-ha-failover.md
+dependencies: []
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []
