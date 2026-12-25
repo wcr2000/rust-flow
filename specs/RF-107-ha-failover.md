@@ -104,8 +104,9 @@ whose tasks are `idempotent` and whose runs may repeat.
   reconnects and does not schedule. (`rf107_db_failure.rs` gives each
   `serve` its own TCP relay, closes the leader's, ends its connections,
   waits for the standby to log `leads`, then restores the relay: the old
-  leader logs `standby: <holder> schedules`, answers 200 on readiness,
-  never logs `leads` again, and the next schedule interval is one run.)
+  leader logs `standby: <holder> schedules`, readiness answers 200 again
+  after the API's own connection reconnects, never logs `leads` again,
+  and the next schedule interval is one run.)
 - [x] `docs/operations.md` "High availability" states the RPO-0
   requirement, that the database's HA is the operator's, and the duplicate
   risk of a failover that loses commits — reviewed in the PR that lands it.

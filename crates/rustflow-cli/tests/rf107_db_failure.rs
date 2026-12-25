@@ -592,8 +592,20 @@ fn an_old_leader_stands_by_after_its_connection_loss_and_another_serve_takes_ove
     leader_proxy.up();
     let back = wait_line(&olrx, "standby: ");
     assert!(back.contains(holder.as_str()), "{back}");
-    let ready = get(old_addr, "/api/v1/health/ready");
-    assert!(ready.starts_with("HTTP/1.1 200"), "{ready}");
+    // Its API has its own connection: the first statement after a broken
+    // connection fails, the next one reconnects (RF-101).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let ready = get(old_addr, "/api/v1/health/ready");
+        if ready.starts_with("HTTP/1.1 200") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the old leader's API did not reconnect: {ready}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
 
     // While it stands by, the next schedule interval is made once, by the
     // serve that holds the lease; the old leader never leads or schedules.
