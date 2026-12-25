@@ -1,11 +1,12 @@
 # RF-107 — High availability and database failover
 
-Status: part implemented — the lease and fencing parts ship in RF-130
+Status: implemented — the lease and fencing parts ship in RF-130
 (scheduler leader lease), RF-101 (shared store, reconnect, timeouts) and
 RF-003 / RF-005 (claims, fences, attempt leases); the worker
-connection-loss and database outage trials ship in
-`crates/rustflow-cli/tests/rf107_db_failure.rs`; the leader trial and the
-operations section below are owed. Design record
+connection-loss, database outage and leader connection-loss takeover
+trials ship in `crates/rustflow-cli/tests/rf107_db_failure.rs`; the
+operations guide states the database's RPO-0 requirement in
+`docs/operations.md` "High availability". Design record
 `docs/adr/ADR-037-ha-and-database-failover.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD RF-107 row, gate "fencing/lease and database failure trials; no
@@ -98,9 +99,13 @@ whose tasks are `idempotent` and whose runs may repeat.
   database and runs a `* * * * *` schedule through the outage; SQLite
   cannot have its connections cut from outside, so the trial needs
   PostgreSQL.)
-- [ ] After a leader's database connection is lost for longer than the
+- [x] After a leader's database connection is lost for longer than the
   lease and another `serve` takes over, the old leader stands by when it
-  reconnects and does not schedule.
-- [ ] `docs/operations.md` "High availability" states the RPO-0
+  reconnects and does not schedule. (`rf107_db_failure.rs` gives each
+  `serve` its own TCP relay, closes the leader's, ends its connections,
+  waits for the standby to log `leads`, then restores the relay: the old
+  leader logs `standby: <holder> schedules`, answers 200 on readiness,
+  never logs `leads` again, and the next schedule interval is one run.)
+- [x] `docs/operations.md` "High availability" states the RPO-0
   requirement, that the database's HA is the operator's, and the duplicate
   risk of a failover that loses commits — reviewed in the PR that lands it.
