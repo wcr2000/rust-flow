@@ -1,6 +1,6 @@
 # RF-105 — Auth, RBAC and named API tokens
 
-Status: part implemented — parts 1–7 ship: named API tokens with the roles
+Status: implemented — parts 1–8 ship: named API tokens with the roles
 `admin`, `operator` and `viewer`, admin-only token endpoints, an optional
 expiry per token (`docs/adr/ADR-014-token-expiry.md`), an append-only
 audit trail of token creations, rotations, role changes, renames and first
@@ -10,15 +10,15 @@ token's role in place (`docs/adr/ADR-029-token-role-change.md`), renaming
 a named token in place (`docs/adr/ADR-031-token-rename.md`),
 `rustflow token` and revocation without a restart, and token scopes
 (`docs/adr/ADR-034-token-scopes.md`). Project permissions (part 8) are
-specified below per `docs/adr/ADR-035-project-permissions.md`: the
+defined per `docs/adr/ADR-035-project-permissions.md`: the
 schema `project` key, migration 24, the project stored on the workflow
 version and carried by its runs, the token `projects` allowlist on the
 store, API and CLI, the project checks and listing filter on every
 `/api/v1/workflows...` route (`GET /workflows`, get, trigger, pause,
 resume, backfill), on the `/api/v1/runs/<id>...` routes (get, graph, tasks,
 task output, cancel, retry, mark-succeeded, mark-failed),
-`GET /api/v1/attempts/<id>/logs` and the `GET /api/v1/runs` filter ship;
-user accounts and SSO are out of scope (ADR-035).
+`GET /api/v1/attempts/<id>/logs` and the `GET /api/v1/runs` filter ship.
+User accounts and SSO are out of scope (ADR-035).
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD row RF-105, P1 pilot track issue #34); no Airflow code, docs, issues
 or tests were consulted.

@@ -1,8 +1,9 @@
 # RF-106 — Log sink
 
-Status: part implemented — the log sink ships here; structured logs and
-`/metrics` per `specs/RF-131-metrics-and-logs.md`, log retention and export
-per `specs/RF-008-logs-and-dashboard.md`, and run history retention per
+Status: implemented — the log sink ships here
+(`docs/adr/ADR-025-log-sink.md`); structured logs and `/metrics` per
+`specs/RF-131-metrics-and-logs.md`, log retention and export per
+`specs/RF-008-logs-and-dashboard.md`, and run history retention per
 `specs/RF-118-history-retention.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD RF-106, architecture log-sink note); no Airflow code was consulted.
