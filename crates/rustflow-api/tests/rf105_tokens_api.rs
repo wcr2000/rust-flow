@@ -2443,3 +2443,352 @@ fn a_project_restricted_token_changes_nothing_outside_its_projects() {
     );
     assert!(!r.body.contains("projects do not allow"), "{}", r.body);
 }
+
+// ---- RF-105 part 8: project checks on the run routes (ADR-035) ----
+
+/// Three manual pipelines, one per project (alpha, beta and the unlabeled
+/// default), each loaded with its single task `w`.
+fn run_project_state() -> ApiState {
+    use std::collections::BTreeMap;
+
+    let s = ApiState::new(Store::open_for_tests().unwrap(), Token::new(BOOT).unwrap());
+    let mut w = BTreeMap::new();
+    for (name, text) in [
+        ("alpha-etl", ALPHA_ETL),
+        ("beta-etl", BETA_ETL),
+        ("plain-etl", PLAIN_ETL),
+    ] {
+        w.insert(name.to_owned(), text.to_owned());
+    }
+    s.set_workflows(w);
+    s
+}
+
+/// Start a manual run of `workflow` as the bootstrap token, claim its task
+/// `w` (so the run has one attempt) and, when `review` is set, fail that
+/// attempt so the scheduler leaves the task in `needs_review`. Returns the
+/// run ID and the attempt ID.
+fn project_run(s: &ApiState, workflow: &str, review: bool) -> (String, i64) {
+    use rustflow_scheduler::{AttemptEnd, record_result, tick};
+
+    let r = call(
+        s,
+        &req_with(
+            "POST",
+            &format!("/api/v1/workflows/{workflow}/runs"),
+            Some(BOOT),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 201, "{workflow}: {}", r.body);
+    let run_id = json_field(&r.body, "run_id");
+    let id = run_id.clone();
+    let attempt = s.with_store(|st| {
+        tick(st, T0).unwrap();
+        let c = st
+            .claim(&id, "w", "w1", UnixMillis(T0.0 + 60_000), T0)
+            .unwrap();
+        if review {
+            record_result(
+                st,
+                c.attempt_id,
+                c.fence,
+                &AttemptEnd::Unknown("lost".into()),
+                T0,
+            )
+            .unwrap();
+            tick(st, T0).unwrap();
+        }
+        c.attempt_id
+    });
+    (run_id, attempt)
+}
+
+/// The `run_id` of every item in the `runs` array of a body.
+fn run_ids(body: &str) -> Vec<String> {
+    let doc = Json::parse(body).unwrap();
+    let Some(Json::Array(items)) = doc.get("runs") else {
+        panic!("runs is not an array in {body}");
+    };
+    items
+        .iter()
+        .map(|i| match i.get("run_id") {
+            Some(Json::String(s)) => s.clone(),
+            other => panic!("runs item has no run_id in {body}: {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_project_restricted_token_lists_and_reads_only_its_projects_runs() {
+    let s = run_project_state();
+    let (alpha_run, _) = project_run(&s, "alpha-etl", false);
+    let (beta_run, beta_attempt) = project_run(&s, "beta-etl", true);
+    let (plain_run, _) = project_run(&s, "plain-etl", false);
+
+    // An unrestricted token lists every run.
+    let r = call(&s, &req_with("GET", "/api/v1/runs", Some(BOOT), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let mut got = run_ids(&r.body);
+    got.sort();
+    let mut want = vec![alpha_run.clone(), beta_run.clone(), plain_run.clone()];
+    want.sort();
+    assert_eq!(got, want);
+
+    // A token restricted to alpha lists only alpha's run.
+    let alpha = create_project_token(&s, "runs-alpha-viewer", "viewer", &["alpha"]);
+    let r = call(&s, &req_with("GET", "/api/v1/runs", Some(&alpha), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(run_ids(&r.body), vec![alpha_run.clone()]);
+    assert!(!r.body.contains(&beta_run), "{}", r.body);
+    assert!(!r.body.contains(&plain_run), "{}", r.body);
+
+    // A project with no run lists none, not a refusal.
+    let gamma = create_project_token(&s, "runs-gamma-viewer", "viewer", &["gamma"]);
+    let r = call(&s, &req_with("GET", "/api/v1/runs", Some(&gamma), ""));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"runs":[]}"#);
+
+    // `?workflow` naming its own project's workflow lists its runs.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/runs?workflow=alpha-etl", Some(&alpha), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(run_ids(&r.body), vec![alpha_run.clone()]);
+
+    // `?workflow` naming another project's workflow is refused naming its
+    // project.
+    for (workflow, project) in [("beta-etl", "beta"), ("plain-etl", "default")] {
+        let r = call(
+            &s,
+            &req_with(
+                "GET",
+                &format!("/api/v1/runs?workflow={workflow}"),
+                Some(&alpha),
+                "",
+            ),
+        );
+        assert_eq!(r.status, 403, "{workflow}: {}", r.body);
+        assert!(
+            r.body.contains(r#""code":"forbidden""#),
+            "{workflow}: {}",
+            r.body
+        );
+        assert!(
+            r.body
+                .contains(&format!("this token's projects do not allow {project}")),
+            "{workflow}: {}",
+            r.body
+        );
+    }
+
+    // An unknown workflow keeps the empty list the API answers today.
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/runs?workflow=nope", Some(&alpha), ""),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.body, r#"{"runs":[]}"#);
+
+    // Reading another project's run, its graph, tasks and task output is
+    // refused naming its project; its own run is served.
+    for target in [
+        format!("/api/v1/runs/{beta_run}"),
+        format!("/api/v1/runs/{beta_run}/graph"),
+        format!("/api/v1/runs/{beta_run}/tasks"),
+        format!("/api/v1/runs/{beta_run}/tasks/w/output"),
+    ] {
+        let r = call(&s, &req_with("GET", &target, Some(&alpha), ""));
+        assert_eq!(r.status, 403, "{target}: {}", r.body);
+        assert!(
+            r.body.contains("this token's projects do not allow beta"),
+            "{target}: {}",
+            r.body
+        );
+    }
+    for target in [
+        format!("/api/v1/runs/{alpha_run}"),
+        format!("/api/v1/runs/{alpha_run}/graph"),
+        format!("/api/v1/runs/{alpha_run}/tasks"),
+        format!("/api/v1/runs/{alpha_run}/tasks/w/output"),
+    ] {
+        let r = call(&s, &req_with("GET", &target, Some(&alpha), ""));
+        assert_eq!(r.status, 200, "{target}: {}", r.body);
+    }
+
+    // An unknown run keeps its 404 for a restricted token.
+    for target in [
+        "/api/v1/runs/nope".to_owned(),
+        "/api/v1/runs/nope/tasks".to_owned(),
+    ] {
+        let r = call(&s, &req_with("GET", &target, Some(&alpha), ""));
+        assert_eq!(r.status, 404, "{target}: {}", r.body);
+    }
+
+    // Another project's attempt logs are refused naming its project; its
+    // own project's logs are served; an unknown attempt stays 404.
+    let beta = create_project_token(&s, "runs-beta-viewer", "viewer", &["beta"]);
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            &format!("/api/v1/attempts/{beta_attempt}/logs"),
+            Some(&alpha),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's projects do not allow beta"),
+        "{}",
+        r.body
+    );
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            &format!("/api/v1/attempts/{beta_attempt}/logs"),
+            Some(&beta),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with("GET", "/api/v1/attempts/999999/logs", Some(&alpha), ""),
+    );
+    assert_eq!(r.status, 404, "{}", r.body);
+}
+
+#[test]
+fn a_project_restricted_token_changes_nothing_on_runs_outside_its_projects() {
+    let s = run_project_state();
+    let (alpha_run, _) = project_run(&s, "alpha-etl", false);
+    let (beta_run, _) = project_run(&s, "beta-etl", true);
+    let alpha_ops = create_project_token(&s, "runs-alpha-ops", "operator", &["alpha"]);
+    let beta_ops = create_project_token(&s, "runs-beta-ops", "operator", &["beta"]);
+
+    // Cancelling another project's run is refused naming its project and
+    // marks nothing for cancellation.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            &format!("/api/v1/runs/{beta_run}/cancel"),
+            Some(&alpha_ops),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's projects do not allow beta"),
+        "{}",
+        r.body
+    );
+    assert!(
+        !s.with_store(|st| st.run(&beta_run).unwrap().unwrap().cancel_requested),
+        "the run was marked for cancellation"
+    );
+
+    // Deciding a task of another project's run is refused naming its project
+    // and leaves the task in needs_review.
+    for action in ["retry", "mark-succeeded", "mark-failed"] {
+        let r = call(
+            &s,
+            &req_with(
+                "POST",
+                &format!("/api/v1/runs/{beta_run}/tasks/w/{action}"),
+                Some(&alpha_ops),
+                "",
+            ),
+        );
+        assert_eq!(r.status, 403, "{action}: {}", r.body);
+        assert!(
+            r.body.contains("this token's projects do not allow beta"),
+            "{action}: {}",
+            r.body
+        );
+    }
+    assert_eq!(
+        s.with_store(|st| st.task(&beta_run, "w").unwrap().unwrap().state),
+        rustflow_core::TaskState::NeedsReview
+    );
+
+    // Its own project's run is cancelled and another project's own token
+    // decides its task as before.
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            &format!("/api/v1/runs/{alpha_run}/cancel"),
+            Some(&alpha_ops),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 202, "{}", r.body);
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            &format!("/api/v1/runs/{beta_run}/tasks/w/mark-succeeded"),
+            Some(&beta_ops),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        s.with_store(|st| st.task(&beta_run, "w").unwrap().unwrap().state),
+        rustflow_core::TaskState::Succeeded
+    );
+
+    // The order is authentication, role, scope, then project.
+    let r = call(
+        &s,
+        &req_with("POST", &format!("/api/v1/runs/{beta_run}/cancel"), None, ""),
+    );
+    assert_eq!(r.status, 401, "{}", r.body);
+
+    let alpha_viewer = create_project_token(&s, "runs-alpha-viewer", "viewer", &["alpha"]);
+    let r = call(
+        &s,
+        &req_with(
+            "POST",
+            &format!("/api/v1/runs/{beta_run}/cancel"),
+            Some(&alpha_viewer),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body
+            .contains("this action needs an operator or admin token"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("projects do not allow"), "{}", r.body);
+
+    // A scoped token missing the `runs` group is refused for the scope
+    // before the project check.
+    let scoped =
+        r#"{"name":"runs-wf-only","role":"operator","scopes":["workflows"],"projects":["alpha"]}"#;
+    let r = call(&s, &req_with("POST", "/api/v1/tokens", Some(BOOT), scoped));
+    assert_eq!(r.status, 201, "{}", r.body);
+    let wf_only = json_field(&r.body, "token");
+    let r = call(
+        &s,
+        &req_with(
+            "GET",
+            &format!("/api/v1/runs/{beta_run}/tasks"),
+            Some(&wf_only),
+            "",
+        ),
+    );
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert!(
+        r.body.contains("this token's scopes do not allow runs"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("projects do not allow"), "{}", r.body);
+}
