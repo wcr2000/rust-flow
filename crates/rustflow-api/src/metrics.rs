@@ -139,6 +139,42 @@ pub fn render(store: &Store, now: UnixMillis) -> String {
             s.oldest_ready_since
                 .map_or(0.0, |t| secs(now.0.saturating_sub(t.0).max(0))),
         );
+        // Pool sizing signals (RF-202, ADR-036): the same walk the
+        // unserved endpoint does, one store read per series group.
+        if let Ok(signals) = rustflow_scheduler::scaling_signals(store, now) {
+            o.family(
+                "rustflow_ready_tasks",
+                "gauge",
+                "Ready tasks in open runs, by the worker pool their task spec names.",
+            );
+            for (pool, n) in &signals.ready {
+                o.sample("rustflow_ready_tasks", &[("pool", pool.as_str())], f(*n));
+            }
+            o.family(
+                "rustflow_pool_slots",
+                "gauge",
+                "Task slots of live workers that serve the pool; pool=\"\" is a worker that serves every pool.",
+            );
+            for (pool, n) in &signals.slots {
+                o.sample("rustflow_pool_slots", &[("pool", pool.as_str())], f(*n));
+            }
+            o.family(
+                "rustflow_unserved_tasks",
+                "gauge",
+                "Ready tasks no live worker serves, by pool and bundle.",
+            );
+            for u in &signals.unserved {
+                let n = u64::try_from(u.ready_tasks).unwrap_or(u64::MAX);
+                o.sample(
+                    "rustflow_unserved_tasks",
+                    &[
+                        ("pool", u.pool.as_str()),
+                        ("bundle", u.bundle.as_deref().unwrap_or("")),
+                    ],
+                    f(n),
+                );
+            }
+        }
         o.family(
             "rustflow_attempts_ended_recent",
             "gauge",
