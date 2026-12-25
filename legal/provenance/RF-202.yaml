@@ -1,0 +1,35 @@
+id: RF-202
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/MASTER_PLAN.md
+    - specs/RF-113-worker-pool.md
+    - specs/RF-131-metrics-and-logs.md
+    - docs/adr/ADR-016-worker-registry.md
+    - docs/adr/ADR-020-versioned-task-bundles.md
+    - docs/adr/ADR-024-unserved-requirements.md
+    - docs/adr/ADR-033-per-task-memory-limit.md
+    - docs/adr/ADR-036-autoscaling-signals.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (PRD RF-202 row)
+derived_code: none
+destination_paths:
+  - docs/adr/ADR-036-autoscaling-signals.md
+  - specs/RF-202-autoscaling.md
+dependencies: []
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []
