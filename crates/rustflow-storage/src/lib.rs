@@ -819,6 +819,38 @@ impl Store {
         Ok(rows.collect::<db::Result<Vec<_>>>()?)
     }
 
+    /// Runs of the workflow versions in `projects` (RF-105 part 8,
+    /// ADR-035), newest first, optionally narrowed to one workflow; an
+    /// empty allowlist matches no run.
+    pub fn runs_in_projects(
+        &self,
+        projects: &[String],
+        workflow: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<RunRecord>> {
+        if projects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks: Vec<String> = (1..=projects.len()).map(|i| format!("?{i}")).collect();
+        let workflow_at = projects.len() + 1;
+        let limit_at = projects.len() + 2;
+        let mut bound: Vec<&dyn crate::db::ToParamDyn> = projects
+            .iter()
+            .map(|p| p as &dyn crate::db::ToParamDyn)
+            .collect();
+        bound.push(&workflow);
+        bound.push(&limit);
+        let mut stmt = self.conn.prepare(&format!(
+            "{RUN_SELECT} WHERE version_id IN (
+                 SELECT version_id FROM workflow_version WHERE project IN ({})
+             ) AND (?{workflow_at} IS NULL OR workflow = ?{workflow_at})
+             ORDER BY created_at DESC, rowid DESC LIMIT ?{limit_at}",
+            marks.join(", ")
+        ))?;
+        let rows = stmt.query_map(bound.as_slice(), run_from_row)?;
+        Ok(rows.collect::<db::Result<Vec<_>>>()?)
+    }
+
     /// Runs the scheduler still drives (`queued` or `running`), oldest first.
     /// Runs in `needs_review` wait for an operator and are not included.
     pub fn active_runs(&self) -> Result<Vec<RunRecord>> {

@@ -15,9 +15,10 @@ schema `project` key, migration 24, the project stored on the workflow
 version and carried by its runs, the token `projects` allowlist on the
 store, API and CLI, the project checks and listing filter on every
 `/api/v1/workflows...` route (`GET /workflows`, get, trigger, pause,
-resume, backfill) ship; the `/api/v1/runs/<id>...` and
-`GET /api/v1/attempts/<id>/logs` checks and the `GET /api/v1/runs` filter
-land in following slices; user accounts and SSO are out of scope (ADR-035).
+resume, backfill), on the `/api/v1/runs/<id>...` routes (get, graph, tasks,
+task output, cancel, retry, mark-succeeded, mark-failed),
+`GET /api/v1/attempts/<id>/logs` and the `GET /api/v1/runs` filter ship;
+user accounts and SSO are out of scope (ADR-035).
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD row RF-105, P1 pilot track issue #34); no Airflow code, docs, issues
 or tests were consulted.
@@ -612,7 +613,7 @@ From PRD row RF-105 ("test role boundaries", "session/token revocation"):
   responses and `token list`/`token create` show the sorted list; rotation,
   role change, rename and scopes keep it — `rf105_tokens_store.rs`,
   `rf105_tokens_api.rs`, `rf105_cli.rs`.
-- [ ] A token whose `projects` allowlist omits a workflow's project gets
+- [x] A token whose `projects` allowlist omits a workflow's project gets
   `403 forbidden` naming the project on every route that names that
   workflow or its runs, tasks or attempt logs, and starts, pauses, resumes,
   backfills, cancels or decides nothing outside; `GET /api/v1/workflows`

@@ -446,39 +446,39 @@ fn dispatch(
             only(req, "GET")?;
             let q = Query::parse(query, &["workflow", "limit"])?;
             let limit = q.limit(RUNS_DEFAULT_LIMIT)?;
-            list_runs(state, q.get("workflow"), limit)
+            list_runs(state, q.get("workflow"), limit, &auth)
         }
         ["runs", id] => {
             only(req, "GET")?;
             no_query(query)?;
-            get_run_detail(state, id)
+            get_run_detail(state, id, &auth)
         }
         ["runs", id, "graph"] => {
             only(req, "GET")?;
             no_query(query)?;
-            run_graph(state, id)
+            run_graph(state, id, &auth)
         }
         ["runs", id, "tasks"] => {
             only(req, "GET")?;
             no_query(query)?;
-            list_tasks(state, id)
+            list_tasks(state, id, &auth)
         }
         ["runs", id, "tasks", task, "output"] => {
             only(req, "GET")?;
             no_query(query)?;
-            task_output(state, id, task)
+            task_output(state, id, task, &auth)
         }
         ["runs", id, "cancel"] => {
             only(req, "POST")?;
             no_query(query)?;
-            cancel_run(state, id, now)
+            cancel_run(state, id, now, &auth)
         }
         ["runs", id, "tasks", task, action] if Resolution::parse(action).is_some() => {
             only(req, "POST")?;
             no_query(query)?;
             let resolution =
                 Resolution::parse(action).ok_or_else(|| ApiError::not_found("action"))?;
-            decide(state, id, task, resolution, now)
+            decide(state, id, task, resolution, now, &auth)
         }
         ["attempts", id, "logs"] => {
             only(req, "GET")?;
@@ -496,7 +496,7 @@ fn dispatch(
                 ),
             };
             let limit = q.limit(LOGS_DEFAULT_LIMIT)?;
-            logs(state, attempt, after, limit)
+            logs(state, attempt, after, limit, &auth)
         }
         _ => Err(ApiError::not_found("no such endpoint")),
     }
@@ -593,6 +593,27 @@ fn check_project(auth: &Auth, project: &str) -> Result<(), ApiError> {
             "this token's projects do not allow {project}"
         )))
     }
+}
+
+/// Refuse a token whose projects allowlist omits the project of the run
+/// `id`; an unknown run is left to the handler's own `404` (RF-105 part 8,
+/// ADR-035).
+fn check_run_project(state: &ApiState, auth: &Auth, id: &str) -> Result<(), ApiError> {
+    match state.with_store(|st| st.run_project(id))? {
+        Some(project) => check_project(auth, &project),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a token whose projects allowlist omits the project of the run
+/// the attempt `attempt` belongs to; an unknown attempt is left to the
+/// handler's own `404` (RF-105 part 8, ADR-035).
+fn check_attempt_project(state: &ApiState, auth: &Auth, attempt: i64) -> Result<(), ApiError> {
+    let run_id = state.with_store(|st| st.attempt(attempt).map(|found| found.map(|a| a.run_id)))?;
+    let Some(run_id) = run_id else {
+        return Ok(());
+    };
+    check_run_project(state, auth, &run_id)
 }
 
 /// The project of the workflow `name` names: the loaded pipeline's label,
@@ -1292,7 +1313,8 @@ fn get_workflow(state: &ApiState, name: &str, auth: &Auth) -> ApiResult {
     Ok((200, body))
 }
 
-fn run_graph(state: &ApiState, id: &str) -> ApiResult {
+fn run_graph(state: &ApiState, id: &str, auth: &Auth) -> ApiResult {
+    check_run_project(state, auth, id)?;
     let (run, snapshot) = state.with_store(|st| -> Result<_, ApiError> {
         let run = st
             .run(id)?
@@ -1534,13 +1556,25 @@ fn backfill_json(r: &BackfillReport) -> String {
         .finish()
 }
 
-fn list_runs(state: &ApiState, workflow: Option<&str>, limit: u32) -> ApiResult {
-    let runs = state.with_store(|st| st.runs(workflow, limit))?;
+fn list_runs(state: &ApiState, workflow: Option<&str>, limit: u32, auth: &Auth) -> ApiResult {
+    // A token restricted to some projects lists only their runs; a
+    // `?workflow=NAME` naming another project's workflow is refused naming
+    // its project, and an unknown workflow keeps its empty list (RF-105
+    // part 8, ADR-035).
+    let named = workflow.and_then(|name| workflow_project(state, name));
+    if let Some(project) = named {
+        check_project(auth, &project)?;
+    }
+    let runs = match auth.projects.as_deref() {
+        None => state.with_store(|st| st.runs(workflow, limit))?,
+        Some(projects) => state.with_store(|st| st.runs_in_projects(projects, workflow, limit))?,
+    };
     let items = runs.iter().map(run_json);
     Ok((200, Obj::new().raw("runs", &array(items)).finish()))
 }
 
-fn list_tasks(state: &ApiState, id: &str) -> ApiResult {
+fn list_tasks(state: &ApiState, id: &str, auth: &Auth) -> ApiResult {
+    check_run_project(state, auth, id)?;
     let (tasks, attempts) = state.with_store(|st| -> Result<_, ApiError> {
         if st.run(id)?.is_none() {
             return Err(ApiError::not_found(format!("run `{id}`")));
@@ -1574,7 +1608,8 @@ fn task_rows(tasks: &[TaskRecord], attempts: &[AttemptRecord]) -> Vec<String> {
         .collect()
 }
 
-fn cancel_run(state: &ApiState, id: &str, now: UnixMillis) -> ApiResult {
+fn cancel_run(state: &ApiState, id: &str, now: UnixMillis, auth: &Auth) -> ApiResult {
+    check_run_project(state, auth, id)?;
     let body = state.with_store(|st| -> Result<String, ApiError> {
         if st.run(id)?.is_none() {
             return Err(ApiError::not_found(format!("run `{id}`")));
@@ -1598,7 +1633,9 @@ fn decide(
     task: &str,
     resolution: Resolution,
     now: UnixMillis,
+    auth: &Auth,
 ) -> ApiResult {
+    check_run_project(state, auth, id)?;
     let record = state.with_store(|st| -> Result<_, ApiError> {
         if st.run(id)?.is_none() {
             return Err(ApiError::not_found(format!("run `{id}`")));
@@ -1608,7 +1645,8 @@ fn decide(
     Ok((200, task_obj(&record).finish()))
 }
 
-fn logs(state: &ApiState, attempt: i64, after: Option<u32>, limit: u32) -> ApiResult {
+fn logs(state: &ApiState, attempt: i64, after: Option<u32>, limit: u32, auth: &Auth) -> ApiResult {
+    check_attempt_project(state, auth, attempt)?;
     let chunks = state.with_store(|st| -> Result<_, ApiError> {
         if st.attempt(attempt)?.is_none() {
             return Err(ApiError::not_found(format!("attempt {attempt}")));
@@ -1686,7 +1724,8 @@ pub fn run_export_json(store: &Store, run_id: &str) -> Result<Option<String>, St
     ))
 }
 
-fn task_output(state: &ApiState, run_id: &str, task_id: &str) -> ApiResult {
+fn task_output(state: &ApiState, run_id: &str, task_id: &str, auth: &Auth) -> ApiResult {
+    check_run_project(state, auth, run_id)?;
     let (run, task, output) = state.with_store(|st| -> Result<_, StoreError> {
         Ok((
             st.run(run_id)?,
@@ -1722,7 +1761,8 @@ fn task_output(state: &ApiState, run_id: &str, task_id: &str) -> ApiResult {
 /// `GET /runs/{id}`: the run's fields plus `cancel_reason` (RF-003,
 /// ADR-027): `"timeout"` when its run timeout fired, `"request"` when an
 /// operator asked to cancel it, `null` when no cancel was requested.
-fn get_run_detail(state: &ApiState, id: &str) -> ApiResult {
+fn get_run_detail(state: &ApiState, id: &str, auth: &Auth) -> ApiResult {
+    check_run_project(state, auth, id)?;
     let body = state.with_store(|st| -> Result<String, ApiError> {
         let run = st
             .run(id)?
