@@ -3,8 +3,9 @@
 Status: part implemented — the lease and fencing parts ship in RF-130
 (scheduler leader lease), RF-101 (shared store, reconnect, timeouts) and
 RF-003 / RF-005 (claims, fences, attempt leases); the worker
-connection-loss trial ships in `crates/rustflow-cli/tests/rf107_db_failure.rs`;
-the outage and leader trials and the operations section below are owed. Design record
+connection-loss and database outage trials ship in
+`crates/rustflow-cli/tests/rf107_db_failure.rs`; the leader trial and the
+operations section below are owed. Design record
 `docs/adr/ADR-037-ha-and-database-failover.md`.
 Upstream reference: none. Behavior comes from RustFlow's own requirements
 (PRD RF-107 row, gate "fencing/lease and database failure trials; no
@@ -89,11 +90,14 @@ whose tasks are `idempotent` and whose runs may repeat.
   running `worker` or `serve` (`pg_terminate_backend`) in the middle of a
   run leaves one committed result per task, the loop reconnects and the
   run finishes.
-- [ ] With the database stopped or unreachable during a tick, `serve` keeps
+- [x] With the database stopped or unreachable during a tick, `serve` keeps
   running (does not exit), the API answers `503 unavailable` and
   `GET /api/v1/health/ready` 503, and after the database returns the
   scheduled run exists once — no duplicate run for the same schedule
-  interval.
+  interval. (`rf107_db_failure.rs` closes a TCP relay in front of the
+  database and runs a `* * * * *` schedule through the outage; SQLite
+  cannot have its connections cut from outside, so the trial needs
+  PostgreSQL.)
 - [ ] After a leader's database connection is lost for longer than the
   lease and another `serve` takes over, the old leader stands by when it
   reconnects and does not schedule.
