@@ -1,0 +1,43 @@
+id: RF-201
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-004-local-executor.md
+    - specs/RF-007-cli-and-api.md
+    - specs/RF-116-secrets-and-variables.md
+    - specs/RF-117-dynamic-mapping.md
+    - specs/RF-120-container-tasks.md
+    - specs/RF-121-dataset-triggers.md
+    - docs/adr/ADR-006-api-and-auth.md
+    - docs/adr/ADR-012-secrets-and-variables.md
+    - docs/adr/ADR-017-external-dataset-events.md
+    - docs/adr/ADR-018-mapping-over-a-mapped-task.md
+    - docs/adr/ADR-019-kubernetes-secret-references.md
+    - docs/adr/ADR-030-run-dataset-events.md
+    - docs/adr/ADR-035-project-permissions.md
+    - docs/adr/ADR-038-rf201-scope-providers-and-api-adapter.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (PRD RF-201 row, architecture on rustflow-compat)
+derived_code: none
+destination_paths:
+  - docs/adr/ADR-038-rf201-scope-providers-and-api-adapter.md
+  - specs/RF-201-providers-and-api-adapter.md
+  - README.md
+dependencies: []
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

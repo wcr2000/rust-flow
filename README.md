@@ -36,7 +36,7 @@ upstream material is attributed under its applicable license.
 | Standing workers with pools and draining; a crate for tasks written in Rust | RF-113 |
 | Run and task concurrency limits, pipeline-level defaults | RF-115 |
 | Secrets and variables resolved at task start: `env`, `file` and `command` secret providers; stored variables (`rustflow variable`, `/api/v1/variables`) | RF-116 |
-| Named API tokens with roles (`viewer`, `operator`, `admin`), an optional expiry, in-place rotation, in-place role changes and renames, immediate revocation and an audit trail (`rustflow token`, `/api/v1/tokens`, `/api/v1/audit/tokens`) | RF-105 (part 1; expiry part 2; audit part 3; rotation part 4; role change part 5; rename part 6) |
+| Named API tokens with roles (`viewer`, `operator`, `admin`), an optional expiry, in-place rotation, in-place role changes and renames, token scopes, per-project allowlists, immediate revocation and an audit trail (`rustflow token`, `/api/v1/tokens`, `/api/v1/audit/tokens`) | RF-105 (part 1; expiry part 2; audit part 3; rotation part 4; role change part 5; rename part 6; scopes part 7; project allowlists part 8) |
 | Dynamic task mapping | RF-117 |
 | Run history retention | RF-118 |
 | Tasks in containers (Docker, Podman) or Kubernetes pods | RF-120 |
@@ -45,12 +45,15 @@ upstream material is attributed under its applicable license.
 | Prometheus `/metrics`, health checks, JSON logs | RF-131 |
 | `rustflow db status` and `db upgrade` | RF-132 |
 | Deployment files (Kubernetes, single host) and a side-by-side trial kit | RF-140 |
-| Benchmark suite against Airflow (`benchmarks/`) | tooling in place; **no results yet** |
+| Benchmark suite against Airflow (`benchmarks/`) | tooling in place; internal runs under `benchmarks/results/`, not published |
 
 Not done yet: TLS in RustFlow itself (it ends at a proxy, ADR-008), TLS to
 PostgreSQL, Kubernetes Secret volume mounts (env references ship as
-`{k8s_secret: ...}`, ADR-019), and users, SSO or per-project permissions
-for API tokens (coarse roles ship in RF-105 part 1, ADR-013).
+`{k8s_secret: ...}`, ADR-019), an Airflow REST API adapter (deferred,
+ADR-038), and published benchmark results (internal runs are kept under
+`benchmarks/results/`). User accounts and SSO are out of scope: named API
+tokens, with roles, scopes and per-project allowlists, are the identity
+(ADRs 013, 034, 035).
 
 See [docs/sop/RUSTFLOW_PRD.md](docs/sop/RUSTFLOW_PRD.md) for scope and
 [docs/sop/RUSTFLOW_ARCHITECTURE.md](docs/sop/RUSTFLOW_ARCHITECTURE.md) for
