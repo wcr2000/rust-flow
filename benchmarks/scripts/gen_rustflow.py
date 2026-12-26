@@ -36,6 +36,18 @@ sys.path.insert(0, str(HERE.parent / "payload"))
 import bench_spec  # noqa: E402
 
 
+def is_container_abs(path: str) -> bool:
+    """True when *path* is absolute in the task container's POSIX namespace.
+
+    Pipelines are rendered on whatever host runs the harness, which may be
+    Windows: there ``os.path.isabs("/bench/sink")`` is false even though the
+    sink is absolute for the Linux task container the YAML targets. A leading
+    slash therefore counts as absolute on every host; relative paths stay
+    refused.
+    """
+    return path.startswith("/") or os.path.isabs(path)
+
+
 def q(s: str) -> str:
     """Double-quoted YAML scalar (JSON string syntax is valid YAML 1.2)."""
     return json.dumps(s)
@@ -112,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
 
     for label, path in (("--sink", a.sink), ("--payload-bin", a.payload_bin)):
-        if not os.path.isabs(path):
+        if not is_container_abs(path):
             ap.error(f"{label} must be an absolute path (tasks run with a clean environment)")
 
     spec = bench_spec.load_spec(a.spec)

@@ -120,6 +120,16 @@ class GeneratorTests(unittest.TestCase):
                  "w1_sequential", "--out", d, "--sink", "relative/sink"],
                 capture_output=True, text=True)
             self.assertNotEqual(p.returncode, 0)
+            self.assertIn("must be an absolute path", p.stderr)
+
+    def test_container_sink_accepted_on_every_host(self):
+        # The sink is a path inside the Linux task container, so a leading slash is
+        # absolute even when the harness is rendered on Windows.
+        with tempfile.TemporaryDirectory() as d:
+            p = self.run_gen("w1_sequential", d)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            text = Path(d, "w1_seq_d1s.yaml").read_text()
+            self.assertIn('"/bench/sink"', text)
 
 
 class HashTests(unittest.TestCase):
