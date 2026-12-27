@@ -406,5 +406,88 @@ class WindowFixTests(unittest.TestCase):
         self.assertIn("engine unreachable", res["error"])
 
 
+class CollectAirflowTests(unittest.TestCase):
+    def test_unstarted_task_instances_are_exported(self):
+        # ADR-039 decision 5: the collector used to drop `t.start_date IS NULL`,
+        # so a non-drained window exported as all-success. Keep the task
+        # instance row with its queued/scheduled state and an empty start_ms.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            script = d / "fake_psql.py"
+            sql_log = d / "sql.txt"
+            script.write_text(
+                "import sys\n"
+                "sql = sys.stdin.read()\n"
+                "open(%r, 'w', encoding='utf-8').write(sql)\n" % str(sql_log)
+                + "if 'information_schema' in sql:\n"
+                + "    print('task_instance.scheduled_dttm')\n"
+                + "else:\n"
+                + "    print('w5_m01,r1,scheduled,1000000,1000100,1000200,,running,"
+                  "t01,0,1,success,1000300,1000400,1000500,1000600')\n"
+                + "    print('w5_m01,r1,scheduled,1000000,1000100,1000200,,running,"
+                  "t02,0,1,queued,1000700,1000800,,')\n")
+            cmd = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}"'
+            rows = collect.airflow_rows(cmd, ["w5_m01"], 1_000_000, 2_000_000)
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0]["start_ms"], "1000500")
+            self.assertEqual(rows[1]["task_id"], "t02")
+            self.assertEqual(rows[1]["state"], "queued")
+            self.assertEqual(rows[1]["ready_ms"], "1000700")
+            self.assertEqual(rows[1]["queued_ms"], "1000800")
+            self.assertEqual(rows[1]["start_ms"], "")
+            self.assertEqual(rows[1]["end_ms"], "")
+            self.assertNotIn("start_date IS NOT NULL",
+                             sql_log.read_text(encoding="utf-8"))
+
+
+class SummarizeUnstartedTests(unittest.TestCase):
+    def test_unstarted_tasks_are_counted_not_measured(self):
+        # 5 of the 20 chained tasks started, 15 are still queued when the
+        # window is collected (the ADR-039 stall shape). They are counted in
+        # correctness.tasks_not_started and stay out of every latency metric.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, "repeat-00")
+            d.mkdir()
+            write_window(d, "w1_sequential", ["w1_seq_d100ms"], kind="cron")
+            (d / "runs.jsonl").write_text("")
+            rows, effects = [], []
+            t = 1_000_050
+            for i in range(1, 6):
+                tid = f"t{i:02d}"
+                start, end = t, t + 150
+                rows.append({c: "" for c in collect.COLUMNS} | {
+                    "engine": "airflow", "pipeline": "w1_seq_d100ms", "run_id": "r1",
+                    "trigger": "schedule", "run_due_ms": 1_000_000, "run_created_ms": 1_000_000,
+                    "run_start_ms": 1_000_010, "run_state": "running", "task_id": tid,
+                    "attempt": 1, "state": "success", "ready_ms": start - 20,
+                    "queued_ms": start, "start_ms": start, "end_ms": end})
+                effects.append({"engine": "airflow", "pipeline": "w1_seq_d100ms",
+                                "task_id": tid, "item": None, "pid": 1,
+                                "result_hash": bench_spec.result_hash("w1_seq_d100ms", tid, None,
+                                                                      "rf-bench-1"),
+                                "user_start_ns": (start + 30) * 1_000_000,
+                                "user_end_ns": (start + 130) * 1_000_000})
+                t = end + 50
+            for i in range(6, 21):
+                rows.append({c: "" for c in collect.COLUMNS} | {
+                    "engine": "airflow", "pipeline": "w1_seq_d100ms", "run_id": "r1",
+                    "trigger": "schedule", "run_due_ms": 1_000_000, "run_created_ms": 1_000_000,
+                    "run_start_ms": 1_000_010, "run_state": "running", "task_id": f"t{i:02d}",
+                    "attempt": 1, "state": "queued", "ready_ms": t, "queued_ms": t + 10})
+            with open(d / "attempts.csv", "w", newline="") as f:
+                wr = csv.DictWriter(f, fieldnames=collect.COLUMNS)
+                wr.writeheader()
+                wr.writerows(rows)
+            (d / "effects.jsonl").write_text("".join(json.dumps(e) + "\n" for e in effects))
+            rc = summarize.main(["--results", str(d), "--sink", str(d)])
+            self.assertEqual(rc, 0)
+            s = json.loads((d / "summary.json").read_text())
+            self.assertEqual(s["attempts"], 20)
+            self.assertEqual(s["correctness"]["tasks_not_started"], 15)
+            self.assertEqual(s["metrics_ms"]["dispatch_ms"]["n"], 5)
+            self.assertEqual(s["metrics_ms"]["handoff_ms"]["n"], 4)
+            self.assertFalse(s["correctness"]["pass"])
+
+
 if __name__ == "__main__":
     unittest.main()

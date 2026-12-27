@@ -26,6 +26,13 @@ Field meaning per engine (documented, not assumed equal):
 The Airflow export is read-only SQL; it runs inside a read-only transaction.
 Only runs that overlap the measured window, of the window's pipelines, are
 exported.
+
+Airflow task instances that never started are exported too, with an empty
+start_ms/end_ms and their recorded state (queued, scheduled, running, or empty
+for `none`): without them a non-drained window (runs still running, tasks that
+never started) reads as an all-success attempts.csv. A row whose start_ms is
+empty is a task instance that had not started when the window was collected;
+it is not an attempt and is left out of every latency metric.
 """
 
 from __future__ import annotations
@@ -120,7 +127,6 @@ SELECT t.dag_id, t.run_id, dr.run_type,
   JOIN dag_run dr ON dr.dag_id = t.dag_id AND dr.run_id = t.run_id
  WHERE t.dag_id = ANY(string_to_array('{dags}', ','))
    AND dr.run_after BETWEEN to_timestamp({since} / 1000.0) AND to_timestamp({until} / 1000.0)
-   AND t.start_date IS NOT NULL
  ORDER BY dr.run_after, t.task_id, t.map_index, t.try_number;
 COMMIT;
 """

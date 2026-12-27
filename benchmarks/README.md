@@ -67,6 +67,11 @@ Each repeat folder keeps `window.json`, `runs.jsonl`, `attempts.csv`, `effects.j
 `samples.csv`, `summary.json` and the driver log. `results.csv` beside the repeats uses the protocol's
 data schema; unknown values are `null`.
 
+`attempts.csv` also carries Airflow task instances that never started: their `start_ms`/`end_ms` are
+empty and their `state` is the recorded one (`queued`, `scheduled`, `running`, or empty for `none`),
+so a non-drained window does not export as all-success. `summary.json` counts them in
+`correctness.tasks_not_started` and leaves them out of every latency metric.
+
 Workloads RustFlow does not support yet (w2 mapped, w6) are recorded as N/A for RustFlow and run on
 Airflow only.
 
