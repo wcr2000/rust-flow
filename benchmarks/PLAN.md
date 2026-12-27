@@ -170,6 +170,14 @@ single-host evidence: idle core RSS p50 **6.19 MiB**, cold p50 **708.54 ms**, wa
 invalid); criterion 3 still not met because of AF-K w5, so nothing is published. See
 [results/2026-12-21/63319a5/README.md](results/2026-12-21/63319a5/README.md).
 
+Why the three `w5_cron_fleet` `airflow-k8s` repeats did not drain is settled in
+[ADR-039](../docs/adr/ADR-039-benchmark-afk-w5-drain.md) from the committed raw
+files: all task activity and the last task-pod sample end ~172–182 s after the
+window start, the deployment stays sampled through the 3,600 s drain wait, and
+nothing progresses afterwards — an engine stall on kind, not a short drain
+wait; criterion 3 stays not met. Evidence:
+[results/2026-12-21/63319a5/w5-afk-drain.md](results/2026-12-21/63319a5/w5-afk-drain.md).
+
 Newest run (2026-12-21, `63319a5`), cells are repeats passing the correctness gate / repeats run:
 
 | Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |
