@@ -1,0 +1,46 @@
+id: RF-150
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-150-user-docs.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (the user documentation row of the PRD)
+derived_code: none
+destination_paths:
+  - specs/RF-150-user-docs.md
+  - README.md
+  - crates/rustflow-cli/tests/rf150_docs.rs
+  - docs/getting-started.md
+  - docs/operations.md
+  - docs/pipeline-reference.md
+  - examples/README.md
+  - examples/alert-on-failure.yaml
+  - examples/container-task.yaml
+  - examples/daily-etl.yaml
+  - examples/dataset-consumer.yaml
+  - examples/dataset-producer.yaml
+  - examples/fan-out.yaml
+  - examples/hello.yaml
+  - examples/pass-outputs.yaml
+  - specs/RF-001-pipeline-schema.md
+  - specs/RF-002-dag-planning.md
+  - specs/RF-111-outputs-and-params.md
+  - specs/RF-120-container-tasks.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

@@ -1,0 +1,43 @@
+id: RF-115
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-115-concurrency-and-defaults.md
+    - docs/adr/ADR-010-explicit-backfill.md
+    - docs/adr/ADR-027-run-timeout.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (issue #27 (concurrency and defaults))
+derived_code: none
+destination_paths:
+  - specs/RF-115-concurrency-and-defaults.md
+  - docs/adr/ADR-010-explicit-backfill.md
+  - docs/adr/ADR-027-run-timeout.md
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf115_cli.rs
+  - crates/rustflow-dag/src/lib.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/tests/rf115_defaults.rs
+  - crates/rustflow-scheduler/src/lib.rs
+  - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-scheduler/src/tick.rs
+  - crates/rustflow-scheduler/tests/rf115_limits.rs
+  - crates/rustflow-storage/src/error.rs
+  - crates/rustflow-storage/src/lib.rs
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

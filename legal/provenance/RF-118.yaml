@@ -1,0 +1,40 @@
+id: RF-118
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-118-history-retention.md
+    - docs/adr/ADR-025-log-sink.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (issue #30 (history retention))
+derived_code: none
+destination_paths:
+  - specs/RF-118-history-retention.md
+  - docs/adr/ADR-025-log-sink.md
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/src/lib.rs
+  - crates/rustflow-cli/tests/rf008_args.rs
+  - crates/rustflow-cli/tests/rf118_cli.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/logs.rs
+  - crates/rustflow-storage/src/migrations.rs
+  - crates/rustflow-storage/tests/rf118_history.rs
+  - specs/RF-007-cli-and-api.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

@@ -1,0 +1,54 @@
+id: RF-140
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-140-trial-kit.md
+    - docs/adr/ADR-008-tls-at-the-edge.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (the pilot trial row of the PRD)
+derived_code: none
+destination_paths:
+  - specs/RF-140-trial-kit.md
+  - docs/adr/ADR-008-tls-at-the-edge.md
+  - .dockerignore
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/tests/rf140_trial_kit.rs
+  - deploy/README.md
+  - deploy/container/Dockerfile
+  - deploy/kubernetes/container-tasks-rbac.yaml
+  - deploy/kubernetes/ingress.yaml
+  - deploy/kubernetes/kustomization.yaml
+  - deploy/kubernetes/networkpolicy.yaml
+  - deploy/kubernetes/pipelines/fan-out.yaml
+  - deploy/kubernetes/pipelines/hourly-etl.yaml
+  - deploy/kubernetes/pipelines/on-new-data.yaml
+  - deploy/kubernetes/secret.example.yaml
+  - deploy/kubernetes/serve.yaml
+  - deploy/kubernetes/upgrade/db-upgrade-job.yaml
+  - deploy/kubernetes/upgrade/kustomization.yaml
+  - deploy/kubernetes/worker.yaml
+  - deploy/single-host/Caddyfile.example
+  - deploy/single-host/rustflow-serve.service
+  - deploy/single-host/rustflow-worker.service
+  - deploy/single-host/rustflow.env.example
+  - docs/trial/checklist.md
+  - docs/trial/rewriting-airflow-dags.md
+  - docs/trial/side-by-side.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []

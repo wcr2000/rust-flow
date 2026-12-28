@@ -1,0 +1,34 @@
+id: RF-132
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - docs/sop/RUSTFLOW_ARCHITECTURE.md
+    - specs/RF-132-schema-upgrades.md
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs and tests were not consulted for this unit; behavior comes from RustFlow's own requirements (the pilot hardening row of the PRD)
+derived_code: none
+destination_paths:
+  - specs/RF-132-schema-upgrades.md
+  - crates/rustflow-cli/src/args.rs
+  - crates/rustflow-cli/src/commands.rs
+  - crates/rustflow-cli/src/lib.rs
+  - crates/rustflow-cli/tests/rf101_cli.rs
+  - crates/rustflow-cli/tests/rf132_cli.rs
+  - crates/rustflow-storage/src/lib.rs
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []
