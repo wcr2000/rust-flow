@@ -31,7 +31,7 @@ upstream material is attributed under its applicable license.
 | CLI (`validate`, `run`, `serve`, `worker`, `status`, `cancel`, `logs`, `export`, `prune-logs`, `prune-history`, `backfill`, `variable`, `dataset`, `token`, `db`) and a versioned HTTP API with bearer-token auth | RF-007 |
 | Stored task logs with best-effort redaction and retention, run export, graph endpoints, dashboard at `/ui/` | RF-008 |
 | PostgreSQL store for many hosts, next to the SQLite default | RF-101 |
-| Task outputs passed between tasks as JSON; typed run parameters | RF-111, RF-119 |
+| Task outputs passed between tasks as JSON; typed run parameters | RF-103, RF-111, RF-119 |
 | Trigger rules, a `skipped` state, tasks allowed to fail | RF-112 |
 | Standing workers with pools and draining; a crate for tasks written in Rust | RF-113 |
 | Run and task concurrency limits, pipeline-level defaults | RF-115 |

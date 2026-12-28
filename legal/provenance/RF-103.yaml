@@ -1,0 +1,45 @@
+id: RF-103
+source:
+  repo: null
+  sha: null
+  release: null
+  paths: []
+  references:
+    - docs/sop/RUSTFLOW_PRD.md
+    - specs/RF-103-task-outputs.md
+    - specs/RF-111-outputs-and-params.md
+    - issue #23 (RustFlow task outputs)
+    - issue #31 (RustFlow run parameters, Rust-only scope)
+    - issue #34 (RustFlow P1 pilot track)
+  license_evidence: []
+  spdx: null
+  copyright_notices: []
+method: independent_behavior
+source_exposure: none # Airflow source, docs, issues and tests were not consulted for this feature; behavior comes from the RustFlow PRD RF-103 row and issues #23 and #31
+derived_code: none
+destination_paths:
+  - specs/RF-103-task-outputs.md
+  - specs/RF-111-outputs-and-params.md
+  - crates/rustflow-core/src/lib.rs
+  - crates/rustflow-dag/src/schema.rs
+  - crates/rustflow-dag/src/template.rs
+  - crates/rustflow-dag/tests/rf111_schema.rs
+  - crates/rustflow-scheduler/src/runner.rs
+  - crates/rustflow-scheduler/tests/rf111_outputs.rs
+  - crates/rustflow-storage/src/lib.rs
+  - crates/rustflow-storage/src/migrations.rs
+  - crates/rustflow-storage/src/pg_schema.rs
+  - crates/rustflow-api/src/handlers.rs
+  - crates/rustflow-api/tests/rf111_api.rs
+  - docs/pipeline-reference.md
+  - README.md
+dependencies: [] # internal workspace crates only; no new third-party dependency
+obligations:
+  license_copy: not_applicable
+  change_notices: not_applicable
+  attribution: not_applicable
+  patent_trademark_review: pending
+review:
+  status: pending
+  reviewer: null
+  evidence: []
