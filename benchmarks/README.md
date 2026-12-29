@@ -72,6 +72,11 @@ Every workload generates for both engines. A workload whose `rustflow` flag in
 w2 mapped (RF-117) and w6 (RF-112) are now generated for RustFlow too — a measured sweep with them
 has not been run yet.
 
+`attempts.csv` also carries Airflow task instances that never started: their `start_ms`/`end_ms` are
+empty and their `state` is the recorded one (`queued`, `scheduled`, `running`, or empty for `none`),
+so a non-drained window does not export as all-success. `summary.json` counts them in
+`correctness.tasks_not_started` and leaves them out of every latency metric.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.

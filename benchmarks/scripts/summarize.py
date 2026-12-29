@@ -248,6 +248,10 @@ def main(argv: list[str] | None = None) -> int:
         missing = []
     expected_fail = win["workload"] in ("w3_retry_timeout", "w6_notify_branches")
     failed_tasks = failed_attempt_count(attempts)
+    # Task instances exported with an empty start_ms had not started when the
+    # window was collected (collect.py keeps them, with their queued/scheduled
+    # state, so a stalled or non-drained window does not read as all-success).
+    tasks_not_started = sum(1 for x in attempts if x["start_ms"] is None)
     correctness = (not bad_hash and unmatched_ok == 0 and duplicate_effects == 0 and not lost
                    and not missing
                    and (expected_fail or all(s in OK_STATES for s in run_states.values())))
@@ -275,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
                         "duplicate_effects": duplicate_effects,
                         "runs_not_finished": len(lost), "runs_missing_in_engine": len(missing),
                         "failed_attempts": failed_tasks,
+                        "tasks_not_started": tasks_not_started,
                         "failures_expected_by_design": expected_fail},
         "resources": samples,
     }
