@@ -46,6 +46,16 @@ API: `GET /repos/wcr2000/rust-flow/issues?state=open`,
 `GET /pulls?state=open`, `GET /releases`. These are fetched with the
 maintainer's token, never committed.
 
+## RSI-002 baseline note (2026-12-29)
+`python3 scripts/rsi_metrics.py` on the RSI-002 change (before its merge):
+
+| Metric | Value |
+|---|---|
+| `rust_loc` | 60583 (+55: the fix and its regression test) |
+| `test_fns` | 830 (+1: `a_secret_helper_open_for_writing_is_retried_until_it_starts`) |
+
+Every other frozen metric is unchanged from the baseline table above.
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts

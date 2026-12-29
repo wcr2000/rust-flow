@@ -67,8 +67,11 @@ schedule time. Three providers ship with RustFlow:
   leading outside it) fails the attempt.
 - `command`: the helper runs with the secret name as its only argument and
   no shell; its stdout is the value with trailing line breaks removed. A
-  nonzero exit, a signal, a timeout (30 s) or more than 64 KiB of output
-  fails the attempt. The helper's stderr is not stored.
+  helper file that is open for writing (`ETXTBSY`, "Text file busy") is
+  retried for up to about 240 ms before the start fails, so a helper being
+  replaced is not a task failure. A nonzero exit, a signal, a timeout (30 s)
+  or more than 64 KiB of output fails the attempt. The helper's stderr is
+  not stored.
 - `env`: reads `NAME` from the worker environment. `env:RUSTFLOW_DATABASE_URL`
   always fails the attempt, as `from_env` does (RF-101).
 - **Unknown provider**: fails the attempt with a message naming the provider.

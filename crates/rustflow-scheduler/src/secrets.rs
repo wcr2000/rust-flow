@@ -8,9 +8,9 @@
 //! the API or the store; errors name the provider and secret, never a value.
 
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -239,6 +239,40 @@ fn resolve_file(dir: Option<&Path>, name: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("secret file `{name}` is not UTF-8"))
 }
 
+/// Most attempts to start a helper that reports `Text file busy` (the file
+/// is open for writing by some process right now: a script another test
+/// just wrote, or a package update replacing the helper).
+const HELPER_BUSY_ATTEMPTS: u32 = 25;
+/// Pause between `Text file busy` start attempts.
+const HELPER_BUSY_STEP: Duration = Duration::from_millis(10);
+
+/// Start the secret helper, waiting briefly while the executable file is
+/// open for writing (`ETXTBSY`), which clears as soon as the writer closes
+/// it. Any other start error, or a file still busy after the bounded wait,
+/// is returned unchanged.
+fn spawn_helper(command: &Path, name: &str) -> std::io::Result<Child> {
+    let spawn = || {
+        Command::new(command)
+            .arg(name)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+    };
+    let mut attempt = 1;
+    loop {
+        match spawn() {
+            Err(e)
+                if e.kind() == ErrorKind::ExecutableFileBusy && attempt < HELPER_BUSY_ATTEMPTS =>
+            {
+                attempt += 1;
+                std::thread::sleep(HELPER_BUSY_STEP);
+            }
+            other => return other,
+        }
+    }
+}
+
 fn resolve_command(
     command: Option<&Path>,
     name: &str,
@@ -250,12 +284,7 @@ fn resolve_command(
         ));
     };
     // No shell: the helper gets the secret name as its only argument.
-    let mut child = Command::new(command)
-        .arg(name)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut child = spawn_helper(command, name)
         .map_err(|e| format!("the secret helper could not be started: {e}"))?;
     let Some(mut stdout) = child.stdout.take() else {
         let _ = child.kill();
