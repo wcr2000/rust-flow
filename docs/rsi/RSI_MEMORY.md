@@ -79,3 +79,9 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   1 s timeout on PR #43). Make the task write a marker from its `TERM` trap and assert the marker — a stop that
   skipped to SIGKILL never runs the trap — and keep a generous bound only as a hang guard. Evidence: RSI-005,
   PR #45, `a_timed_out_task_is_stopped_by_sigterm_without_waiting_for_the_grace_period`.
+- **Check every version after the baseline, then compare the migrated schemas.** A migration-list test that
+  asserts only ascending versions plus `last == LATEST_SCHEMA_VERSION` stays green when an intermediate
+  PostgreSQL entry is deleted; `column "..." of relation "..." does not exist` then appears later in the
+  PostgreSQL CI job. Compare the lists version by version and, in the job with a server, compare the live
+  schemas (table to columns) with only the documented `run.rowid` removed. Evidence: RSI-006, PR #49,
+  `pg_schema::tests::postgres_and_sqlite_schemas_hold_the_same_tables_and_columns`.
