@@ -343,8 +343,64 @@ ALTER TABLE api_token ADD COLUMN projects TEXT;
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
     use super::*;
-    use crate::LATEST_SCHEMA_VERSION;
+    use crate::db::{DbError, Result as DbResult};
+    use crate::{LATEST_SCHEMA_VERSION, Result, Store};
+
+    /// Table name -> column names of a store's live schema, as the engine's
+    /// own catalogue reports it.
+    fn schema_columns(store: &Store) -> Result<BTreeMap<String, BTreeSet<String>>> {
+        let mut out = BTreeMap::new();
+        if store.is_postgres() {
+            let mut stmt = store.conn.prepare(
+                "SELECT table_name, column_name FROM information_schema.columns \
+                 WHERE table_schema = current_schema()",
+            )?;
+            let rows = stmt.query_map((), |r| -> DbResult<(String, String)> {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (table, column) = row?;
+                out.entry(table).or_default().insert(column);
+            }
+            return Ok(out);
+        }
+        let mut stmt = store.conn.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        )?;
+        let mut names: Vec<String> = Vec::new();
+        for row in stmt.query_map((), |r| r.get(0))? {
+            names.push(row?);
+        }
+        for name in names {
+            let mut stmt = store
+                .conn
+                .prepare(&format!("PRAGMA table_info(\"{name}\")"))?;
+            let mut columns = BTreeSet::new();
+            for row in stmt.query_map((), |r| r.get::<_, String>(1))? {
+                columns.insert(row?);
+            }
+            out.insert(name, columns);
+        }
+        Ok(out)
+    }
+
+    /// Columns PostgreSQL keeps beyond the SQLite schema: `run.rowid` is an
+    /// explicit identity column there, while SQLite's `rowid` is implicit and
+    /// does not appear in `PRAGMA table_info` (see the module comment).
+    const POSTGRES_EXTRA_COLUMNS: &[(&str, &[&str])] = &[("run", &["rowid"])];
+
+    /// SQLite versions after the baseline that the PostgreSQL list has no
+    /// entry for.
+    fn missing_postgres_versions(sqlite: &[u32], postgres: &[u32], baseline: u32) -> Vec<u32> {
+        sqlite
+            .iter()
+            .copied()
+            .filter(|version| *version > baseline && !postgres.contains(version))
+            .collect()
+    }
 
     #[test]
     fn postgres_migrations_reach_the_latest_version() {
@@ -355,5 +411,72 @@ mod tests {
         }
         assert_eq!(PG_MIGRATIONS[0].version, PG_BASELINE_VERSION);
         assert_eq!(last, LATEST_SCHEMA_VERSION, "add a PostgreSQL migration");
+    }
+
+    #[test]
+    fn postgres_migrations_mirror_every_sqlite_version_after_the_baseline() {
+        let sqlite: Vec<u32> = crate::migrations::MIGRATIONS
+            .iter()
+            .map(|m| m.version)
+            .collect();
+        let postgres: Vec<u32> = PG_MIGRATIONS.iter().map(|m| m.version).collect();
+        assert_eq!(
+            missing_postgres_versions(&sqlite, &postgres, PG_BASELINE_VERSION),
+            Vec::<u32>::new(),
+            "every SQLite migration after the PostgreSQL baseline needs a PostgreSQL entry at the same version"
+        );
+    }
+
+    #[test]
+    fn a_missing_intermediate_postgres_migration_is_reported() {
+        let sqlite: Vec<u32> = (1..=24).collect();
+        let mut postgres: Vec<u32> = (PG_BASELINE_VERSION..=24).collect();
+        assert!(missing_postgres_versions(&sqlite, &postgres, PG_BASELINE_VERSION).is_empty());
+        postgres.retain(|version| *version != 10 && *version != 23);
+        assert_eq!(
+            missing_postgres_versions(&sqlite, &postgres, PG_BASELINE_VERSION),
+            vec![10, 23]
+        );
+    }
+
+    #[test]
+    fn postgres_and_sqlite_schemas_hold_the_same_tables_and_columns() -> Result<()> {
+        let sqlite = Store::open_in_memory()?;
+        let sqlite_schema = schema_columns(&sqlite)?;
+        let Ok(url) = std::env::var("RUSTFLOW_TEST_POSTGRES_URL") else {
+            // Only a job with a PostgreSQL server has something to compare.
+            return Ok(());
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let schema = format!("rf_parity_{}_{nanos}", std::process::id());
+        let config = rustflow_pg::Config::parse(&url).map_err(DbError::from)?;
+        let mut admin = rustflow_pg::Client::connect(&config).map_err(DbError::from)?;
+        admin
+            .batch(&format!("CREATE SCHEMA {schema}"))
+            .map_err(DbError::from)?;
+        drop(admin);
+        let sep = if url.contains('?') { '&' } else { '?' };
+        let postgres =
+            Store::open_postgres(&format!("{url}{sep}options=-c%20search_path%3D{schema}"))?;
+        let mut postgres_schema = schema_columns(&postgres)?;
+        for (table, extra) in POSTGRES_EXTRA_COLUMNS {
+            for column in *extra {
+                let present = postgres_schema
+                    .get_mut(*table)
+                    .is_some_and(|columns| columns.remove(*column));
+                assert!(
+                    present,
+                    "PostgreSQL `{table}` should carry the documented extra column `{column}`"
+                );
+            }
+        }
+        assert_eq!(
+            postgres_schema, sqlite_schema,
+            "PostgreSQL and SQLite schemas differ at schema version {LATEST_SCHEMA_VERSION}"
+        );
+        Ok(())
     }
 }
