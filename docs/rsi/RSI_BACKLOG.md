@@ -2,6 +2,11 @@
 Ranked improvement opportunities. Re-rank on every iteration; each item names
 the metric it would move (see `RSI_BENCHMARKS.md`) and one line of evidence.
 Scores: impact / feasibility / cost (higher is cheaper) / risk (higher is safer), 1-5 each.
+Ranking note (RSI-007): re-ranked before coding — **B07** first (static spec-to-test
+traceability check; 18 of 32 specs cite a test file, and the check needs no token or run
+history); **B06** (CI duration budget) is second because it needs live workflow-run history
+and a token the repo/CI do not have. B01 stays blocked. Re-rank again at the start of
+RSI-008.
 Ranking note (RSI-006): re-ranked before coding — **B05** first (test-only guard for a
 failure mode the PostgreSQL job already pays for one column at a time); B06/B07 after it,
 B01 stays blocked. Re-rank again at the start of RSI-007.
