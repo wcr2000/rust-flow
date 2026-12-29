@@ -9,6 +9,9 @@ Ranking note (RSI-002): re-ranked before coding — **B09** went first because i
 CI runs on 2026-12-29, lives in the production `command` secret-provider spawn path, and has a
 deterministic regression test; **B02** (the RSI-001 nominee) is next. B01 stays blocked. Re-rank
 again at the start of RSI-003.
+Ranking note (RSI-005): re-ranked before coding — **B10** first (the only unblocked candidate with a
+recorded CI failure, `took 4.07378683s` at `rf007_cli_signals.rs:99`, and test-only); **B05**
+(migration parity guard) is next, then B06/B07. B01 stays blocked. Re-rank again at the start of RSI-006.
 Ranking note (RSI-004): re-ranked before coding — **B04** first (release prep recurs on every
 user-visible merge and the invariant is already pinned by `rf160_release.rs`); **B10** (the
 `rf007_cli_signals.rs:99` 4 s bound) is next; B01 stays blocked. Re-rank again at the start of
@@ -25,4 +28,4 @@ RSI-005.
 | B07 | Test-to-spec traceability check: every `specs/RF-*.md` cites at least one existing test name that exists verbatim under `crates/*/tests/` | spec files with a verified test citation / 33 | provenance audit found cited test names drifting | 3 | 4 | 4 | 4 | proposed |
 | B08 | Loop token/iteration efficiency: report iteration count per run and cut it (runs repeatedly hit the 100 cap) | median tool iterations per merged unit | loop reports; prompt's own cap note | 3 | 3 | 2 | 4 | proposed |
 | B09 | Remove the `Text file busy (os error 26)` flake when `rf116_secrets.rs` spawns its helper script (`the secret helper could not be started`) | CI failure rate (flaky reruns per 20 runs) | 2026-12-29 `test on PostgreSQL` on PR #40 failed at `crates/rustflow-scheduler/tests/rf116_secrets.rs:381` with `Text file busy (os error 26)` on a Python-only change; rerun passed | 4 | 4 | 3 | 4 | done — RSI-002, accepted (E-002): bounded `ETXTBSY` retry in `resolve_command` + regression test |
-| B10 | Wall-clock bound in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99` (`took < 4 s` for a 1 s timeout CLI run): failed with `took 4.07378683s` on a docs-only PR #43 commit `e88e663` (`fmt, clippy, test`) | CI failure rate (flaky reruns per 20 runs) | job log of check-run 162408579564: the CLI run took 4.07 s under parallel test load; the test measures a real process plus binary startup | 3 | 4 | 4 | 4 | proposed (found during RSI-003 CI) |
+| B10 | Wall-clock bound in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99` (`took < 4 s` for a 1 s timeout CLI run): failed with `took 4.07378683s` on a docs-only PR #43 commit `e88e663` (`fmt, clippy, test`) | CI failure rate (flaky reruns per 20 runs) | job log of check-run 162408579564: the CLI run took 4.07 s under parallel test load; the test measured process start plus the run | 3 | 4 | 4 | 4 | done — RSI-005, accepted (E-005): the task writes a marker from its TERM trap and the test asserts the marker (a SIGKILL-only stop leaves none); the wall clock is only a 60 s hang guard |

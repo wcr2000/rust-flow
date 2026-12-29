@@ -74,3 +74,8 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   the prose stays as `TODO(release-bump)` and `--check` fails while a marker or a
   `status: pending` provenance record remains. Evidence: RSI-004, PR #44,
   `python3 scripts/release_bump.py 0.1.1 --check` → `10/10 checks passed`.
+- **Assert the evidence a stop leaves, not the clock.** A `took < N s` bound around a spawned binary
+  measures the CI host's process start under parallel load (`rf007_cli_signals.rs:99` failed at 4.07 s for a
+  1 s timeout on PR #43). Make the task write a marker from its `TERM` trap and assert the marker — a stop that
+  skipped to SIGKILL never runs the trap — and keep a generous bound only as a hang guard. Evidence: RSI-005,
+  PR #45, `a_timed_out_task_is_stopped_by_sigterm_without_waiting_for_the_grace_period`.
