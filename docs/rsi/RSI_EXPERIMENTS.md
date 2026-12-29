@@ -8,6 +8,7 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 | E-000 | RSI-000 | Adopt RSI protocol and record the baseline | n/a — initialization; no system change claimed | baseline recorded below in `RSI_BENCHMARKS.md` | unchanged | accepted (process only) | `docs/adr/ADR-040-recursive-self-improvement-loop.md` |
 | E-001 | RSI-001 | B03 — `scripts/rsi_metrics.py` prints every repository-side RSI metric in one command (taken after B01 was found blocked, see below) | one command reproduces the `RSI_BENCHMARKS.md` baseline table exactly at the bound commit, so Evaluate is one step and cannot drift; all frozen metrics unchanged | 12 hand-run commands per Evaluate (11 metric commands + `git rev-parse --short HEAD`) | 1 command `python3 scripts/rsi_metrics.py`; 12 new unit tests | accepted | output at `4491e00`: `rust_loc 60528`, `test_fns 829`, `test_files 104`, `crates 10`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 39`, `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 4` — identical to the hand-run baseline; `python3 -m unittest discover -s benchmarks/tests -p test_rsi_metrics.py` → `Ran 12 tests ... OK`; `bench.yml` runs that file on the PR (`benchmarks/**` path filter) |
 | E-002 | RSI-002 | B09 — the `command` secret provider retries a helper spawn that fails with `ETXTBSY` (`Text file busy`, os error 26) for a bounded time instead of failing the attempt | a helper that stays open for writing for a short time starts once the file is released: the new regression test `a_secret_helper_open_for_writing_is_retried_until_it_starts` fails before the change (`the secret helper could not be started: Text file busy`) and passes after; all frozen metrics unchanged apart from `rust_loc`/`test_fns` growing by the fix and its test | `rf116_secrets.rs:381` failed twice in ~20 CI runs on 2026-12-29 with `Text file busy (os error 26)` (PR #40 `test on PostgreSQL`, and `main` after merge; both reruns passed) | spawn retried up to 25 times / 10 ms step on `ErrorKind::ExecutableFileBusy`, then the original error; 1 new regression test | accepted | PR #41: `fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny` all `success` on 28a61c7; `cargo fmt --all -- --check` exit 0 locally; `python3 scripts/rsi_metrics.py`: `rust_loc 60583` (+55), `test_fns 830` (+1), all other frozen metrics unchanged; spec `RF-116-secrets-and-variables.md` documents the retry |
+| E-003 | RSI-003 | B02 — the `rf104_sensor.rs` end-to-end poke-gap assertion derives its bound from the stored clock (`min(prev ended + interval, first start + timeout)`, the `eligible_at` `decide_sensor` stores) instead of a fixed 900 ms wall-clock threshold | the checker accepts the observed slow-host timing (first poke started at T0 and ended at T0+1 131, next started at the T0+2 000 deadline — an 869 ms gap that the old `gap >= 900` rule rejected) and still rejects a tight loop (next start 10 ms after the last end); the end-to-end test asserts the same stored-clock bound; frozen metrics unchanged apart from `rust_loc`/`test_fns` growing by the checker and its tests | `rf104_sensor.rs:547` failed on CI with `next poke started 869 ms after the last ended` — the wait bound caps `eligible_at` at the deadline, so the last gap is legitimately shorter than the interval | gap check calls a pure `next_poke_due` helper (interval capped at the deadline) + `assert_no_tight_loop`; 2 new pure tests (slow-host sample accepted, tight-loop sample rejected); no product code changed | accepted | PR #43: `cargo fmt --all -- --check` exit 0 locally; `fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny` all `success` on `1e4f148`; `python3 scripts/rsi_metrics.py`: `rust_loc 60667` (+84), `test_fns 832` (+2), all other frozen metrics unchanged; the observed 869 ms sample passes the derived bound, the tight-loop sample still panics |
 
 ## B01 evaluation (2026-12-29, RSI-001)
 - B01 ("publication-ready benchmark summary") was evaluated first and **left blocked, not
@@ -17,6 +18,21 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   until it is. Meeting it needs a dedicated-host measurement round (the kind profile takes the
   node's Docker Desktop out, see ADR-039) plus the maintainer's answer to the open question in
   `RSI_STATE.md` — neither fits a loop run. Backlog row B01 is now `blocked`.
+
+## RSI-003 re-rank (2026-12-29, before any code)
+- **B02** is ranked first for this run: the only unblocked candidate with an
+  observed CI failure (`next poke started 869 ms after the last ended` at
+  `rf104_sensor.rs:547`); B01 stays blocked, B04 (release bump script) is next.
+- Candidate: B02 — the end-to-end poke-gap assertion in
+  `crates/rustflow-scheduler/tests/rf104_sensor.rs` must use the bound the
+  scheduler actually enforces (`eligible_at = min(ended + interval, first
+  start + timeout)`) instead of a fixed 900 ms wall-clock gap.
+- Hypothesis: the observed slow-host sample passes the derived bound while a
+  tight loop still fails it; the end-to-end test cannot fail on a slow host.
+- Expected result: accepted if the two new pure tests pass, the end-to-end
+  tests are unchanged in what they assert (no tight loop, bound still enforced)
+  and PR CI is green.
+- Rollback: revert the test change commit.
 
 ## RSI-002 re-rank (2026-12-29, before any code)
 - **B09** is ranked first for this run: it hit twice in ~20 CI runs on 2026-12-29

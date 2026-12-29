@@ -2,6 +2,9 @@
 Ranked improvement opportunities. Re-rank on every iteration; each item names
 the metric it would move (see `RSI_BENCHMARKS.md`) and one line of evidence.
 Scores: impact / feasibility / cost (higher is cheaper) / risk (higher is safer), 1-5 each.
+Ranking note (RSI-003): re-ranked before coding — **B02** first (the only unblocked candidate with an
+observed CI failure: `next poke started 869 ms after the last ended` at `rf104_sensor.rs:547`); B01
+stays blocked; **B04** (release bump script) is next. Re-rank again at the start of RSI-004.
 Ranking note (RSI-002): re-ranked before coding — **B09** went first because it hit twice in ~20
 CI runs on 2026-12-29, lives in the production `command` secret-provider spawn path, and has a
 deterministic regression test; **B02** (the RSI-001 nominee) is next. B01 stays blocked. Re-rank
@@ -10,7 +13,7 @@ again at the start of RSI-003.
 | ID | Opportunity | Metric it moves | Evidence | Impact | Feas | Cost | Risk | State |
 |---|---|---|---|---|---|---|---|---|
 | B01 | Publication-ready benchmark numbers for the pilot claim (single-host profile rows, `benchmarks/results/` → published summary) | `benchmarks_published_sets` 0 → 1 | `benchmarks/results/README.md`; issue #24 benchmark measurements still open | 5 | 4 | 3 | 3 | blocked — criterion 3 of `benchmarks/PLAN.md` unmet (reduced repeats, shared host, 3 kind w5 repeats did not drain); needs a dedicated-host round + maintainer answer, see E-001 evaluation |
-| B02 | Remove the wall-clock flake in `crates/rustflow-scheduler/tests/rf104_sensor.rs:547` (`gap >= 900 ms` sleep check) — drive it from the injected clock | CI failure rate (flaky reruns per 20 runs) | test comment in the file; repeated unexplained PostgreSQL job failures | 4 | 4 | 3 | 4 | proposed |
+| B02 | Remove the wall-clock flake in `crates/rustflow-scheduler/tests/rf104_sensor.rs:547` (`gap >= 900 ms` sleep check) — drive it from the injected clock | CI failure rate (flaky reruns per 20 runs) | test comment in the file; repeated unexplained PostgreSQL job failures | 4 | 4 | 3 | 4 | done — RSI-003, accepted (E-003): the gap check uses the scheduler's own bound `min(prev ended + interval, first start + timeout)`; the deadline-capped poke legitimately waits less than the interval |
 | B03 | Derive `RSI_BENCHMARKS.md` numbers automatically (`scripts/rsi_metrics.py` printing a stable block) so Evaluate is one command and cannot drift | manual steps per Evaluate: 12 → 1 | every run re-derives the same numbers by hand | 3 | 5 | 4 | 4 | done — RSI-001, accepted (E-001) |
 | B04 | Release bump automation: one script for the 5-file version bump + lock refresh + notes copy instead of a hand checklist | release prep steps per release; human error in bump PR | "Automatic releases" procedure, 5 files touched each time | 3 | 4 | 3 | 4 | proposed |
 | B05 | Guard test that SQLite and PostgreSQL migrations stay in parity (drive both migration lists and compare schema objects) | guard tests; migration regressions caught before CI | `references/schema-change-checklist.md` pitfall: parity is caught by CI one file at a time | 4 | 3 | 2 | 3 | proposed |
@@ -18,3 +21,4 @@ again at the start of RSI-003.
 | B07 | Test-to-spec traceability check: every `specs/RF-*.md` cites at least one existing test name that exists verbatim under `crates/*/tests/` | spec files with a verified test citation / 33 | provenance audit found cited test names drifting | 3 | 4 | 4 | 4 | proposed |
 | B08 | Loop token/iteration efficiency: report iteration count per run and cut it (runs repeatedly hit the 100 cap) | median tool iterations per merged unit | loop reports; prompt's own cap note | 3 | 3 | 2 | 4 | proposed |
 | B09 | Remove the `Text file busy (os error 26)` flake when `rf116_secrets.rs` spawns its helper script (`the secret helper could not be started`) | CI failure rate (flaky reruns per 20 runs) | 2026-12-29 `test on PostgreSQL` on PR #40 failed at `crates/rustflow-scheduler/tests/rf116_secrets.rs:381` with `Text file busy (os error 26)` on a Python-only change; rerun passed | 4 | 4 | 3 | 4 | done — RSI-002, accepted (E-002): bounded `ETXTBSY` retry in `resolve_command` + regression test |
+| B10 | Wall-clock bound in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99` (`took < 4 s` for a 1 s timeout CLI run): failed with `took 4.07378683s` on a docs-only PR #43 commit `e88e663` (`fmt, clippy, test`) | CI failure rate (flaky reruns per 20 runs) | job log of check-run 162408579564: the CLI run took 4.07 s under parallel test load; the test measures a real process plus binary startup | 3 | 4 | 4 | 4 | proposed (found during RSI-003 CI) |
