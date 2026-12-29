@@ -5,7 +5,7 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 | | |
 |---|---|
 | Current iteration | RSI-008 — B06 CI duration budget: `scripts/ci_duration_report.py` computes the median wall time per workflow+event from an Actions runs snapshot, a committed baseline records it, and `--check` fails on a >20% median regression of an enforced group (E-008) |
-| Last accepted change | RSI-008 — `scripts/ci_duration_report.py` + `docs/rsi/ci_duration_baseline.json` (8 groups, 3 enforced) + 12 unit tests (PR #51, pending merge); RSI-007 before it (PR #50) |
+| Last accepted change | RSI-008 — `scripts/ci_duration_report.py` + `docs/rsi/ci_duration_baseline.json` (8 groups, 3 enforced) + 12 unit tests (PR #51, six checks green on `efaa34e`); RSI-007 before it (PR #50) |
 | Next iteration | RSI-009 — B08 loop iteration efficiency (re-rank first); B01 stays blocked |
 | Budget | one unit per run, 100 tool iterations per loop run, one release per run |
 
