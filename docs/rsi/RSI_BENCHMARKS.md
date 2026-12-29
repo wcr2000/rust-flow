@@ -24,6 +24,9 @@ the command below on the recorded commit.
 | `benchmarks_published_sets` | 0 | published summaries under `BENCHMARK_PROTOCOL.md` |
 
 ## Reproduce (run from the repository root, bound commit checked out)
+Whole local block in one command (RSI-001): `python3 scripts/rsi_metrics.py`
+(`--json` for a dict, `--out FILE` to save); its output must equal the table above at `4491e00`.
+The hand commands it mirrors:
 ```sh
 git rev-parse --short HEAD
 git ls-files '*.rs' | xargs wc -l | tail -1                                   # rust_loc

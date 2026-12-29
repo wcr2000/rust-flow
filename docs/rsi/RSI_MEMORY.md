@@ -34,3 +34,21 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   wrapper CLI carries ~130 ms startup / ~350 ms daemon teardown and will
   credit or discredit a fix wrongly; time inside the container and repeat.
   Evidence: `benchmarks/` protocol notes.
+- **Reproduce an `RSI_BENCHMARKS.md` recipe verbatim before scripting it.**
+  `grep -l '^Status: part implemented'` is a prefix match (`RF-201` has a
+  trailing description), and `ls`/`grep` recipes count untracked files on disk
+  while `git ls-files` ones count only tracked files — a script that answers
+  differently from the hand command is a silent baseline drift. Evidence:
+  RSI-001, `scripts/rsi_metrics.py` vs the baseline table at `4491e00`.
+- **A publication claim is a protocol gate, not a summary task.** All four
+  `benchmarks/results/` sets are marked internal and criterion 3 of
+  `benchmarks/PLAN.md` is unmet (reduced repeats, shared host, 3 kind w5
+  repeats did not drain), so no benchmark number can be published from the
+  existing data; it needs a dedicated-host rerun and the maintainer's answer.
+  Evidence: `benchmarks/results/README.md`; B01 evaluation in
+  `RSI_EXPERIMENTS.md`.
+- **A red `test on PostgreSQL` is not always the `rf104_sensor.rs:547` flake.**
+  Read the job log for the failing test name: on PR #40 (Python-only change)
+  `rf116_secrets.rs:381` failed with `the secret helper could not be started:
+  Text file busy (os error 26)` and the rerun passed — an `ETXTBSY` spawn race,
+  tracked as backlog B09. Evidence: job log of check-run 162257579459.
