@@ -113,3 +113,23 @@ experiments keep their numbers.
 - Lesson: keep human prose behind explicit markers (`TODO(release-bump)`) and make the
   checker reject leftovers, so a scaffold can never pass as a finished release note.
 - Next: RSI-005 — B10 wall-clock bound in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99`.
+
+## RSI-005 — 2026-12-29 — B10 timed-out CLI task test proves SIGTERM from a trap marker (test fix)
+- Problem: `rf007_cli_signals.rs:99` asserted the whole `rustflow run` took under 4 s for a 1 s timeout; under
+  parallel test load the binary start pushed it to 4.07 s on the docs-only PR #43 commit `e88e663`
+  (`fmt, clippy, test`, job log of check-run 162408579564). The bound measured the CI host, not the stop.
+- Change: the task is `sh -c "trap 'echo term > <marker>; exit 0' TERM; sleep 30 & wait $!"` with
+  `timeout_seconds: 1`; the test asserts the marker holds `term` (a stop that skipped to the SIGKILL after the
+  5 s grace period never runs the trap) and keeps a 60 s hang guard. `docs/rsi/RSI_EXPERIMENTS.md`: E-005 row +
+  RSI-005 re-rank; `RSI_BACKLOG/STATE/MEMORY/CHANGELOG` updated, frozen metrics unchanged.
+- Baseline metric: `rf007_cli_signals.rs:99` `took < 4 s` failed at 4.07378683 s on a loaded CI host (one
+  failure observed, PR #43).
+- Candidate metric: the marker file, independent of process start time; `rust_loc 60683` (+16),
+  `test_fns 832` unchanged, all other frozen metrics unchanged.
+- Gates: `cargo fmt --all -- --check` exit 0 locally; CI on PR #45 head `e4785c8`: `fmt, clippy, test`,
+  `test on PostgreSQL`, `cargo-deny` all `success`; job log shows the rewritten test `ok` in 1.1 s.
+- Decision: accepted (named defect removed from a test with a deterministic evidence assertion; no product
+  code touched).
+- Lesson: a wall-clock bound around a spawned binary measures the CI host's start time; assert the evidence
+  the behaviour leaves (a trap marker) and keep the clock only as a hang guard.
+- Next: RSI-006 — B05 migration-parity guard (SQLite vs PostgreSQL migration lists).
