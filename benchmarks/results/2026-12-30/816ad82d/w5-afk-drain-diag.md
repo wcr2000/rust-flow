@@ -1,6 +1,6 @@
 # AF-K `w5_cron_fleet` drain stall — one diagnostic kind repeat (2026-12-30, `816ad82d`)
 
-Open item on #25 and ADR-039: why the three `w5_cron_fleet` `airflow-k8s` kind
+Open item on #24 (numbered #25 before the repository migration) and ADR-039: why the three `w5_cron_fleet` `airflow-k8s` kind
 repeats did not drain. This is the diagnostic repeat ADR-039 decision 4 asked
 for: one repeat of `w5_cron_fleet` on `airflow-k8s` on kind, while a sampler
 recorded the Kubernetes pod phases, events and the scheduler log every ~16 s.

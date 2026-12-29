@@ -2,8 +2,8 @@
 
 Status: accepted
 Date: 2026-12-30
-Tickets: #25 (RF-113 benchmark measurements; the `w5_cron_fleet` `airflow-k8s`
-drain item)
+Tickets: #24 (RF-113 benchmark measurements; the `w5_cron_fleet` `airflow-k8s`
+drain item — numbered #25 in ADR-039 before the repository migration)
 Supersedes: decision 1 of ADR-039 (`docs/adr/ADR-039-benchmark-afk-w5-drain.md`)
 Builds on: `benchmarks/PLAN.md` (criteria 1–4), ADR-039,
 `benchmarks/results/2026-12-21/63319a5/w5-afk-drain.md`,
@@ -90,7 +90,7 @@ repeats drained and the kind repeats did not.
 - ADR-039 stays in the record as the earlier, incorrect reading; its decisions
   2, 3 and 5 (gate not relaxed, drain wait unchanged, unstarted task instances
   recorded — done in PR #3) still stand.
-- Issue #25's "AF-K w5 drain on kind — harness or protocol" question is
+- Issue #24's "AF-K w5 drain on kind — harness or protocol" question is
   answered: harness. The remaining work is the `driver.py` change and a re-run
   of the three repeats.
 - No benchmark number is published from `63319a5` or from this diagnostic
