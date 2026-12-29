@@ -178,6 +178,18 @@ nothing progresses afterwards — an engine stall on kind, not a short drain
 wait; criterion 3 stays not met. Evidence:
 [results/2026-12-21/63319a5/w5-afk-drain.md](results/2026-12-21/63319a5/w5-afk-drain.md).
 
+The diagnostic kind repeat asked for there ran 2026-12-30 (`bed8b18a79dd`, PR #46) and
+reproduced the stall with the scheduler log and Kubernetes events recorded: the driver pauses
+the 20 DAGs at window close before it drains, and a paused Airflow DAG leaves ready task
+instances in `scheduled` until unpaused — 19 task instances ready before the pause never
+queued, no task pod was created after 16:16:52Z, and the node stayed at 6.7 GB of 32 GB with
+no scheduling, memory or eviction warning. The stall is harness-side; ADR-039's engine-side
+diagnosis is superseded by [ADR-041](../docs/adr/ADR-041-benchmark-afk-w5-drain-harness-side.md).
+The fix is the `driver.py` cron drain (do not pause before draining, or use Airflow's
+draining state ≥ 3.4) followed by a re-run of the three kind repeats; criterion 3 stays not
+met until then. Evidence:
+[results/2026-12-30/816ad82d/w5-afk-drain-diag.md](results/2026-12-30/816ad82d/w5-afk-drain-diag.md).
+
 Newest run (2026-12-21, `63319a5`), cells are repeats passing the correctness gate / repeats run:
 
 | Workload | RF-S | AF-L | AF-C | AF-K | AF-M | RF-K |

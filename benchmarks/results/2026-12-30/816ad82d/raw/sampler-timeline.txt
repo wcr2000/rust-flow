@@ -1,0 +1,84 @@
+# one line per sampler sample (every ~16 s): timestamp | node mem | pod phases in namespace airflow | non-Running pods
+2026-12-29T16:09:24Z | mem=1225used/32036total avail=30810 | pods=- | nonok=-
+2026-12-29T16:09:40Z | mem=1572used/32036total avail=30463 | pods=- | nonok=-
+2026-12-29T16:09:56Z | mem=1629used/32036total avail=30406 | pods=- | nonok=-
+2026-12-29T16:10:11Z | mem=1755used/32036total avail=30280 | pods=- | nonok=-
+2026-12-29T16:10:27Z | mem=1779used/32036total avail=30257 | pods=- | nonok=-
+2026-12-29T16:10:43Z | mem=1736used/32036total avail=30299 | pods=- | nonok=-
+2026-12-29T16:10:59Z | mem=1776used/32036total avail=30259 | pods=- | nonok=-
+2026-12-29T16:11:14Z | mem=2343used/32036total avail=29692 | pods=1 ContainerCreating       3 Init:0/1       1 Running | nonok=airflow-api-server-597df6777b-vwf8m:Init:0/1 airflow-dag-processor-554c99744-5l5j8:Init:0/1 airflow-postgresql-0:ContainerCreating airflow-scheduler-75488dcbfd-tgdck:Init:0/1
+2026-12-29T16:11:30Z | mem=2799used/32036total avail=29237 | pods=3 Init:0/1       2 Running | nonok=airflow-api-server-597df6777b-vwf8m:Init:0/1 airflow-dag-processor-554c99744-5l5j8:Init:0/1 airflow-scheduler-75488dcbfd-tgdck:Init:0/1
+2026-12-29T16:11:46Z | mem=2304used/32036total avail=29731 | pods=1 Completed       4 Running | nonok=-
+2026-12-29T16:12:01Z | mem=2822used/32036total avail=29213 | pods=1 Completed       4 Running | nonok=-
+2026-12-29T16:12:17Z | mem=2922used/32036total avail=29114 | pods=1 Completed       5 Running | nonok=-
+2026-12-29T16:12:33Z | mem=2795used/32036total avail=29240 | pods=1 Completed       4 Running | nonok=-
+2026-12-29T16:12:49Z | mem=2814used/32036total avail=29221 | pods=1 Completed       4 Running | nonok=-
+2026-12-29T16:13:04Z | mem=2821used/32036total avail=29214 | pods=1 Completed       4 Running | nonok=-
+2026-12-29T16:13:20Z | mem=2854used/32036total avail=29181 | pods=1 Completed       4 Running | nonok=-
+2026-12-29T16:13:35Z | mem=3411used/32036total avail=28624 | pods=1 Completed       1 ContainerCreating       9 Running | nonok=w5-f10-t01-vo11eu83:ContainerCreating
+2026-12-29T16:13:52Z | mem=5226used/32036total avail=26810 | pods=1 Completed       1 ContainerCreating      19 Running | nonok=w5-m06-t01-8s8hu3rj:Pending w5-m10-t01-tjhxo6zu:ContainerCreating
+2026-12-29T16:14:10Z | mem=6195used/32036total avail=25841 | pods=1 Completed       1 Pending      26 Running | nonok=w5-m06-t01-6t3tbvr6:ContainerCreating
+2026-12-29T16:14:28Z | mem=6545used/32036total avail=25490 | pods=5 Completed      26 Running | nonok=-
+2026-12-29T16:14:46Z | mem=5180used/32036total avail=26855 | pods=4 Completed       1 ContainerCreating      21 Running | nonok=w5-f01-t02-48hwt5bf:Pending w5-f03-t02-fvtntt3e:ContainerCreating
+2026-12-29T16:15:04Z | mem=5751used/32036total avail=26285 | pods=4 Completed       1 ContainerCreating      22 Running | nonok=w5-m09-t02-gs3qhyvt:ContainerCreating
+2026-12-29T16:15:21Z | mem=6665used/32036total avail=25370 | pods=2 Completed       2 ContainerCreating      26 Running | nonok=w5-f04-t01-omblohw6:ContainerCreating w5-m04-t02-3mmomtjb:ContainerCreating
+2026-12-29T16:15:39Z | mem=6346used/32036total avail=25689 | pods=2 Completed       1 ContainerCreating      27 Running | nonok=w5-m01-t01-806sknq1:ContainerCreating
+2026-12-29T16:15:57Z | mem=6121used/32036total avail=25914 | pods=1 Completed      26 Running | nonok=-
+2026-12-29T16:16:19Z | mem=5566used/32036total avail=26469 | pods=3 Completed      16 Running | nonok=-
+2026-12-29T16:16:36Z | mem=3194used/32036total avail=28841 | pods=2 Completed       4 Running | nonok=-
+2026-12-29T16:16:52Z | mem=3148used/32036total avail=28887 | pods=4 Running | nonok=-
+2026-12-29T16:17:08Z | mem=3148used/32036total avail=28888 | pods=4 Running | nonok=-
+2026-12-29T16:17:24Z | mem=3148used/32036total avail=28887 | pods=4 Running | nonok=-
+2026-12-29T16:17:40Z | mem=3148used/32036total avail=28887 | pods=4 Running | nonok=-
+2026-12-29T16:17:55Z | mem=3144used/32036total avail=28892 | pods=4 Running | nonok=-
+2026-12-29T16:18:11Z | mem=3310used/32036total avail=28725 | pods=4 Running | nonok=-
+2026-12-29T16:18:27Z | mem=3163used/32036total avail=28872 | pods=4 Running | nonok=-
+2026-12-29T16:18:42Z | mem=3189used/32036total avail=28846 | pods=4 Running | nonok=-
+2026-12-29T16:18:58Z | mem=3173used/32036total avail=28862 | pods=4 Running | nonok=-
+2026-12-29T16:19:14Z | mem=3592used/32036total avail=28443 | pods=4 Running | nonok=-
+2026-12-29T16:19:30Z | mem=3167used/32036total avail=28868 | pods=4 Running | nonok=-
+2026-12-29T16:19:45Z | mem=3160used/32036total avail=28875 | pods=4 Running | nonok=-
+2026-12-29T16:20:01Z | mem=3172used/32036total avail=28863 | pods=4 Running | nonok=-
+2026-12-29T16:20:17Z | mem=3154used/32036total avail=28881 | pods=4 Running | nonok=-
+2026-12-29T16:20:33Z | mem=3164used/32036total avail=28871 | pods=4 Running | nonok=-
+2026-12-29T16:20:48Z | mem=3153used/32036total avail=28883 | pods=4 Running | nonok=-
+2026-12-29T16:21:04Z | mem=3166used/32036total avail=28869 | pods=4 Running | nonok=-
+2026-12-29T16:21:19Z | mem=3165used/32036total avail=28870 | pods=4 Running | nonok=-
+2026-12-29T16:21:35Z | mem=3155used/32036total avail=28880 | pods=4 Running | nonok=-
+2026-12-29T16:21:51Z | mem=3193used/32036total avail=28843 | pods=4 Running | nonok=-
+2026-12-29T16:22:06Z | mem=3153used/32036total avail=28882 | pods=4 Running | nonok=-
+2026-12-29T16:22:22Z | mem=3167used/32036total avail=28869 | pods=4 Running | nonok=-
+2026-12-29T16:22:38Z | mem=3154used/32036total avail=28882 | pods=4 Running | nonok=-
+2026-12-29T16:22:53Z | mem=3157used/32036total avail=28878 | pods=4 Running | nonok=-
+2026-12-29T16:23:09Z | mem=3166used/32036total avail=28870 | pods=4 Running | nonok=-
+2026-12-29T16:23:25Z | mem=3177used/32036total avail=28858 | pods=4 Running | nonok=-
+2026-12-29T16:23:41Z | mem=3214used/32036total avail=28821 | pods=4 Running | nonok=-
+2026-12-29T16:23:56Z | mem=3184used/32036total avail=28851 | pods=4 Running | nonok=-
+2026-12-29T16:24:12Z | mem=3409used/32036total avail=28626 | pods=4 Running | nonok=-
+2026-12-29T16:24:28Z | mem=3086used/32036total avail=28949 | pods=4 Running | nonok=-
+2026-12-29T16:24:44Z | mem=3082used/32036total avail=28953 | pods=4 Running | nonok=-
+2026-12-29T16:24:59Z | mem=3093used/32036total avail=28942 | pods=4 Running | nonok=-
+2026-12-29T16:25:15Z | mem=3092used/32036total avail=28943 | pods=4 Running | nonok=-
+2026-12-29T16:25:30Z | mem=3082used/32036total avail=28953 | pods=4 Running | nonok=-
+2026-12-29T16:25:46Z | mem=3076used/32036total avail=28959 | pods=4 Running | nonok=-
+2026-12-29T16:26:02Z | mem=3083used/32036total avail=28952 | pods=4 Running | nonok=-
+2026-12-29T16:26:17Z | mem=3070used/32036total avail=28966 | pods=4 Running | nonok=-
+2026-12-29T16:26:33Z | mem=3089used/32036total avail=28946 | pods=4 Running | nonok=-
+2026-12-29T16:26:49Z | mem=3080used/32036total avail=28955 | pods=4 Running | nonok=-
+2026-12-29T16:27:04Z | mem=3078used/32036total avail=28957 | pods=4 Running | nonok=-
+2026-12-29T16:27:20Z | mem=3078used/32036total avail=28957 | pods=4 Running | nonok=-
+2026-12-29T16:27:35Z | mem=3071used/32036total avail=28965 | pods=4 Running | nonok=-
+2026-12-29T16:27:51Z | mem=3082used/32036total avail=28954 | pods=4 Running | nonok=-
+2026-12-29T16:28:07Z | mem=3076used/32036total avail=28959 | pods=4 Running | nonok=-
+2026-12-29T16:28:23Z | mem=3088used/32036total avail=28947 | pods=4 Running | nonok=-
+2026-12-29T16:28:38Z | mem=3090used/32036total avail=28945 | pods=4 Running | nonok=-
+2026-12-29T16:28:54Z | mem=3087used/32036total avail=28949 | pods=4 Running | nonok=-
+2026-12-29T16:29:10Z | mem=3086used/32036total avail=28949 | pods=4 Running | nonok=-
+2026-12-29T16:29:25Z | mem=3079used/32036total avail=28956 | pods=4 Running | nonok=-
+2026-12-29T16:29:41Z | mem=3082used/32036total avail=28953 | pods=4 Running | nonok=-
+2026-12-29T16:29:56Z | mem=3082used/32036total avail=28953 | pods=4 Running | nonok=-
+2026-12-29T16:30:12Z | mem=3406used/32036total avail=28629 | pods=4 Running | nonok=-
+2026-12-29T16:30:28Z | mem=3083used/32036total avail=28953 | pods=4 Running | nonok=-
+2026-12-29T16:30:43Z | mem=3070used/32036total avail=28965 | pods=4 Running | nonok=-
+2026-12-29T16:30:59Z | mem=2060used/32036total avail=29976 | pods=- | nonok=-
+2026-12-29T16:31:15Z | mem=2045used/32036total avail=29990 | pods=- | nonok=-

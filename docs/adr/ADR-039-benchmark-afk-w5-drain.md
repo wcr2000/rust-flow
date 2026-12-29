@@ -2,6 +2,7 @@
 
 Status: accepted
 Date: 2026-12-27
+Superseded diagnosis: ADR-041 (2026-12-30) — the non-drain is harness-side (the driver pauses the DAGs before draining; a paused Airflow DAG leaves ready task instances in `scheduled`)
 Tickets: #25 (RF-113 benchmark measurements; the `w5_cron_fleet` `airflow-k8s`
 drain item)
 Builds on: `benchmarks/PLAN.md` (criteria 1–4), `benchmarks/results/2026-12-21/63319a5/README.md`,

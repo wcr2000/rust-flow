@@ -1,0 +1,49 @@
+No kind clusters found.
+Creating cluster "rfbench" ...
+ • Ensuring node image (kindest/node:v1.34.0) 🖼  ...
+ ✓ Ensuring node image (kindest/node:v1.34.0) 🖼
+ • Preparing nodes 📦   ...
+ ✓ Preparing nodes 📦 
+ • Writing configuration 📜  ...
+ ✓ Writing configuration 📜
+ • Starting control-plane 🕹️  ...
+ ✓ Starting control-plane 🕹️
+ • Installing CNI 🔌  ...
+ ✓ Installing CNI 🔌
+ • Installing StorageClass 💾  ...
+ ✓ Installing StorageClass 💾
+ • Waiting ≤ 2m0s for control-plane = Ready ⏳  ...
+ ✓ Waiting ≤ 2m0s for control-plane = Ready ⏳
+ • Ready after 16s 💚
+Set kubectl context to "kind-rfbench"
+You can now use your cluster with:
+
+kubectl cluster-info --context kind-rfbench
+
+Have a question, bug, or feature request? Let us know! https://kind.sigs.k8s.io/#community 🙂
+Image: "rustflow-bench/rustflow:dev" with ID "sha256:06d1655591e2ad6cc3065829738bc4af92a1df2f623240ea2034852bceb6c0fb" not yet present on node "rfbench-control-plane", loading...
+Image: "rustflow-bench/airflow:3.1.7" with ID "sha256:6af7430640d2ace9615159e086fa7c2ae9182d47807ae07dd9a82805db8b48e7" not yet present on node "rfbench-control-plane", loading...
+[16:11:07] repeat 0: airflow-k8s w5_cron_fleet (parallel 32)
+I1229 23:11:09.925950    8718 warnings.go:110] "Warning: spec.SessionAffinity is ignored for headless services"
+airflow w5_cron_fleet: 0 runs triggered, 0 not finished in time
+airflow: 150 attempts -> /opt/rfbench/results/diag-w5-af-20261230/run/w5_cron_fleet/airflow-k8s/repeat-00/attempts.csv
+{
+  "correctness": false,
+  "first_task_ms": {
+    "n": 23,
+    "p50": 72054,
+    "p95": 88832,
+    "p99": 90390,
+    "min": 47876,
+    "max": 90390
+  },
+  "handoff_ms": {
+    "n": 2,
+    "p50": 69243,
+    "p95": 75863,
+    "p99": 75863,
+    "min": 69243,
+    "max": 75863
+  }
+}
+[16:31:26] results in /opt/rfbench/results/diag-w5-af-20261230/run
