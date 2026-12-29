@@ -4,9 +4,9 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 ## Iteration status
 | | |
 |---|---|
-| Current iteration | RSI-007 — B07 spec-to-test traceability: every `specs/RF-*.md` cites a test that exists and `--check` fails when an `implemented` spec cites none (E-007) |
-| Last accepted change | RSI-007 — `scripts/spec_test_trace.py` checks spec-to-test citations and 13 implemented specs gained a `## Tests` section naming their existing test files (PR #50); RSI-006 before it (PR #49) |
-| Next iteration | RSI-008 — B06 CI duration budget (record median job wall time per workflow) or B08 loop iteration efficiency; re-rank first |
+| Current iteration | RSI-008 — B06 CI duration budget: `scripts/ci_duration_report.py` computes the median wall time per workflow+event from an Actions runs snapshot, a committed baseline records it, and `--check` fails on a >20% median regression of an enforced group (E-008) |
+| Last accepted change | RSI-008 — `scripts/ci_duration_report.py` + `docs/rsi/ci_duration_baseline.json` (8 groups, 3 enforced) + 12 unit tests (PR #51, six checks green on `efaa34e`); RSI-007 before it (PR #50) |
+| Next iteration | RSI-009 — B08 loop iteration efficiency (re-rank first); B01 stays blocked |
 | Budget | one unit per run, 100 tool iterations per loop run, one release per run |
 
 ## System snapshot (measured 2026-12-30 at the RSI-007 branch head; `python3 scripts/rsi_metrics.py`)
@@ -18,6 +18,7 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 - Open: 2 issues (#33 P1 pilot track, #24 RF-113 standing worker), 0 PRs
 - Benchmarks: 5 result sets under `benchmarks/results/` (2026-12-19 .. 2026-12-30), none published yet; criterion 3 of `benchmarks/PLAN.md` still unmet
 - Local metrics: `rust_loc 60806`, `test_fns 835` (unchanged by RSI-007: Python and Markdown only)
+- CI duration baseline (RSI-008): `docs/rsi/ci_duration_baseline.json` at `c5c310a`, 8 `<workflow>|<event>` groups, 3 enforced (>= 5 runs): `CI|pull_request` median 212.0 s (n=30), `CI|push` 223.0 s (n=14), `Benchmark tooling|pull_request` 573.5 s (n=12); `CI|pull_request` median 212.0 s at c5c310a; reproduce with `python3 scripts/ci_duration_report.py --input runs.json --check`
 - Spec-to-test traceability (RSI-007): `specs_cited 31` of 32 (`RF-201` is `part implemented` and exempt), `test_citations 98`, `citations_missing 0`, `names_missing 0`; reproduce with `python3 scripts/spec_test_trace.py --check`
 
 ## Recorded maintainer answers

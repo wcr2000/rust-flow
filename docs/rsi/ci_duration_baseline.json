@@ -1,0 +1,65 @@
+{
+  "commit": "c5c310a",
+  "groups": {
+    "Benchmark tooling|pull_request": {
+      "enforced": true,
+      "max_seconds": 622.0,
+      "median_seconds": 573.5,
+      "min_seconds": 490.0,
+      "samples": 12
+    },
+    "Benchmark tooling|workflow_dispatch": {
+      "enforced": false,
+      "max_seconds": 591.0,
+      "median_seconds": 591.0,
+      "min_seconds": 591.0,
+      "samples": 1
+    },
+    "Build binaries|pull_request": {
+      "enforced": false,
+      "max_seconds": 130.0,
+      "median_seconds": 107.0,
+      "min_seconds": 90.0,
+      "samples": 4
+    },
+    "Build binaries|push": {
+      "enforced": false,
+      "max_seconds": 700.0,
+      "median_seconds": 690.5,
+      "min_seconds": 681.0,
+      "samples": 2
+    },
+    "CI|pull_request": {
+      "enforced": true,
+      "max_seconds": 347.0,
+      "median_seconds": 212.0,
+      "min_seconds": 42.0,
+      "samples": 30
+    },
+    "CI|push": {
+      "enforced": true,
+      "max_seconds": 246.0,
+      "median_seconds": 223.0,
+      "min_seconds": 131.0,
+      "samples": 14
+    },
+    "probe|pull_request": {
+      "enforced": false,
+      "max_seconds": 8.0,
+      "median_seconds": 8.0,
+      "min_seconds": 8.0,
+      "samples": 1
+    },
+    "probe|push": {
+      "enforced": false,
+      "max_seconds": 12.0,
+      "median_seconds": 12.0,
+      "min_seconds": 12.0,
+      "samples": 1
+    }
+  },
+  "min_samples": 5,
+  "recorded_at": "2026-12-30",
+  "schema": 1,
+  "threshold": 0.2
+}

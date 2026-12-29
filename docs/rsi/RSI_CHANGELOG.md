@@ -169,3 +169,12 @@ experiments keep their numbers.
 - Decision: accepted (measured gap closed with a check that fails on a missing citation, a test-less cited file or a drifted cited name; no product code touched).
 - Lesson: a spec that names no test cannot be traced; make the citation machine-checkable and let the check list the specs that lack one instead of auditing them by hand.
 - Next: RSI-008 — B06 CI duration budget or B08 loop iteration efficiency (re-rank first).
+
+## RSI-008 — 2026-12-30 — B06 CI duration budget (tooling + docs)
+- Change: `scripts/ci_duration_report.py` (median wall time per `<workflow>|<event>` from an Actions runs snapshot; `--record`, `--check`, `--json`), `benchmarks/tests/test_ci_duration_report.py` (12 tests), `docs/rsi/ci_duration_baseline.json` recorded at `c5c310a` from the 74-run snapshot, `docs/rsi/RSI_EXPERIMENTS.md` E-008 re-rank (`0922374`) before the code, RSI docs updated. No `.rs` file touched.
+- Baseline metric: no recorded `ci_median_seconds`; snapshot at `c5c310a`: `CI|pull_request` 212.0 s (n=30), `CI|push` 223.0 s (n=14), `Benchmark tooling|pull_request` 573.5 s (n=12), `Build binaries|push` 690.5 s (n=2).
+- Candidate metric: baseline JSON 8 groups / 3 enforced; `--check` exit 0 on the recorded snapshot, exit 1 on a +21% fixture (120 s for a 100 s baseline passes); frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`), `benchmarks/tests` 80 tests (3 skipped).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 80 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0; PR #51 CI on `efaa34e`: all six checks `success` (`fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests`, `Airflow 3.1.7 imports the benchmark DAGs`, `single-host smoke (RustFlow, Airflow Local and Celery)`).
+- Decision: accepted (recorded baseline + a check that fails only on a >20% median regression of a group with >= 5 baseline runs).
+- Lesson: a duration budget needs a committed median baseline and an explicit sample floor; record every group, enforce only those with enough runs.
+- Next: RSI-009 — B08 loop iteration efficiency (re-rank first).

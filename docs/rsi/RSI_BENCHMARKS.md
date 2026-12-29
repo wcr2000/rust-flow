@@ -74,6 +74,44 @@ frozen metric is unchanged from the baseline table above (`rust_loc 60667`,
 ## RSI-007 note (2026-12-30)
 `python3 scripts/spec_test_trace.py --check` on the RSI-007 change: no `.rs` file is touched, so `python3 scripts/rsi_metrics.py` prints the same frozen metrics as RSI-006 (`rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 5`). Traceability (not a frozen metric): `specs_cited` 18 -> 31 of 32, `test_citations` 45 -> 98, `citations_missing 0`, `names_missing 0`; `benchmarks/tests` runs 68 tests (3 skipped).
 
+## RSI-008 note (2026-12-30)
+
+New metric `ci_median_seconds` per `<workflow>|<event>` group (RSI_BACKLOG row B06):
+median wall time (`run_started_at` -> `updated_at`) of completed (`success`/`failure`)
+workflow runs in a snapshot of the Actions runs API; cancelled/in-flight runs are ignored.
+Threshold: `--check` fails when an enforced group's median is **>20%** above its baseline;
+a group is enforced only when its baseline was recorded from at least 5 runs.
+
+Baseline `docs/rsi/ci_duration_baseline.json` recorded at `c5c310a` (2026-12-30) from
+the 74-run snapshot:
+
+| Group | Runs | Median (s) | Min (s) | Max (s) | Enforced |
+|---|---|---|---|---|---|
+| `CI\|pull_request` | 30 | 212.0 | 42.0 | 347.0 | yes |
+| `CI\|push` | 14 | 223.0 | 131.0 | 246.0 | yes |
+| `Benchmark tooling\|pull_request` | 12 | 573.5 | 490.0 | 622.0 | yes |
+| `Build binaries\|push` | 2 | 690.5 | 681.0 | 700.0 | no (tag builds) |
+| `Build binaries\|pull_request` | 4 | 107.0 | 90.0 | 130.0 | no |
+| `Benchmark tooling\|workflow_dispatch` | 1 | 591.0 | 591.0 | 591.0 | no |
+| `probe\|pull_request` | 1 | 8.0 | 8.0 | 8.0 | no |
+| `probe\|push` | 1 | 12.0 | 12.0 | 12.0 | no |
+
+Reproduce (the snapshot is API output and is never committed; the token comes from the
+maintainer's env, never from the repo):
+
+```sh
+curl -s -H "Authorization: token $GITHUB_TOKEN" \
+  "https://api.github.com/repos/wcr2000/rust-flow/actions/runs?per_page=100" -o runs.json
+python3 scripts/ci_duration_report.py --input runs.json                    # medians vs baseline
+python3 scripts/ci_duration_report.py --input runs.json --check            # exit 1 on >20% regression
+python3 scripts/ci_duration_report.py --input runs.json --record docs/rsi/ci_duration_baseline.json \
+  --commit <sha> --date <YYYY-MM-DD>                                        # re-record after a deliberate change
+```
+
+Job-level durations are not in the runs API (they need one `/actions/runs/<id>/jobs` call per
+run), so the metric is workflow run wall time; a per-job breakdown can be added later without
+changing this definition.
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts

@@ -120,3 +120,32 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 - Expected result: accepted if the new unit tests pass locally, `python3 scripts/spec_test_trace.py
   --check` passes on the tree, and PR CI is green.
 - Rollback: revert the script, tests and spec citations (no product code touched).
+
+## RSI-008 re-rank (2026-12-30, before any code)
+- **B06** is ranked first for this run: B05, B07, B02, B04, B09, B10 and B03 are done; the only
+  other unblocked candidate is B08 (loop iteration efficiency), which needs per-run iteration
+  counts that no file records. B06's data source exists: the public repo's `GET /actions/runs`
+  returns 74 completed runs and the loop holds a read token at run time (never committed or
+  printed). B01 stays blocked (criterion 3 of `benchmarks/PLAN.md` unmet; the dedicated-host round
+  is a main-session job).
+- Candidate: B06 — `scripts/ci_duration_report.py` computes the median wall time
+  (`run_started_at` -> `updated_at`) per (workflow, event) from an Actions runs API snapshot,
+  records a committed baseline `docs/rsi/ci_duration_baseline.json`, and `--check` exits 1 when an
+  enforced group's median is more than 20% slower than its baseline.
+- Hypothesis: with the baseline recorded at `c5c310a` (CI `pull_request` median 212.0 s over 28
+  successful runs), a snapshot whose CI wall times grow past 254 s fails `--check` and prints the
+  regressed group; groups with fewer than 5 baseline samples are recorded but not enforced;
+  `--check` on the recorded snapshot itself exits 0.
+- Expected result: accepted if the unit tests pass locally, `--check` on the recorded snapshot
+  exits 0 and on a +21% fixture exits 1, and PR CI is green.
+- Rollback: revert the script, tests, baseline JSON and docs (no product code touched).
+
+## RSI-008 — 2026-12-30 — B06 CI duration budget (tooling + docs)
+- Problem: no CI duration baseline existed anywhere in the tree (`ci_median_seconds` had no recorded value), so a workflow creeping slower could not be detected from the repo; the 74-run snapshot at `c5c310a` spans `CI|pull_request` medians across n=30 runs with a 42 s .. 347 s range and nothing recorded it. B06 was ranked first: B08 (loop iteration efficiency) has no per-run iteration data anywhere in the tree, and B01 stays blocked.
+- Change: `scripts/ci_duration_report.py` (stdlib; `--input` one or more Actions runs API pages, `--record`, `--baseline`, `--check`, `--json`), `benchmarks/tests/test_ci_duration_report.py` (12 tests), `docs/rsi/ci_duration_baseline.json` recorded from the 74-run snapshot at `c5c310a` on 2026-12-30, `docs/rsi/RSI_EXPERIMENTS.md` (E-008 re-rank in `0922374` before the code), `RSI_BACKLOG/STATE/BENCHMARKS/MEMORY` updated.
+- Baseline metric: no recorded `ci_median_seconds`; snapshot of 74 completed runs at `c5c310a`: `CI|pull_request` median 212.0 s (n=30), `CI|push` 223.0 s (n=14), `Benchmark tooling|pull_request` 573.5 s (n=12), `Build binaries|push` 690.5 s (n=2, tag builds only); no check could fail.
+- Candidate metric: baseline JSON holds 8 groups, 3 enforced (>= 5 samples: `CI|pull_request`, `CI|push`, `Benchmark tooling|pull_request`); `--check` on the recorded snapshot exits 0, a 121 s median against a 100 s baseline (n=6) exits 1, and 120 s passes (threshold is strictly >20%). Frozen metrics unchanged (no `.rs` file touched: `rust_loc 60806`, `test_fns 835`); `benchmarks/tests` runs 80 tests (3 skipped, +12).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 80 tests ... OK (skipped=3)`; `python3 scripts/ci_duration_report.py --input <74-run page> --check` exit 0; `cargo fmt --all -- --check` exit 0 locally; PR #51 CI on `efaa34e`: all six checks `success` (`fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests`, `Airflow 3.1.7 imports the benchmark DAGs`, `single-host smoke (RustFlow, Airflow Local and Celery)`).
+- Decision: accepted (a committed baseline makes the metric reproducible, and `--check` fails only on a >20% median regression of an enforced group; low-sample workflows such as `Build binaries` are recorded but not enforced).
+- Lesson: a duration budget needs a committed median baseline and an explicit sample floor — a mean over a handful of tag builds or a group with 1-2 runs would fire on normal runner spread; record every group, enforce only those with at least 5 runs.
+- Next: RSI-009 — B08 loop iteration efficiency (re-rank first); B01 stays blocked.
