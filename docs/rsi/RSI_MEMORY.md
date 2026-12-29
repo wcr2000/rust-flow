@@ -47,3 +47,8 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   existing data; it needs a dedicated-host rerun and the maintainer's answer.
   Evidence: `benchmarks/results/README.md`; B01 evaluation in
   `RSI_EXPERIMENTS.md`.
+- **A red `test on PostgreSQL` is not always the `rf104_sensor.rs:547` flake.**
+  Read the job log for the failing test name: on PR #40 (Python-only change)
+  `rf116_secrets.rs:381` failed with `the secret helper could not be started:
+  Text file busy (os error 26)` and the rerun passed — an `ETXTBSY` spawn race,
+  tracked as backlog B09. Evidence: job log of check-run 162257579459.
