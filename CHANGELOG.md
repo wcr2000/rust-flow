@@ -9,6 +9,54 @@ a minor version may change the pipeline format, the API or the store.
 
 ### Added
 
+- Per-pool autoscaling signals (RF-202, ADR-036): `GET /metrics` gains
+  `rustflow_ready_tasks{pool}`, `rustflow_pool_slots{pool}` and
+  `rustflow_unserved_tasks{pool,bundle}` next to the existing series, so an
+  operator or a platform HPA can size one pool; RustFlow starts and stops
+  no workers itself and carries no cluster credentials, and scale-down is
+  safe only through the drain path (the `--parallel`, pool and replica
+  limits are in `docs/operations.md`).
+- Project permissions for workflows and runs (RF-105 part 8, ADR-035): the
+  v1 pipeline schema accepts an optional top-level `project` (1 to 64
+  characters of `A-Za-z0-9_-`, absent means `default`, stored on the
+  workflow version), and a named token may carry an optional `projects`
+  allowlist (`POST /api/v1/tokens` with `{"projects": [...]}`, or `rustflow
+  token create --project NAME` once per name). A token whose allowlist
+  excludes a workflow's project gets `403 forbidden` (`this token's
+  projects do not allow PROJECT`) on the workflow and run routes;
+  `GET /api/v1/workflows` and `GET /api/v1/runs` list only allowed
+  projects, and `POST /api/v1/datasets/events` is refused for a restricted
+  token. Variables, workers, tokens, the audit trail and `/metrics` stay
+  global. Schema migration 24 adds `workflow_version.project` and
+  `api_token.projects`.
+- Token scopes (RF-105 part 7, ADR-034): a named token may carry an optional
+  `scopes` allowlist of API groups (`workflows`, `runs`, `variables`,
+  `datasets`, `workers`, `tokens`, `metrics`) set at creation (`POST
+  /api/v1/tokens` with `{"scopes": [...]}`, or `rustflow token create
+  --scope NAME` once per name); a scoped token may call only those groups
+  and never more than its role allows (`403 forbidden` naming the group
+  otherwise), an unscoped token keeps full role access, and rotation, role
+  change and rename keep the scopes. Schema migration 23 adds
+  `api_token.scopes`.
+- Per-task memory limit for process tasks (RF-113, ADR-033): a process task
+  may set `resources.memory` (the same quantity rules as a container task);
+  the worker enforces it per attempt in its own cgroup v2 on Linux
+  (`memory.max`, swap at 0), an attempt whose limit cannot be set up fails
+  before the process starts instead of running unlimited, and a task over
+  the limit is killed by the kernel (failed, exit code 137) without
+  touching the other tasks on the host.
+- Pipeline hooks (RF-112 part 2, ADR-032): a pipeline's top-level
+  `on_success`, `on_failure` and `on_finish` each name one hook `command`
+  (with the optional `timeout_seconds`, `max_attempts`,
+  `retry_delay_seconds`, `idempotent` and `env` settings) that runs after
+  the run's outcome is final: `on_success` on a `succeeded` run,
+  `on_failure` on a `failed` run, `on_finish` on either, none on a
+  `canceled` run. Placeholders in a hook are `${params.NAME}` and
+  `${run.FIELD}` only. A fired hook is recorded like a task under the
+  reserved ID `@on_success`, `@on_failure` or `@on_finish` (excluded from
+  the run outcome and `max_active_runs`), gets the run summary as a JSON
+  file at `RUSTFLOW_RUN_SUMMARY`, and never fails or retries the run. No
+  schema migration.
 - In-place rename for named API tokens (RF-105 part 6, ADR-031):
   `PATCH /api/v1/tokens/<name>` with `{"name":"NEW"}` or
   `rustflow token rename NAME NEW_NAME` changes a token's name while its
