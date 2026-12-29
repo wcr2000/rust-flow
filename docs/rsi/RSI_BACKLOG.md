@@ -2,6 +2,9 @@
 Ranked improvement opportunities. Re-rank on every iteration; each item names
 the metric it would move (see `RSI_BENCHMARKS.md`) and one line of evidence.
 Scores: impact / feasibility / cost (higher is cheaper) / risk (higher is safer), 1-5 each.
+Ranking note (RSI-006): re-ranked before coding — **B05** first (test-only guard for a
+failure mode the PostgreSQL job already pays for one column at a time); B06/B07 after it,
+B01 stays blocked. Re-rank again at the start of RSI-007.
 Ranking note (RSI-003): re-ranked before coding — **B02** first (the only unblocked candidate with an
 observed CI failure: `next poke started 869 ms after the last ended` at `rf104_sensor.rs:547`); B01
 stays blocked; **B04** (release bump script) is next. Re-rank again at the start of RSI-004.
@@ -23,7 +26,7 @@ RSI-005.
 | B02 | Remove the wall-clock flake in `crates/rustflow-scheduler/tests/rf104_sensor.rs:547` (`gap >= 900 ms` sleep check) — drive it from the injected clock | CI failure rate (flaky reruns per 20 runs) | test comment in the file; repeated unexplained PostgreSQL job failures | 4 | 4 | 3 | 4 | done — RSI-003, accepted (E-003): the gap check uses the scheduler's own bound `min(prev ended + interval, first start + timeout)`; the deadline-capped poke legitimately waits less than the interval |
 | B03 | Derive `RSI_BENCHMARKS.md` numbers automatically (`scripts/rsi_metrics.py` printing a stable block) so Evaluate is one command and cannot drift | manual steps per Evaluate: 12 → 1 | every run re-derives the same numbers by hand | 3 | 5 | 4 | 4 | done — RSI-001, accepted (E-001) |
 | B04 | Release bump automation: one script for the 5-file version bump + lock refresh + notes copy instead of a hand checklist | release prep steps per release; human error in bump PR | "Automatic releases" procedure, 5 files touched each time | 3 | 4 | 3 | 4 | done — RSI-004, accepted (E-004): `scripts/release_bump.py` bumps the 8 release files in one command and `--check` re-asserts the RF-160 invariants + provenance gate; 16 tests |
-| B05 | Guard test that SQLite and PostgreSQL migrations stay in parity (drive both migration lists and compare schema objects) | guard tests; migration regressions caught before CI | `references/schema-change-checklist.md` pitfall: parity is caught by CI one file at a time | 4 | 3 | 2 | 3 | proposed |
+| B05 | Guard test that SQLite and PostgreSQL migrations stay in parity (drive both migration lists and compare schema objects) | guard tests; migration regressions caught before CI | `references/schema-change-checklist.md` pitfall: parity is caught by CI one file at a time | 4 | 3 | 2 | 3 | in progress — RSI-006 (E-006) |
 | B06 | CI duration budget: record median job wall time per workflow and fail the report when it regresses > 20% | `ci_median_seconds` per workflow | run history; no current baseline is recorded | 3 | 4 | 3 | 4 | proposed |
 | B07 | Test-to-spec traceability check: every `specs/RF-*.md` cites at least one existing test name that exists verbatim under `crates/*/tests/` | spec files with a verified test citation / 33 | provenance audit found cited test names drifting | 3 | 4 | 4 | 4 | proposed |
 | B08 | Loop token/iteration efficiency: report iteration count per run and cut it (runs repeatedly hit the 100 cap) | median tool iterations per merged unit | loop reports; prompt's own cap note | 3 | 3 | 2 | 4 | proposed |
