@@ -4,21 +4,23 @@ Last updated: 2026-12-29 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 ## Iteration status
 | | |
 |---|---|
-| Current iteration | RSI-000 — protocol adopted, baseline recorded, no improvement claimed yet |
-| Last accepted change | — (RSI-000 is the adoption itself) |
-| Next iteration | RSI-001 — take the top-ranked item from `RSI_BACKLOG.md` |
+| Current iteration | RSI-001 — B03 `scripts/rsi_metrics.py` (accepted, E-001); B01 evaluated and left blocked |
+| Last accepted change | RSI-001 — one command reproduces every repository-side metric (Evaluate: 12 commands → 1) |
+| Next iteration | RSI-002 — B02: remove the `rf104_sensor.rs:547` wall-clock flake by driving the gap from the injected clock |
 | Budget | one unit per run, 100 tool iterations per loop run, one release per run |
 
-## System snapshot (commit `ff1a820`, 2026-12-29)
+## System snapshot (measured at `4491e00`, 2026-12-29; RSI-001 adds `scripts/rsi_metrics.py`, which reproduces these numbers)
+- Evaluate command: `python3 scripts/rsi_metrics.py` (add `--json` for a dict, `--out FILE` to save)
 - Release: `v0.1.0`, published, 9 assets
 - Specs: 32 files — 31 implemented, 1 part implemented (`RF-201`), 0 unchecked acceptance boxes
-- ADRs: 39 files (38 before this iteration), highest `ADR-040` (this iteration)
+- ADRs: 39 files, highest `ADR-040`
 - Provenance: 33 records, 0 pending
 - Open: 2 issues (#33 P1 pilot track, #24 RF-113 standing worker), 0 PRs
 - Benchmarks: 4 result sets under `benchmarks/results/` (2026-12-19 .. 2026-12-21), none published yet
 
 ## Open questions for the maintainer
-- Whether kind-profile benchmark numbers (issue #24) get published under `BENCHMARK_PROTOCOL.md`; the loop only measures until then.
+- Whether kind-profile benchmark numbers (issue #24) get published under `BENCHMARK_PROTOCOL.md`; the loop only measures until then. B01 is blocked until this is answered and criterion 3 of `benchmarks/PLAN.md` is met by a dedicated-host round.
+- CI metrics (`open_issues`, `open_prs`, `releases_published`) are still API-only; the script does not fetch them (no token in the repo).
 
 ## Where things live
 - Baseline metrics and how to reproduce them: `RSI_BENCHMARKS.md`
