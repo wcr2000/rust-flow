@@ -66,6 +66,11 @@ Every other frozen metric is unchanged from the baseline table above.
 
 Every other frozen metric is unchanged from the baseline table above.
 
+## RSI-004 note (2026-12-29)
+`python3 scripts/rsi_metrics.py` on the RSI-004 change (Python-only tooling): every
+frozen metric is unchanged from the baseline table above (`rust_loc 60667`,
+`test_fns 832`); `benchmarks/tests` runs 63 tests (3 skipped).
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts

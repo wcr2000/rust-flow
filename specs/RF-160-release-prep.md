@@ -34,6 +34,17 @@ binaries, notices and an SBOM built by CI from the tagged commit.
   crate has no license expression or no license file, so a release cannot
   go out without its notices (`docs/sop/LICENSE_POLICY.md`).
 
+- `scripts/release_bump.py`: prepares a version bump in one command —
+  workspace version in `Cargo.toml`, the workspace members in `Cargo.lock`,
+  both Kubernetes `newTag` lines, the dated `CHANGELOG.md` section, the
+  `docs/releases/vX.Y.Z.md` notes skeleton with versioned install commands,
+  the `README.md` status line, and on a minor bump a `SECURITY.md`
+  supported-versions row. Human-written prose stays as `TODO(release-bump)`
+  markers; `--check` re-asserts the invariants tested in
+  `crates/rustflow-cli/tests/rf160_release.rs` plus the provenance gate
+  (`docs/sop/LICENSE_POLICY.md` rule 6) and fails while a marker or a pending
+  record remains. Unit tests: `benchmarks/tests/test_release_bump.py`.
+
 ## Publishing (manual, by a maintainer)
 
 1. Run the workflow by hand on `main` once, so the macOS job has run, and

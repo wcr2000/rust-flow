@@ -67,3 +67,10 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   the attempt `started_at`/`ended_at` the scheduler wrote (`started_at >= due`) and add a
   pure test for the capped sample plus a tight-loop rejection. Evidence: RSI-003,
   `next_poke_due`/`assert_no_tight_loop` in `crates/rustflow-scheduler/tests/rf104_sensor.rs`.
+- **Release prep is one script plus filled markers, not a hand checklist.**
+  `scripts/release_bump.py VERSION --kind minor|patch` rewrites `Cargo.toml`,
+  `Cargo.lock` (workspace members only), both Kubernetes `newTag` lines,
+  `CHANGELOG.md`, the notes skeleton, `README.md` and (minor) `SECURITY.md`;
+  the prose stays as `TODO(release-bump)` and `--check` fails while a marker or a
+  `status: pending` provenance record remains. Evidence: RSI-004, PR #44,
+  `python3 scripts/release_bump.py 0.1.1 --check` → `10/10 checks passed`.
