@@ -10,8 +10,8 @@ RustFlow is one binary. With the Rust toolchain installed (the version is
 pinned in `rust-toolchain.toml`; `rustup` picks it up):
 
 ```sh
-git clone https://github.com/ferrunox/rustflow.git
-cd rustflow
+git clone https://github.com/wcr2000/rust-flow.git
+cd rust-flow
 cargo build --release --locked
 cp target/release/rustflow ~/.local/bin/    # or anywhere on PATH
 rustflow --version
