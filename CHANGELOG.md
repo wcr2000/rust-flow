@@ -172,7 +172,7 @@ a minor version may change the pipeline format, the API or the store.
   datagrams without affecting the command. No schema change and no new
   dependency.
 
-## [0.1.0] - 2026-12-20
+## [0.1.0] - 2026-12-29
 
 First pilot release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 

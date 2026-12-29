@@ -32,8 +32,12 @@ obligations:
   license_copy: not_applicable
   change_notices: not_applicable
   attribution: not_applicable
-  patent_trademark_review: pending
+  patent_trademark_review: reviewed
 review:
-  status: pending
-  reviewer: null
-  evidence: []
+  status: signed_off
+  reviewer: wcr2000 (maintainer)
+  evidence:
+    - "Release review 2026-12-29 (LICENSE_POLICY.md rule 6): maintainer wcr2000 approved publishing 0.1.0"
+    - "Method: independent_behavior; original Rust implementation; no upstream source, tests or long text copied; derived_code none"
+    - "Apache-2.0 LICENSE/NOTICE, THIRD-PARTY-NOTICES.txt and CycloneDX SBOM ship in the release archives"
+    - "Name check 2026-12-29: crates.io rustflow is an unrelated 2020 crate; same-name GitHub repos exist; no formal trademark registry search - name stays provisional"
