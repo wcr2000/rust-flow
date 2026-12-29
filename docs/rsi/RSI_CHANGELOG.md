@@ -83,7 +83,9 @@ experiments keep their numbers.
 - Candidate metric: the derived bound accepts the observed 869 ms sample and rejects a tight
   loop; `rust_loc 60667` (+84), `test_fns 832` (+2), all other frozen metrics unchanged.
 - Gates: `cargo fmt --all -- --check` exit 0 locally; CI on PR #43 head `1e4f148`:
-  `fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny` all `success`.
+  `fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny` all `success`. The docs commit
+  `e88e663` then hit an unrelated new flake in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99`
+  (`took 4.07378683s` against a 4 s bound) on `fmt, clippy, test`; recorded as backlog B10.
 - Decision: accepted (named defect removed; the checker still enforces a full wait to the
   interval or the deadline).
 - Lesson: assert a scheduler timing contract on the stored `now` values the scheduler
