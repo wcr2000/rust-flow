@@ -214,6 +214,14 @@ the other views:
   updated since its last run;
 - a **Refresh** button reloads the page; nothing polls.
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf121_schema.rs`
+- `crates/rustflow-scheduler/tests/rf121_datasets.rs`
+- `crates/rustflow-storage/tests/rf121_dataset_events.rs`
+- `crates/rustflow-api/tests/rf121_api.rs`
+- `crates/rustflow-cli/tests/rf121_cli.rs`
+
 ## Not in this change
 - No event payload: a dataset event is a name and a time only.
 - No event list on `GET /api/v1/runs`: only the run detail and the export

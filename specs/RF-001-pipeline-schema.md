@@ -83,6 +83,11 @@ Each diagnostic has a stable kind code, a path (for example
 problems. A `syntax` diagnostic has an empty path and a message that starts
 with the line and column.
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf001_schema.rs`
+- `crates/rustflow-dag/tests/rf001_yaml.rs`
+
 ## Acceptance (from the PRD)
 
 - A valid fixture is decoded (`specs/fixtures/rf001/daily_etl.yaml`).

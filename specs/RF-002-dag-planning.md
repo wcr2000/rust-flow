@@ -27,6 +27,10 @@ an `ExecutionPlan`, or diagnostics.
   and whose dependencies have **all** succeeded (all-success rule). A
   downstream task waits for every prerequisite.
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf002_plan.rs`
+
 ## Acceptance (from the PRD)
 
 - Deterministic topological plan.

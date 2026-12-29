@@ -95,6 +95,11 @@ attempt that is no longer current returns `Stale` and changes nothing. If the
 snapshot cannot be read, the result is still recorded, with the stored
 `max_attempts`, the default delay and `idempotent: false`.
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf005_schema.rs`
+- `crates/rustflow-scheduler/tests/rf005_retry.rs`
+
 ## Acceptance (from the PRD and issue #5)
 
 - Bounded attempts with backoff.

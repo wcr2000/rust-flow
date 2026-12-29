@@ -11,6 +11,15 @@ Design record: `docs/adr/ADR-005-log-retention-and-redaction.md`.
 Builds on: RF-001 (pipelines and `from_env` variables), RF-004 (output
 capture), RF-007 (stored logs, CLI, HTTP API).
 
+## Tests
+
+- `crates/rustflow-api/tests/rf008_api.rs`
+- `crates/rustflow-cli/tests/rf008_args.rs`
+- `crates/rustflow-cli/tests/rf008_cli.rs`
+- `crates/rustflow-observability/tests/rf008_redaction.rs`
+- `crates/rustflow-scheduler/tests/rf008_runner_redaction.rs`
+- `crates/rustflow-storage/tests/rf008_retention.rs`
+
 ## Acceptance (from issue #8)
 
 - Original UI (no Airflow branding or layout) shows the workflow (DAG)

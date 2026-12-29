@@ -149,6 +149,13 @@ or `paused`), created and updated times. Checks keep the missed batch wholly
 present or wholly absent with first ≤ last, and a foreign key on
 (workflow, version) keeps the version within the schedule's workflow.
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf006_cron.rs`
+- `crates/rustflow-scheduler/tests/rf006_schedule.rs`
+- `crates/rustflow-scheduler/tests/rf006_tz.rs`
+- `crates/rustflow-storage/tests/rf006_schedule_store.rs`
+
 ## Acceptance (from the PRD and issue #6)
 
 - UTC default; explicit IANA timezone.

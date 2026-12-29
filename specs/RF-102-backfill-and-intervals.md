@@ -224,6 +224,16 @@ backfill (PostgreSQL schema is the same).
 - Backfill beyond `max_runs` → `truncated` count, later request continues;
   dry run → nothing written.
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf102_schema.rs`
+- `crates/rustflow-scheduler/tests/rf102_backfill.rs`
+- `crates/rustflow-scheduler/tests/rf102_intervals.rs`
+- `crates/rustflow-storage/tests/rf102_backfill_store.rs`
+- `crates/rustflow-storage/tests/rf102_schedule_store.rs`
+- `crates/rustflow-api/tests/rf102_backfill_api.rs`
+- `crates/rustflow-cli/tests/rf102_backfill_cli.rs`
+
 ## Acceptance (issue #36)
 
 - [x] `start_date` as the earliest interval start, with date-only timezone
