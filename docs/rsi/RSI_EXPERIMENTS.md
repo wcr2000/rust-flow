@@ -120,3 +120,22 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 - Expected result: accepted if the new unit tests pass locally, `python3 scripts/spec_test_trace.py
   --check` passes on the tree, and PR CI is green.
 - Rollback: revert the script, tests and spec citations (no product code touched).
+
+## RSI-008 re-rank (2026-12-30, before any code)
+- **B06** is ranked first for this run: B05, B07, B02, B04, B09, B10 and B03 are done; the only
+  other unblocked candidate is B08 (loop iteration efficiency), which needs per-run iteration
+  counts that no file records. B06's data source exists: the public repo's `GET /actions/runs`
+  returns 74 completed runs and the loop holds a read token at run time (never committed or
+  printed). B01 stays blocked (criterion 3 of `benchmarks/PLAN.md` unmet; the dedicated-host round
+  is a main-session job).
+- Candidate: B06 — `scripts/ci_duration_report.py` computes the median wall time
+  (`run_started_at` -> `updated_at`) per (workflow, event) from an Actions runs API snapshot,
+  records a committed baseline `docs/rsi/ci_duration_baseline.json`, and `--check` exits 1 when an
+  enforced group's median is more than 20% slower than its baseline.
+- Hypothesis: with the baseline recorded at `c5c310a` (CI `pull_request` median 212.0 s over 28
+  successful runs), a snapshot whose CI wall times grow past 254 s fails `--check` and prints the
+  regressed group; groups with fewer than 5 baseline samples are recorded but not enforced;
+  `--check` on the recorded snapshot itself exits 0.
+- Expected result: accepted if the unit tests pass locally, `--check` on the recorded snapshot
+  exits 0 and on a +21% fixture exits 1, and PR CI is green.
+- Rollback: revert the script, tests, baseline JSON and docs (no product code touched).
