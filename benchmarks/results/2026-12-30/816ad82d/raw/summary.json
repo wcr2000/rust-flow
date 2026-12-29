@@ -1,0 +1,198 @@
+{
+  "window": {
+    "engine": "airflow",
+    "workload": "w5_cron_fleet",
+    "pipelines": [
+      "w5_m01",
+      "w5_m02",
+      "w5_m03",
+      "w5_m04",
+      "w5_m05",
+      "w5_m06",
+      "w5_m07",
+      "w5_m08",
+      "w5_m09",
+      "w5_m10",
+      "w5_f01",
+      "w5_f02",
+      "w5_f03",
+      "w5_f04",
+      "w5_f05",
+      "w5_f06",
+      "w5_f07",
+      "w5_f08",
+      "w5_f09",
+      "w5_f10"
+    ],
+    "kind": "cron",
+    "repeat": 0,
+    "start_ms": 1798560810000,
+    "minutes": 2.0,
+    "end_ms": 1798560930272,
+    "drain": {
+      "drained": false,
+      "waited_ms": 900405,
+      "still_pending": 49
+    }
+  },
+  "runs_triggered": 0,
+  "runs_seen": 50,
+  "pre_window_runs": 20,
+  "run_states": {
+    "success": 1,
+    "running": 49
+  },
+  "attempts": 150,
+  "effects": 66,
+  "metrics_ms": {
+    "first_task_ms": {
+      "n": 23,
+      "p50": 72054,
+      "p95": 88832,
+      "p99": 90390,
+      "min": 47876,
+      "max": 90390
+    },
+    "first_user_ms": {
+      "n": 23,
+      "p50": 74198.86352539062,
+      "p95": 89790.59765625,
+      "p99": 91127.0556640625,
+      "min": 49475.806640625,
+      "max": 91127.0556640625
+    },
+    "dispatch_ms": {
+      "n": 25,
+      "p50": 68310,
+      "p95": 86043,
+      "p99": 87515,
+      "min": 44763,
+      "max": 87515
+    },
+    "handoff_ms": {
+      "n": 2,
+      "p50": 69243,
+      "p95": 75863,
+      "p99": 75863,
+      "min": 69243,
+      "max": 75863
+    },
+    "handoff_user_ms": {
+      "n": 2,
+      "p50": 73405.10791015625,
+      "p95": 78971.52807617188,
+      "p99": 78971.52807617188,
+      "min": 73405.10791015625,
+      "max": 78971.52807617188
+    },
+    "overhead_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "retry_gap_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    },
+    "timeout_ms": {
+      "n": 0,
+      "p50": null,
+      "p95": null,
+      "p99": null,
+      "min": null,
+      "max": null
+    }
+  },
+  "correctness": {
+    "pass": false,
+    "bad_hash": 0,
+    "successful_attempts_without_effect": 0,
+    "duplicate_effects": 0,
+    "runs_not_finished": 0,
+    "runs_missing_in_engine": 0,
+    "failed_attempts": 0,
+    "tasks_not_started": 84,
+    "failures_expected_by_design": false
+  },
+  "resources": {
+    "components": {
+      "api-server": {
+        "samples": 73,
+        "mem_mib": {
+          "n": 73,
+          "p50": 353.0,
+          "p95": 360.0,
+          "p99": 362.0,
+          "min": 295.0,
+          "max": 362.0
+        },
+        "cpu_seconds": 137.759
+      },
+      "dag-processor": {
+        "samples": 73,
+        "mem_mib": {
+          "n": 73,
+          "p50": 343.0,
+          "p95": 380.0,
+          "p99": 553.0,
+          "min": 339.0,
+          "max": 553.0
+        },
+        "cpu_seconds": 164.863
+      },
+      "postgresql": {
+        "samples": 73,
+        "mem_mib": {
+          "n": 73,
+          "p50": 67.0,
+          "p95": 68.0,
+          "p99": 69.0,
+          "min": 48.0,
+          "max": 69.0
+        },
+        "cpu_seconds": 58.92
+      },
+      "scheduler": {
+        "samples": 73,
+        "mem_mib": {
+          "n": 73,
+          "p50": 492.0,
+          "p95": 584.0,
+          "p99": 702.0,
+          "min": 377.0,
+          "max": 702.0
+        },
+        "cpu_seconds": 141.835
+      },
+      "task-pods": {
+        "samples": 12,
+        "mem_mib": {
+          "n": 12,
+          "p50": 2525.0,
+          "p95": 3305.0,
+          "p99": 3305.0,
+          "min": 916.0,
+          "max": 3305.0
+        },
+        "cpu_seconds": 1764.239
+      }
+    },
+    "total_mem_mib": {
+      "n": 73,
+      "p50": 1260.0,
+      "p95": 4085.0,
+      "p99": 4535.0,
+      "min": 1059.0,
+      "max": 4535.0
+    },
+    "total_peak_mib": 4535.0,
+    "total_cpu_seconds": 2267.616
+  }
+}
