@@ -396,6 +396,32 @@ fn command_provider_failures_are_bounded_and_never_echo_output() {
 }
 
 #[test]
+fn a_secret_helper_open_for_writing_is_retried_until_it_starts() {
+    let d = TempDir::new("rf116-busy");
+    let helper = d.script("h-busy.sh", "echo busy-secret-value");
+    // A helper that a process still has open for writing cannot be executed
+    // (ETXTBSY, "Text file busy"): the provider waits for the writer to close
+    // it instead of failing the attempt (RSI-002, backlog B09).
+    let held = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&helper)
+        .expect("hold the helper open for writing");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(80));
+        drop(held);
+    });
+    let value = SecretConfig {
+        command: Some(helper),
+        command_timeout: Duration::from_secs(10),
+        ..SecretConfig::default()
+    }
+    .resolve(&reference("command", "api/token", None), lookup)
+    .expect("the helper starts once the writer closes it");
+    release.join().expect("the writer thread");
+    assert_eq!(value.value, "busy-secret-value");
+}
+
+#[test]
 fn a_secret_reference_failure_fails_the_attempt_before_start_and_retries() {
     let pipeline = "version: 1\nname: badenv\ntasks:\n  t:\n    command: [sh, -c, 'echo started']\n    env:\n      DB_PASSWORD: {secret: \"vault:db/password\"}\n    max_attempts: 2\n    retry_delay_seconds: 0\n    idempotent: true\n";
     let mut store = Store::open_for_tests().unwrap();

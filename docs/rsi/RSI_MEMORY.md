@@ -47,6 +47,14 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   existing data; it needs a dedicated-host rerun and the maintainer's answer.
   Evidence: `benchmarks/results/README.md`; B01 evaluation in
   `RSI_EXPERIMENTS.md`.
+- **A freshly written executable can fail `exec` with `ETXTBSY` while any process holds
+  it open for writing.** The `command` secret helper is spawned right after a script is
+  written while sibling tests fork children that inherit the write fd, so `Command::new`
+  can return `Text file busy (os error 26)` and fail the attempt before start. Retry
+  `ErrorKind::ExecutableFileBusy` for a bounded time (25 × 10 ms) instead. Evidence:
+  RSI-002, `spawn_helper` in `crates/rustflow-scheduler/src/secrets.rs`, regression test
+  `a_secret_helper_open_for_writing_is_retried_until_it_starts`, 2 CI failures on
+  2026-12-29 (PR #40 and `main`).
 - **A red `test on PostgreSQL` is not always the `rf104_sensor.rs:547` flake.**
   Read the job log for the failing test name: on PR #40 (Python-only change)
   `rf116_secrets.rs:381` failed with `the secret helper could not be started:

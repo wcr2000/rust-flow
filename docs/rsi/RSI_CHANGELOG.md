@@ -32,3 +32,34 @@ experiments keep their numbers.
   is a prefix match (`RF-201` carries a trailing description), and `ls`-based recipes see untracked
   files while `git ls-files` ones do not.
 - Next: RSI-002 — B02 flake removal in `crates/rustflow-scheduler/tests/rf104_sensor.rs:547`.
+
+## RSI-002 — 2026-12-29 — B09 `ETXTBSY` retry for the `command` secret helper (scheduler fix + test)
+- Problem: `test on PostgreSQL` failed twice in ~20 CI runs on 2026-12-29 at
+  `crates/rustflow-scheduler/tests/rf116_secrets.rs:381` with
+  `the secret helper could not be started: Text file busy (os error 26)` — once on the
+  Python-only PR #40 and once on `main` after merge; both reruns passed. A helper script
+  that another thread just wrote (or a helper file being replaced) is open for writing
+  while `resolve_command` spawns it, so `exec` returns `ETXTBSY` and the attempt fails
+  before start. Re-ranked before coding: placed **B09** ahead of the RSI-001 nominee B02
+  (test-only wall-clock check; needs a slow host to observe).
+- Change: `crates/rustflow-scheduler/src/secrets.rs` — new `spawn_helper` retries the
+  spawn while it fails with `ErrorKind::ExecutableFileBusy` (25 attempts, 10 ms apart,
+  ~240 ms worst case) and returns any other error at once; `resolve_command` uses it.
+  `crates/rustflow-scheduler/tests/rf116_secrets.rs` — regression test
+  `a_secret_helper_open_for_writing_is_retried_until_it_starts` (holds the helper open for
+  writing for 80 ms, expects the resolved value). `specs/RF-116-secrets-and-variables.md`
+  documents the retry. `RSI_STATE/BACKLOG/EXPERIMENTS/BENCHMARKS/MEMORY` updated.
+- Baseline metric: `ETXTBSY` failures 2 in ~20 CI runs on 2026-12-29 (no rerun-free 20-run
+  sample exists); frozen metrics at `1ccb754`: `rust_loc 60528`, `test_fns 829`.
+- Candidate metric: the regression test is red before the fix (spawn returns `ETXTBSY`)
+  and green after; `rust_loc 60583`, `test_fns 830`, all other frozen metrics unchanged.
+- Gates: `cargo fmt --all -- --check` exit 0 locally (scheduler cannot be compiled on
+  Windows: Unix-only dependencies); CI on PR #41 head `28a61c7`: `fmt, clippy, test`,
+  `test on PostgreSQL` and `cargo-deny` all `success`.
+- Decision: accepted (named defect removed with a regression test that fails before the
+  change; bounded retry, no other behavior touched).
+- Lesson: a script or helper file written by one thread and `exec`d by another can fail
+  with `ETXTBSY` while any process (including a forked sibling that has not exec'd yet)
+  holds a write fd; retry `ExecutableFileBusy` for a bounded time instead of failing the
+  attempt.
+- Next: RSI-003 — B02 wall-clock flake in `crates/rustflow-scheduler/tests/rf104_sensor.rs:547`.

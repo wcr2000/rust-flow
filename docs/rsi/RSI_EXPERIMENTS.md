@@ -7,6 +7,7 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 |---|---|---|---|---|---|---|---|
 | E-000 | RSI-000 | Adopt RSI protocol and record the baseline | n/a — initialization; no system change claimed | baseline recorded below in `RSI_BENCHMARKS.md` | unchanged | accepted (process only) | `docs/adr/ADR-040-recursive-self-improvement-loop.md` |
 | E-001 | RSI-001 | B03 — `scripts/rsi_metrics.py` prints every repository-side RSI metric in one command (taken after B01 was found blocked, see below) | one command reproduces the `RSI_BENCHMARKS.md` baseline table exactly at the bound commit, so Evaluate is one step and cannot drift; all frozen metrics unchanged | 12 hand-run commands per Evaluate (11 metric commands + `git rev-parse --short HEAD`) | 1 command `python3 scripts/rsi_metrics.py`; 12 new unit tests | accepted | output at `4491e00`: `rust_loc 60528`, `test_fns 829`, `test_files 104`, `crates 10`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 39`, `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 4` — identical to the hand-run baseline; `python3 -m unittest discover -s benchmarks/tests -p test_rsi_metrics.py` → `Ran 12 tests ... OK`; `bench.yml` runs that file on the PR (`benchmarks/**` path filter) |
+| E-002 | RSI-002 | B09 — the `command` secret provider retries a helper spawn that fails with `ETXTBSY` (`Text file busy`, os error 26) for a bounded time instead of failing the attempt | a helper that stays open for writing for a short time starts once the file is released: the new regression test `a_secret_helper_open_for_writing_is_retried_until_it_starts` fails before the change (`the secret helper could not be started: Text file busy`) and passes after; all frozen metrics unchanged apart from `rust_loc`/`test_fns` growing by the fix and its test | `rf116_secrets.rs:381` failed twice in ~20 CI runs on 2026-12-29 with `Text file busy (os error 26)` (PR #40 `test on PostgreSQL`, and `main` after merge; both reruns passed) | spawn retried up to 25 times / 10 ms step on `ErrorKind::ExecutableFileBusy`, then the original error; 1 new regression test | accepted | PR #41: `fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny` all `success` on 28a61c7; `cargo fmt --all -- --check` exit 0 locally; `python3 scripts/rsi_metrics.py`: `rust_loc 60583` (+55), `test_fns 830` (+1), all other frozen metrics unchanged; spec `RF-116-secrets-and-variables.md` documents the retry |
 
 ## B01 evaluation (2026-12-29, RSI-001)
 - B01 ("publication-ready benchmark summary") was evaluated first and **left blocked, not
@@ -17,11 +18,17 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   node's Docker Desktop out, see ADR-039) plus the maintainer's answer to the open question in
   `RSI_STATE.md` — neither fits a loop run. Backlog row B01 is now `blocked`.
 
-## Next experiment (to be filled by RSI-002 before any code)
-- Candidate: B02 — remove the wall-clock flake in `crates/rustflow-scheduler/tests/rf104_sensor.rs:547`
-  (`gap >= 900 ms` sleep check) by driving the poke gap from the injected clock
-- Hypothesis: the test passes/fails deterministically against the injected clock instead of
-  host timing, so the `test on PostgreSQL` job stops failing at that line (flaky reruns per 20
-  runs, currently intermittent)
-- Expected result: accepted if a regression test fails before the change and the PR CI is green
-- Rollback: revert the test commit
+## RSI-002 re-rank (2026-12-29, before any code)
+- **B09** is ranked first for this run: it hit twice in ~20 CI runs on 2026-12-29
+  (`test on PostgreSQL` on PR #40 and on `main` after merge), sits in the production
+  `command` secret-provider spawn path (a transient `ETXTBSY` fails the attempt before
+  start), and has a deterministic regression test (hold the helper open for writing).
+- **B02** (the RSI-001 nominee) stays second: it is a test-only wall-clock assertion in
+  `rf104_sensor.rs:547`; its defect needs a slow CI host to observe.
+- Candidate: B09 — `crates/rustflow-scheduler/src/secrets.rs` `resolve_command` retries
+  `ETXTBSY` spawn failures for a bounded time
+- Hypothesis: a helper that is open for writing for ≤ 250 ms starts once the file is
+  released, so the intermittent `rf116_secrets.rs` failures stop and a regression test
+  fails before the change and passes after
+- Expected result: accepted if the regression test is red before, green after, and the PR CI is green
+- Rollback: revert the fix + test commit
