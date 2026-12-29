@@ -133,3 +133,29 @@ experiments keep their numbers.
 - Lesson: a wall-clock bound around a spawned binary measures the CI host's start time; assert the evidence
   the behaviour leaves (a trap marker) and keep the clock only as a hang guard.
 - Next: RSI-006 — B05 migration-parity guard (SQLite vs PostgreSQL migration lists).
+
+## RSI-006 — 2026-12-30 — B05 SQLite/PostgreSQL migration parity guard (test)
+- Problem: the PostgreSQL migration list had only `postgres_migrations_reach_the_latest_version`, which checks
+  ascending versions and `last == LATEST_SCHEMA_VERSION`; a deleted intermediate entry (e.g. 23, which adds
+  `api_token.scopes`) stayed green there and only surfaced later as `column "scopes" of relation "api_token"
+  does not exist` in the `test on PostgreSQL` job. Nothing compared the two schemas object by object.
+- Change: `crates/rustflow-storage/src/pg_schema.rs` gains `missing_postgres_versions` (a pure helper with two
+  cases), `postgres_migrations_mirror_every_sqlite_version_after_the_baseline`, and
+  `postgres_and_sqlite_schemas_hold_the_same_tables_and_columns`, which builds a fresh in-memory SQLite store
+  and — only when `RUSTFLOW_TEST_POSTGRES_URL` is set — a fresh PostgreSQL schema, then compares
+  `sqlite_master` + `PRAGMA table_info` against `information_schema.columns` with the documented `run.rowid`
+  removed and asserted present. `docs/rsi/RSI_EXPERIMENTS.md`: E-006 row + RSI-006 re-rank written before the
+  code (`720c0d5`); `RSI_BACKLOG/STATE/MEMORY` updated; frozen metrics unchanged apart from
+  `rust_loc`/`test_fns`.
+- Baseline metric: `rust_loc 60683`, `test_fns 832`, `postgres_migrations_reach_the_latest_version` the only
+  PostgreSQL-schema test; no schema-object comparison existed.
+- Candidate metric: `rust_loc 60806` (+123), `test_fns 835` (+3 tests); PostgreSQL job log shows
+  `pg_schema::tests::postgres_and_sqlite_schemas_hold_the_same_tables_and_columns ... ok`.
+- Gates: `cargo fmt --all -- --check` exit 0 locally; first CI round failed to compile (E0282 type annotation,
+  both Rust jobs), fixed in `e3d9819`; PR #49 CI on `e3d9819`: `fmt, clippy, test`, `test on PostgreSQL`,
+  `cargo-deny`, `tooling unit tests` and `Airflow 3.1.7 imports the benchmark DAGs` `success`.
+- Decision: accepted (named gap closed with a guard that fails on a removed intermediate PostgreSQL entry and
+  on any table/column drift between the engines; no product code touched).
+- Lesson: a version-list guard must compare every version after the baseline and, where a server exists,
+  compare the migrated schemas themselves — the last-version assertion alone cannot see a deleted middle entry.
+- Next: RSI-007 — B06 CI duration budget or B07 spec-to-test traceability (re-rank first).
