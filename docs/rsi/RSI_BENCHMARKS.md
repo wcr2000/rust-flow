@@ -71,6 +71,9 @@ Every other frozen metric is unchanged from the baseline table above.
 frozen metric is unchanged from the baseline table above (`rust_loc 60667`,
 `test_fns 832`); `benchmarks/tests` runs 63 tests (3 skipped).
 
+## RSI-007 note (2026-12-30)
+`python3 scripts/spec_test_trace.py --check` on the RSI-007 change: no `.rs` file is touched, so `python3 scripts/rsi_metrics.py` prints the same frozen metrics as RSI-006 (`rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 5`). Traceability (not a frozen metric): `specs_cited` 18 -> 31 of 32, `test_citations` 45 -> 98, `citations_missing 0`, `names_missing 0`; `benchmarks/tests` runs 68 tests (3 skipped).
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts

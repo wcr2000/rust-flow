@@ -85,3 +85,4 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   PostgreSQL CI job. Compare the lists version by version and, in the job with a server, compare the live
   schemas (table to columns) with only the documented `run.rowid` removed. Evidence: RSI-006, PR #49,
   `pg_schema::tests::postgres_and_sqlite_schemas_hold_the_same_tables_and_columns`.
+- **A spec's test citation is a claim a script can check.** `scripts/spec_test_trace.py` collects every `crates/<crate>/tests/<file>.rs` path and backticked snake_case test name in `specs/RF-*.md`, verifies the file exists with a test in it and the name exists verbatim in code, and `--check` fails when an `implemented` spec cites no test (`part implemented` specs such as `RF-201` are exempt). Only 18 of 32 specs cited a test file before RSI-007; the 13 implemented ones that cited none were found by the check itself. Evidence: RSI-007, `scripts/spec_test_trace.py --check` (18 -> 31 of 32).
