@@ -56,6 +56,16 @@ maintainer's token, never committed.
 
 Every other frozen metric is unchanged from the baseline table above.
 
+## RSI-003 baseline note (2026-12-29)
+`python3 scripts/rsi_metrics.py` on the RSI-003 change (before its merge), baseline at `c37b233`:
+
+| Metric | Value |
+|---|---|
+| `rust_loc` | 60667 (+84: the bound helper, the checker, two tests and a sample row) |
+| `test_fns` | 832 (+2: the capped-deadline sample and the tight-loop rejection) |
+
+Every other frozen metric is unchanged from the baseline table above.
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts

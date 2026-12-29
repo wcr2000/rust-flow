@@ -60,3 +60,10 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   `rf116_secrets.rs:381` failed with `the secret helper could not be started:
   Text file busy (os error 26)` and the rerun passed — an `ETXTBSY` spawn race,
   tracked as backlog B09. Evidence: job log of check-run 162257579459.
+- **Assert a scheduler wait on the stored `now`, not a wall-clock floor.** The sensor
+  `eligible_at` is `min(ended + interval, first_started + timeout)`: a poke that ends late in
+  the wait is due at the deadline, so the gap to the next poke can be shorter than the
+  interval by design (`869 ms` for a 1 s interval, 2 s bound). Check the invariant against
+  the attempt `started_at`/`ended_at` the scheduler wrote (`started_at >= due`) and add a
+  pure test for the capped sample plus a tight-loop rejection. Evidence: RSI-003,
+  `next_poke_due`/`assert_no_tight_loop` in `crates/rustflow-scheduler/tests/rf104_sensor.rs`.

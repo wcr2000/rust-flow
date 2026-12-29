@@ -63,3 +63,30 @@ experiments keep their numbers.
   holds a write fd; retry `ExecutableFileBusy` for a bounded time instead of failing the
   attempt.
 - Next: RSI-003 — B02 wall-clock flake in `crates/rustflow-scheduler/tests/rf104_sensor.rs:547`.
+
+## RSI-003 — 2026-12-29 — B02 sensor poke-gap check uses the stored clock bound (test fix)
+- Problem: `rf104_sensor.rs:547` asserted a fixed `gap >= 900 ms` between pokes of the
+  end-to-end "never succeeds" sensor test and failed on CI with
+  `next poke started 869 ms after the last ended`. `decide_sensor` stores
+  `eligible_at = min(ended + interval, first_started + timeout)`, so when a poke ends
+  late in the wait the next one is correctly due at the deadline, less than one interval
+  later — the assertion contradicted the contract it was checking.
+- Change: `crates/rustflow-scheduler/tests/rf104_sensor.rs` — `next_poke_due` computes the
+  bound the scheduler stores, `assert_no_tight_loop` asserts `started_at >= due` for every
+  adjacent poke pair on the stored attempt clock; the end-to-end test calls it; two new pure
+  tests pin the observed slow-host sample (`T0+1_131` end → `T0+2_000` start, 869 ms) and a
+  tight loop (10 ms after the last end) that must still fail. `RSI_STATE/BACKLOG/EXPERIMENTS/
+  MEMORY/BENCHMARKS` updated. No product code, no spec change (RF-104 already states the cap).
+- Baseline metric: no rerun-free sample; the flake is an observed CI failure
+  (`next poke started 869 ms after the last ended`); frozen metrics at `c37b233`: `rust_loc
+  60583`, `test_fns 830`.
+- Candidate metric: the derived bound accepts the observed 869 ms sample and rejects a tight
+  loop; `rust_loc 60667` (+84), `test_fns 832` (+2), all other frozen metrics unchanged.
+- Gates: `cargo fmt --all -- --check` exit 0 locally; CI on PR #43 head `1e4f148`:
+  `fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny` all `success`.
+- Decision: accepted (named defect removed; the checker still enforces a full wait to the
+  interval or the deadline).
+- Lesson: assert a scheduler timing contract on the stored `now` values the scheduler
+  wrote, not on a wall-clock floor — a capped wait is shorter than the interval by design,
+  and a slow host makes that visible.
+- Next: RSI-004 — B04 release bump automation script.
