@@ -352,7 +352,7 @@ mod tests {
     /// Table name -> column names of a store's live schema, as the engine's
     /// own catalogue reports it.
     fn schema_columns(store: &Store) -> Result<BTreeMap<String, BTreeSet<String>>> {
-        let mut out = BTreeMap::new();
+        let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         if store.is_postgres() {
             let mut stmt = store.conn.prepare(
                 "SELECT table_name, column_name FROM information_schema.columns \
