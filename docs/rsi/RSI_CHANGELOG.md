@@ -92,3 +92,24 @@ experiments keep their numbers.
   wrote, not on a wall-clock floor — a capped wait is shorter than the interval by design,
   and a slow host makes that visible.
 - Next: RSI-004 — B04 release bump automation script.
+## RSI-004 — 2026-12-29 — B04 release bump script (tooling, docs + Python only)
+- Problem: every release bump was a hand edit of the same files (the 0.1.1 bump PR
+  `bb29955` touched 7 files by hand) and the only check that the version agrees across
+  `Cargo.toml`, `Cargo.lock`, both Kubernetes `newTag` lines, `CHANGELOG.md`, the notes
+  file and `README.md` was the RF-160 Rust test, which cannot compile on this Windows host.
+- Change: `scripts/release_bump.py` (stdlib; `VERSION --kind minor|patch [--date] [--root]`
+  and `--check`), `benchmarks/tests/test_release_bump.py` (16 tests),
+  `specs/RF-160-release-prep.md` documents the tool, `RSI_STATE/BACKLOG/EXPERIMENTS/MEMORY/
+  BENCHMARKS` updated.
+- Baseline metric: 7 files edited by hand per bump PR (`bb29955`); no local check short of CI.
+- Candidate metric: 1 bump command edits 8/9 files (SECURITY only on a minor bump) and
+  `--check` prints 10/10 on the merged 0.1.1 tree and on a filled scratch bump; frozen
+  metrics unchanged (`rust_loc 60667`, `test_fns 832`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` → `Ran 63 tests ... OK
+  (skipped=3)`; `python3 scripts/release_bump.py 0.1.1 --check` → `10/10 checks passed`;
+  CI on PR #44 head `2e6ede3`: `tooling unit tests`, `fmt, clippy, test`,
+  `test on PostgreSQL`, `cargo-deny` all `success`.
+- Decision: accepted (tooling gain with unit tests; no product code, no frozen metric changed).
+- Lesson: keep human prose behind explicit markers (`TODO(release-bump)`) and make the
+  checker reject leftovers, so a scaffold can never pass as a finished release note.
+- Next: RSI-005 — B10 wall-clock bound in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99`.
