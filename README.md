@@ -7,7 +7,7 @@ with retries, logs, an API and a dashboard, on SQLite for one host or
 PostgreSQL for many, using far less infrastructure than a typical Apache
 Airflow deployment.
 
-> **Status: 0.1.0, the first pilot release** ([notes](docs/releases/v0.1.0.md)).
+> **Status: 0.1.1, a patch release of the 0.1 pilot** ([notes](docs/releases/v0.1.1.md)).
 > The rows in the table below are implemented and covered by automated tests
 > (container and Kubernetes tasks against stand-in `docker` and `kubectl`
 > programs; the deployment files by static checks), but none of it has run

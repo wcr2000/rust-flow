@@ -18,4 +18,4 @@ configMapGenerator:
 images:
   - name: rustflow
     newName: registry.example.internal/rustflow # CHANGE: your registry
-    newTag: "0.1.0" # CHANGE: same tag in upgrade/kustomization.yaml
+    newTag: "0.1.1" # CHANGE: same tag in upgrade/kustomization.yaml

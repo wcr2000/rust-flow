@@ -7,6 +7,16 @@ a minor version may change the pipeline format, the API or the store.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-29
+
+Patch release. Release notes: [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md).
+
+### Fixed
+
+- The `command` secret provider waits briefly for a helper file that is
+  open for writing (`ETXTBSY`, "Text file busy") and retries the start
+  instead of failing the attempt before it starts (RF-116; RSI-002).
+
 ## [0.1.0] - 2026-12-29
 
 First pilot release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
@@ -230,5 +240,6 @@ First pilot release. Release notes: [docs/releases/v0.1.0.md](docs/releases/v0.1
   datagrams without affecting the command. No schema change and no new
   dependency.
 
-[Unreleased]: https://github.com/wcr2000/rust-flow/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/wcr2000/rust-flow/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/wcr2000/rust-flow/releases/tag/v0.1.1
 [0.1.0]: https://github.com/wcr2000/rust-flow/releases/tag/v0.1.0

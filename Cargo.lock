@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
  "rustflow-core",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nix",
  "rusqlite",
@@ -156,11 +156,11 @@ dependencies = [
 
 [[package]]
 name = "rustflow-core"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rustflow-dag"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustflow-core",
  "yaml-rust2",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow-executor"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nix",
  "rustflow-core",
@@ -176,18 +176,18 @@ dependencies = [
 
 [[package]]
 name = "rustflow-observability"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "rustflow-pg"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustflow-core",
 ]
 
 [[package]]
 name = "rustflow-scheduler"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
  "rustflow-core",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
  "rustflow-core",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "rustflow-task"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustflow-core",
 ]
