@@ -80,10 +80,22 @@ fn a_task_starts_with_no_blocked_or_ignored_signals() {
 
 #[test]
 fn a_timed_out_task_is_stopped_by_sigterm_without_waiting_for_the_grace_period() {
+    // The task writes a marker from its own TERM trap and exits on it. The
+    // marker is the proof that the stop was a SIGTERM: a stop that skipped to
+    // the SIGKILL after the 5 s grace period would never let the trap run.
+    // The wall clock is only a hang guard, because the binary's start time
+    // under parallel test load is not bounded (B10).
     let t = TempDir::new("term");
+    let marker = t.0.join("term.seen");
+    let script = format!(
+        "trap 'echo term > {}; exit 0' TERM; sleep 30 & wait $!",
+        marker.display()
+    );
     let file = t.write(
         "slow.yaml",
-        "version: 1\nname: slow\ntasks:\n  s:\n    command: [sleep, '30']\n    timeout_seconds: 1\n",
+        &format!(
+            "version: 1\nname: slow\ntasks:\n  s:\n    command: [sh, -c, \"{script}\"]\n    timeout_seconds: 1\n"
+        ),
     );
     let state = t.state();
     let started = Instant::now();
@@ -95,8 +107,12 @@ fn a_timed_out_task_is_stopped_by_sigterm_without_waiting_for_the_grace_period()
         "{}",
         text(&out.stdout)
     );
-    // 1 s timeout; SIGKILL would only come after the 5 s grace period.
-    assert!(took < Duration::from_secs(4), "took {took:?}");
+    assert_eq!(
+        std::fs::read_to_string(&marker).unwrap_or_default().trim(),
+        "term",
+        "the task's TERM trap must run before the SIGKILL grace period"
+    );
+    assert!(took < Duration::from_secs(60), "took {took:?}");
 }
 
 #[test]
