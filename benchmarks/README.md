@@ -67,8 +67,10 @@ Each repeat folder keeps `window.json`, `runs.jsonl`, `attempts.csv`, `effects.j
 `samples.csv`, `summary.json` and the driver log. `results.csv` beside the repeats uses the protocol's
 data schema; unknown values are `null`.
 
-Workloads RustFlow does not support yet (w2 mapped, w6) are recorded as N/A for RustFlow and run on
-Airflow only.
+Every workload generates for both engines. A workload whose `rustflow` flag in
+`config/workloads.json` is not `supported` is recorded as N/A for RustFlow and run on Airflow only;
+w2 mapped (RF-117) and w6 (RF-112) are now generated for RustFlow too — a measured sweep with them
+has not been run yet.
 
 ## Rules
 

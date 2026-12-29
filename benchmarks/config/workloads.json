@@ -30,7 +30,7 @@
       "concurrency": [4, 16],
       "runs_per_repeat": 3,
       "arrival": {"kind": "serial"},
-      "rustflow": "not_supported_until RF-117 (#29), RF-111 (#23), RF-112 (#24)"
+      "rustflow": "supported"
     },
     "w3_retry_timeout": {
       "protocol_ids": ["B07"],
@@ -71,7 +71,7 @@
       "fail_every_nth_run": 10,
       "runs_per_repeat": 20,
       "arrival": {"kind": "serial"},
-      "rustflow": "not_supported_until RF-112 (#24)"
+      "rustflow": "supported"
     }
   }
 }

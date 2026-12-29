@@ -46,8 +46,8 @@ class SpecTests(unittest.TestCase):
         w3 = {t.task_id: t for t in by["w3_retry_timeout"].tasks}
         self.assertTrue(w3["flaky"].flaky)
         self.assertEqual(w3["too_slow"].timeout_s, 2)
-        self.assertFalse(by["w6_notify"].rustflow_supported)
-        self.assertFalse(by["w2_mapped_d1s_c4"].rustflow_supported)
+        self.assertTrue(by["w6_notify"].rustflow_supported)
+        self.assertTrue(by["w2_mapped_d1s_c4"].rustflow_supported)
 
     def test_duration_tags(self):
         self.assertEqual(bench_spec.duration_tag(0.1), "d100ms")
@@ -90,6 +90,29 @@ class GeneratorTests(unittest.TestCase):
             self.assertIn("timeout_seconds: 2", text)
             self.assertIn('"--flaky"', text)
 
+    def test_mapped_pipeline_rendered(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_gen("w2_fanout_mapped", d).returncode, 0)
+            text = Path(d, "w2_mapped_d1s_c4.yaml").read_text()
+            self.assertIn('"/bin/sh", "-c"', text)
+            self.assertIn("printf '%03d'", text)
+            self.assertIn("RUSTFLOW_OUTPUT_FILE", text)
+            self.assertIn("    map:\n      over: items\n      path: items\n", text)
+            self.assertIn('"--item", "${map.item}"', text)
+            self.assertIn("max_concurrency: 4", text)
+            self.assertIn("trigger_rule: all_done", text)
+            self.assertNotIn("python", text.lower())
+
+    def test_trigger_rule_and_fail_every_rendered(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_gen("w6_notify_branches", d).returncode, 0)
+            text = Path(d, "w6_notify.yaml").read_text()
+            self.assertIn('"--fail-every", "10"', text)
+            self.assertIn("    trigger_rule: one_failed\n", text)
+            self.assertNotIn("map:", text)
+            # every-10th failure is the only expected failure; no other task rule differs
+            self.assertEqual(text.count("trigger_rule:"), 1)
+
     def test_relative_paths_refused(self):
         with tempfile.TemporaryDirectory() as d:
             p = subprocess.run(
@@ -97,6 +120,16 @@ class GeneratorTests(unittest.TestCase):
                  "w1_sequential", "--out", d, "--sink", "relative/sink"],
                 capture_output=True, text=True)
             self.assertNotEqual(p.returncode, 0)
+            self.assertIn("must be an absolute path", p.stderr)
+
+    def test_container_sink_accepted_on_every_host(self):
+        # The sink is a path inside the Linux task container, so a leading slash is
+        # absolute even when the harness is rendered on Windows.
+        with tempfile.TemporaryDirectory() as d:
+            p = self.run_gen("w1_sequential", d)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            text = Path(d, "w1_seq_d1s.yaml").read_text()
+            self.assertIn('"/bench/sink"', text)
 
 
 class HashTests(unittest.TestCase):
@@ -172,6 +205,28 @@ class CollectRustFlowTests(unittest.TestCase):
             self.assertEqual(rows[0]["ready_ms"], "")          # earlier attempt: unknown
             self.assertEqual(rows[1]["ready_ms"], 1006500)     # current attempt
             self.assertEqual(rows[0]["run_due_ms"], 1000100)   # manual: created_at
+
+    def test_mapped_copy_ids_become_task_and_map_index(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td, "rustflow.db")
+            con = sqlite3.connect(db)
+            con.executescript("""
+              CREATE TABLE run (run_id TEXT, workflow TEXT, trigger_kind TEXT, logical_end INTEGER,
+                created_at INTEGER, started_at INTEGER, ended_at INTEGER, state TEXT);
+              CREATE TABLE task_instance (run_id TEXT, task_id TEXT, attempts INTEGER, eligible_at INTEGER);
+              CREATE TABLE attempt (run_id TEXT, task_id TEXT, number INTEGER, state TEXT,
+                started_at INTEGER, ended_at INTEGER);
+              INSERT INTO run VALUES ('r1','w2_mapped_d1s_c4','manual',NULL,1000100,1000110,1020000,'succeeded');
+              INSERT INTO task_instance VALUES ('r1','work[0]',1,1000200);
+              INSERT INTO task_instance VALUES ('r1','work[1]',1,1000200);
+              INSERT INTO attempt VALUES ('r1','work[0]',1,'succeeded',1000210,1001200);
+              INSERT INTO attempt VALUES ('r1','work[1]',1,'succeeded',1000210,1001300);
+            """)
+            con.commit()
+            con.close()
+            rows = collect.rustflow_rows(str(db), ["w2_mapped_d1s_c4"], 1_000_000, 2_000_000)
+            self.assertEqual([(r["task_id"], r["map_index"]) for r in rows],
+                             [("work", "0"), ("work", "1")])
 
 
 class SummarizeTests(unittest.TestCase):
@@ -265,6 +320,55 @@ class SummarizeTests(unittest.TestCase):
             self.assertEqual(s["correctness"]["successful_attempts_without_effect"], 0)
             self.assertEqual(s["correctness"]["duplicate_effects"], 0)
             self.assertTrue(s["correctness"]["pass"])
+
+    def test_rustflow_mapped_copies_match_their_items(self):
+        # A RustFlow mapped copy arrives as task `work` with map_index 0..n-1
+        # (``work[i]``, RF-117) and its effect carries the item it was given.
+        pipe = "w2_mapped_d1s_c16"
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td, "repeat-00")
+            d.mkdir()
+            write_window(d, "w2_fanout_mapped", [pipe])
+            (d / "runs.jsonl").write_text(json.dumps(
+                {"pipeline": pipe, "key": "k", "engine_run_id": "r1",
+                 "triggered_ms": 1_000_000, "final_state": "succeeded"}) + "\n")
+            base = {c: "" for c in collect.COLUMNS} | {
+                "engine": "rustflow", "pipeline": pipe, "run_id": "r1", "trigger": "manual",
+                "run_due_ms": 1_000_000, "run_created_ms": 1_000_000, "run_start_ms": 1_000_010,
+                "run_end_ms": 1_001_400, "run_state": "succeeded", "attempt": 1}
+            rows = [base | {"task_id": "items", "state": "succeeded", "start_ms": 1_000_020,
+                            "end_ms": 1_000_100, "ready_ms": 1_000_010, "queued_ms": 1_000_020}]
+            effects = []
+            for i in range(4):
+                item = f"{i:03d}"
+                start = 1_000_200 + i * 100
+                rows.append(base | {"task_id": "work", "map_index": item, "state": "succeeded",
+                                    "start_ms": start, "end_ms": start + 80,
+                                    "ready_ms": start - 10, "queued_ms": start})
+                effects.append({"engine": "rustflow", "pipeline": pipe, "task_id": "work",
+                                "item": item, "pid": 1,
+                                "result_hash": bench_spec.result_hash(pipe, "work", item, "rf-bench-1"),
+                                "user_start_ns": (start + 10) * 1_000_000,
+                                "user_end_ns": (start + 70) * 1_000_000})
+            rows.append(base | {"task_id": "join", "state": "succeeded", "start_ms": 1_000_700,
+                                "end_ms": 1_000_800, "ready_ms": 1_000_690, "queued_ms": 1_000_700})
+            effects.append({"engine": "rustflow", "pipeline": pipe, "task_id": "join", "item": None,
+                            "pid": 1,
+                            "result_hash": bench_spec.result_hash(pipe, "join", None, "rf-bench-1"),
+                            "user_start_ns": 1_000_720 * 1_000_000,
+                            "user_end_ns": 1_000_790 * 1_000_000})
+            with open(d / "attempts.csv", "w", newline="") as f:
+                wr = csv.DictWriter(f, fieldnames=collect.COLUMNS)
+                wr.writeheader()
+                wr.writerows(rows)
+            (d / "effects.jsonl").write_text("".join(json.dumps(e) + "\n" for e in effects))
+            rc = summarize.main(["--results", str(d), "--sink", str(d), "--status", "test"])
+            self.assertEqual(rc, 0)
+            s = json.loads((d / "summary.json").read_text())
+            corr = s["correctness"]
+            self.assertEqual(corr["successful_attempts_without_effect"], 0)
+            self.assertEqual(corr["duplicate_effects"], 0)
+            self.assertTrue(corr["pass"], corr)
 
     def test_scheduled_runs_sharing_a_run_id_stay_separate(self):
         # Airflow names scheduled runs scheduled__<logical date>, so two DAGs that
