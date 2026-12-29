@@ -16,6 +16,7 @@ Owner: Watchara Noisriphan (@wcr2000), Founder / Lead Maintainer (บทบา�
 - [RUSTFLOW_PRD.md](RUSTFLOW_PRD.md): ขอบเขตและ acceptance
 - [RUSTFLOW_ARCHITECTURE.md](RUSTFLOW_ARCHITECTURE.md): technical design
 - [BENCHMARK_PROTOCOL.md](BENCHMARK_PROTOCOL.md): วิธีพิสูจน์ประสิทธิภาพ
+- [RSI_PROTOCOL.md](RSI_PROTOCOL.md): ลูปปรับปรุงตัวเองแบบวัดผลได้ (Recursive Self-Improvement) — สถานะใน `docs/rsi/`, เหตุผลใน `docs/adr/ADR-040-recursive-self-improvement-loop.md`
 
 นโยบาย License/Security และขอบเขตที่ maintainer อนุมัติมีผลเหนือ implementation plan; เมื่อเอกสารขัดกัน หยุดเฉพาะงานที่เกี่ยวข้องและให้ maintainer ตัดสิน บันทึก ADR ก่อนแก้ baseline
 
