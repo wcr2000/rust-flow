@@ -185,7 +185,14 @@ kind_up() {
     airflow-k8s|airflow-multi)
       kubectl create namespace airflow --dry-run=client -o yaml | kubectl apply -f - >/dev/null
       local extra=(); [[ "$e" == airflow-multi ]] && extra=(-f "$BENCH/config/airflow/kind/values-multi.yaml")
-      helm upgrade --install airflow apache-airflow/airflow --version "$AIRFLOW_CHART_VERSION" \
+      # A pre-fetched chart tarball may be supplied via AIRFLOW_CHART_TGZ so the round does not
+      # depend on fetching from archive.apache.org at run time.
+      local chart_ref="apache-airflow/airflow" chart_ver=(--version "$AIRFLOW_CHART_VERSION")
+      if [[ -n "${AIRFLOW_CHART_TGZ:-}" ]]; then
+        [[ -f "$AIRFLOW_CHART_TGZ" ]] || { echo "AIRFLOW_CHART_TGZ=$AIRFLOW_CHART_TGZ not found" >&2; exit 2; }
+        chart_ref="$AIRFLOW_CHART_TGZ"; chart_ver=()
+      fi
+      helm upgrade --install airflow "$chart_ref" "${chart_ver[@]}" \
         -n airflow -f "$BENCH/config/airflow/kind/values-kubernetes.yaml" "${extra[@]}" \
         --wait --timeout 15m >/dev/null
       kubectl -n airflow port-forward svc/airflow-api-server 18080:8080 >/dev/null 2>&1 & PF=$!
