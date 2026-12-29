@@ -87,6 +87,10 @@ prints the error on standard error and exits with status 127. If the
 launcher itself cannot be started (for example, the binary was replaced
 while it ran), the spawn failure says so and names the launcher.
 
+## Tests
+
+- `crates/rustflow-executor/tests/rf004_executor.rs`
+
 ## Acceptance (from the PRD and issue #4)
 
 - Direct subprocess, no implicit shell.

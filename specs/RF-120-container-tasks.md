@@ -176,6 +176,11 @@ passes through the worker, the pod spec or `kubectl`.
   most 4096 bytes of it, so outputs on Kubernetes are limited to 4 KiB; a
   longer one is cut and then fails JSON parsing.
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf120_schema.rs`
+- `crates/rustflow-cli/tests/rf120_cli.rs`
+
 ## Not in this change
 
 - Kubernetes Jobs, init containers, volumes, service accounts per task,

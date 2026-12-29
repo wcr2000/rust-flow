@@ -100,6 +100,11 @@ common setup keeps output for a short time and run history for longer:
 rustflow serve --pipelines dags --log-retention-days 14 --history-retention-days 90
 ```
 
+## Tests
+
+- `crates/rustflow-storage/tests/rf118_history.rs`
+- `crates/rustflow-cli/tests/rf118_cli.rs`
+
 ## Not in this change
 
 - Export before deletion: run `rustflow export RUN_ID` first for any run

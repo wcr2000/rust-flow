@@ -89,6 +89,14 @@ Untested path: the runner's private output directory failing to be
 created (tasks then run without `RUSTFLOW_OUTPUT_FILE` and the attempt's
 system log says why) has no dedicated test.
 
+## Tests
+
+The contract this row maps to lives in `specs/RF-111-outputs-and-params.md`; its tests are:
+
+- `crates/rustflow-scheduler/tests/rf111_outputs.rs`
+- `crates/rustflow-dag/tests/rf111_schema.rs`
+- `crates/rustflow-api/tests/rf111_api.rs`
+
 ## Acceptance
 
 - [x] Bounded size: 65,536-byte limit, refused above it, compact JSON

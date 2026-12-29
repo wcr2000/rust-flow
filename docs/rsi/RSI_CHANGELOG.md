@@ -159,3 +159,13 @@ experiments keep their numbers.
 - Lesson: a version-list guard must compare every version after the baseline and, where a server exists,
   compare the migrated schemas themselves — the last-version assertion alone cannot see a deleted middle entry.
 - Next: RSI-007 — B06 CI duration budget or B07 spec-to-test traceability (re-rank first).
+
+## RSI-007 — 2026-12-30 — B07 spec-to-test traceability check (tooling + specs + docs)
+- Problem: only 18 of 32 `specs/RF-*.md` cited a test file at all (the provenance audit compared spec ids to records by hand), nothing locally verified that a cited test file or test name still exists, and 13 implemented specs named no test file. B06 (CI duration budget) was re-ranked second: it needs live workflow-run history and a token the repo and CI do not have, so its check could only run by hand. B01 stays blocked.
+- Change: `scripts/spec_test_trace.py` (stdlib; `--root`, `--json`, `--check`), `benchmarks/tests/test_spec_test_trace.py` (5 tests), a `## Tests` section in 13 specs (`RF-001, 002, 004, 005, 006, 008, 102, 103, 113, 116, 118, 120, 121`), `docs/rsi/RSI_EXPERIMENTS.md` (E-007 row + RSI-007 re-rank in `49169bf` before the code), `RSI_BACKLOG/STATE/BENCHMARKS/MEMORY` updated.
+- Baseline metric: `specs_cited 18` of 32, `specs_uncited_implemented 13`, `test_citations 45`, `cited_names 51`, no check for either; frozen metrics at `8e4d9cb`: `rust_loc 60806`, `test_fns 835`.
+- Candidate metric: `specs_cited 31` of 32 (all implemented specs; `RF-201` part and exempt), `specs_uncited_implemented 0`, `test_citations 98`, `citations_missing 0`, `names_missing 0`; frozen metrics unchanged (no `.rs` file touched).
+- Gates: `python3 scripts/spec_test_trace.py --check` exit 1 before the backfill and 0 after; `python3 -m unittest discover -s benchmarks/tests` -> `Ran 68 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0 locally; PR #50 CI on `6b4d587`: `fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests` and `Airflow 3.1.7 imports the benchmark DAGs` `success` (the benchmark `single-host smoke` job was still running).
+- Decision: accepted (measured gap closed with a check that fails on a missing citation, a test-less cited file or a drifted cited name; no product code touched).
+- Lesson: a spec that names no test cannot be traced; make the citation machine-checkable and let the check list the specs that lack one instead of auditing them by hand.
+- Next: RSI-008 — B06 CI duration budget or B08 loop iteration efficiency (re-rank first).

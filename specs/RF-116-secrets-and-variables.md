@@ -146,6 +146,15 @@ editing pipelines.
 | variable not set | attempt fails before start, message names the variable, retry policy applies |
 | the store refuses the last-used write | the attempt still starts with the value it read; `last_used_at` keeps its earlier value or stays `null`, and the next attempt records the use |
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf116_schema.rs`
+- `crates/rustflow-scheduler/tests/rf116_secrets.rs`
+- `crates/rustflow-scheduler/tests/rf116_variables.rs`
+- `crates/rustflow-storage/tests/rf116_variables_store.rs`
+- `crates/rustflow-api/tests/rf116_variables_api.rs`
+- `crates/rustflow-cli/tests/rf116_cli.rs`
+
 ## Acceptance
 
 Part 1 (earlier change):

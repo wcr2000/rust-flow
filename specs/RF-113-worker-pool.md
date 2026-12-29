@@ -302,6 +302,21 @@ enable a controller for it (ADR-033 decision 6).
 | worker stops normally | shutdown removes its row; the registry no longer lists it |
 | a registry write fails | the step goes on and the write is tried again on the next step; tasks are unaffected |
 
+## Tests
+
+- `crates/rustflow-dag/tests/rf113_bundle.rs`
+- `crates/rustflow-dag/tests/rf113_memory.rs`
+- `crates/rustflow-executor/tests/rf113_memory_limit.rs`
+- `crates/rustflow-scheduler/tests/rf113_bundle.rs`
+- `crates/rustflow-scheduler/tests/rf113_memory_limit.rs`
+- `crates/rustflow-scheduler/tests/rf113_pools.rs`
+- `crates/rustflow-scheduler/tests/rf113_unserved.rs`
+- `crates/rustflow-scheduler/tests/rf113_worker_registry.rs`
+- `crates/rustflow-storage/tests/rf113_workers_store.rs`
+- `crates/rustflow-task/tests/rf113_task.rs`
+- `crates/rustflow-api/tests/rf113_workers_api.rs`
+- `crates/rustflow-cli/tests/rf113_cli.rs`
+
 ## Not in this change
 
 - Per-task CPU limits and worker-wide memory budgets stay out of scope:

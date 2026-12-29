@@ -2,6 +2,11 @@
 Ranked improvement opportunities. Re-rank on every iteration; each item names
 the metric it would move (see `RSI_BENCHMARKS.md`) and one line of evidence.
 Scores: impact / feasibility / cost (higher is cheaper) / risk (higher is safer), 1-5 each.
+Ranking note (RSI-007): re-ranked before coding — **B07** first (static spec-to-test
+traceability check; 18 of 32 specs cite a test file, and the check needs no token or run
+history); **B06** (CI duration budget) is second because it needs live workflow-run history
+and a token the repo/CI do not have. B01 stays blocked. Re-rank again at the start of
+RSI-008.
 Ranking note (RSI-006): re-ranked before coding — **B05** first (test-only guard for a
 failure mode the PostgreSQL job already pays for one column at a time); B06/B07 after it,
 B01 stays blocked. Re-rank again at the start of RSI-007.
@@ -28,7 +33,7 @@ RSI-005.
 | B04 | Release bump automation: one script for the 5-file version bump + lock refresh + notes copy instead of a hand checklist | release prep steps per release; human error in bump PR | "Automatic releases" procedure, 5 files touched each time | 3 | 4 | 3 | 4 | done — RSI-004, accepted (E-004): `scripts/release_bump.py` bumps the 8 release files in one command and `--check` re-asserts the RF-160 invariants + provenance gate; 16 tests |
 | B05 | Guard test that SQLite and PostgreSQL migrations stay in parity (drive both migration lists and compare schema objects) | guard tests; migration regressions caught before CI | `references/schema-change-checklist.md` pitfall: parity is caught by CI one file at a time | 4 | 3 | 2 | 3 | done — RSI-006, accepted (E-006): `pg_schema.rs` checks the two migration lists version by version and compares the live SQLite and PostgreSQL schemas table by table and column by column in the PostgreSQL job |
 | B06 | CI duration budget: record median job wall time per workflow and fail the report when it regresses > 20% | `ci_median_seconds` per workflow | run history; no current baseline is recorded | 3 | 4 | 3 | 4 | proposed |
-| B07 | Test-to-spec traceability check: every `specs/RF-*.md` cites at least one existing test name that exists verbatim under `crates/*/tests/` | spec files with a verified test citation / 33 | provenance audit found cited test names drifting | 3 | 4 | 4 | 4 | proposed |
+| B07 | Test-to-spec traceability check: every `specs/RF-*.md` cites at least one existing test name that exists verbatim under `crates/*/tests/` | spec files with a verified test citation / 33 | provenance audit found cited test names drifting | 3 | 4 | 4 | 4 | done — RSI-007, accepted (E-007): `scripts/spec_test_trace.py` verifies every cited test file and cited test name and `--check` fails on an `implemented` spec with no citation; the 13 specs that cited no test file now name theirs (PR #50) |
 | B08 | Loop token/iteration efficiency: report iteration count per run and cut it (runs repeatedly hit the 100 cap) | median tool iterations per merged unit | loop reports; prompt's own cap note | 3 | 3 | 2 | 4 | proposed |
 | B09 | Remove the `Text file busy (os error 26)` flake when `rf116_secrets.rs` spawns its helper script (`the secret helper could not be started`) | CI failure rate (flaky reruns per 20 runs) | 2026-12-29 `test on PostgreSQL` on PR #40 failed at `crates/rustflow-scheduler/tests/rf116_secrets.rs:381` with `Text file busy (os error 26)` on a Python-only change; rerun passed | 4 | 4 | 3 | 4 | done — RSI-002, accepted (E-002): bounded `ETXTBSY` retry in `resolve_command` + regression test |
 | B10 | Wall-clock bound in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99` (`took < 4 s` for a 1 s timeout CLI run): failed with `took 4.07378683s` on a docs-only PR #43 commit `e88e663` (`fmt, clippy, test`) | CI failure rate (flaky reruns per 20 runs) | job log of check-run 162408579564: the CLI run took 4.07 s under parallel test load; the test measured process start plus the run | 3 | 4 | 4 | 4 | done — RSI-005, accepted (E-005): the task writes a marker from its TERM trap and the test asserts the marker (a SIGKILL-only stop leaves none); the wall clock is only a 60 s hang guard |
