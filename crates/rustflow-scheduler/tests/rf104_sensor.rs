@@ -540,13 +540,97 @@ fn a_real_probe_that_never_succeeds_fails_at_the_wait_bound() {
     );
     assert_eq!(last.error.as_deref(), Some("sensor timed out after 2s"));
     assert_eq!(pokes[0].error, None, "a not-ready poke has no error text");
-    // No tight loop: each poke waits out the interval before the next starts
-    // (the last one may start at the deadline, so allow a few ms of slack).
+    // No tight loop: each poke starts no earlier than it is due — one interval
+    // after the last ended, capped at the wait deadline (the first poke's start
+    // plus 2 s), the same bound the scheduler stores in `eligible_at`.
+    assert_no_tight_loop(&pokes, NEVER_INTERVAL_MS, NEVER_TIMEOUT_MS);
+}
+
+/// Poke interval and wait bound of `a_real_probe_that_never_succeeds_fails_at_the_wait_bound`.
+const NEVER_INTERVAL_MS: i64 = 1_000;
+const NEVER_TIMEOUT_MS: i64 = 2_000;
+
+/// When the next poke after `prev_ended` is due: one interval later, capped at
+/// the wait deadline (the first poke's start plus the timeout) — the bound
+/// `decide_sensor` stores in `eligible_at`. A poke that ends near the deadline
+/// therefore starts less than a full interval after the last one; that is the
+/// contract, and the old fixed `gap >= 900` wall-clock check read it as a
+/// tight loop.
+fn next_poke_due(
+    prev_ended: UnixMillis,
+    first_started: UnixMillis,
+    interval_ms: i64,
+    timeout_ms: i64,
+) -> UnixMillis {
+    UnixMillis(
+        prev_ended
+            .0
+            .saturating_add(interval_ms)
+            .min(first_started.0.saturating_add(timeout_ms)),
+    )
+}
+
+/// Assert on the store clock (the `now` the scheduler wrote the attempts with)
+/// that no poke starts before it is due.
+fn assert_no_tight_loop(pokes: &[AttemptRecord], interval_ms: i64, timeout_ms: i64) {
+    let first = pokes.first().expect("a poke");
     for pair in pokes.windows(2) {
-        let gap = pair[1].started_at.0 - pair[0].ended_at.expect("ended").0;
+        let ended = pair[0].ended_at.expect("a poke that ended");
+        let due = next_poke_due(ended, first.started_at, interval_ms, timeout_ms);
         assert!(
-            gap >= 900,
-            "next poke started {gap} ms after the last ended"
+            pair[1].started_at >= due,
+            "poke {} started at {} before it was due at {} (the previous ended at {})",
+            pair[1].number,
+            pair[1].started_at.0,
+            due.0,
+            ended.0
         );
     }
+}
+
+/// A finished poke row with only the fields the gap check reads filled in.
+fn sample_poke(number: u32, started_at: UnixMillis, ended_at: UnixMillis) -> AttemptRecord {
+    AttemptRecord {
+        attempt_id: i64::from(number),
+        run_id: "run-1".to_owned(),
+        task_id: "wait".to_owned(),
+        number,
+        fence: 1,
+        worker_id: "worker-1".to_owned(),
+        state: AttemptState::Failed,
+        lease_expires_at: UnixMillis(ended_at.0 + 30_000),
+        started_at,
+        ended_at: Some(ended_at),
+        exit_code: Some(1),
+        error: None,
+    }
+}
+
+#[test]
+fn a_poke_capped_at_the_deadline_may_start_less_than_an_interval_after_the_last() {
+    // Slow-host timing as seen on CI: the first poke started at T0 and the
+    // second ended at T0+1_131; with a 2 s wait bound the next poke is due at
+    // the deadline T0+2_000 — 869 ms later, not the full 1 s interval. The old
+    // `gap >= 900` rule rejected exactly this.
+    let pokes = vec![
+        sample_poke(1, at(0), at(1_131)),
+        sample_poke(2, at(2_000), at(2_050)),
+    ];
+    assert_eq!(
+        next_poke_due(at(1_131), at(0), NEVER_INTERVAL_MS, NEVER_TIMEOUT_MS),
+        at(2_000)
+    );
+    assert_no_tight_loop(&pokes, NEVER_INTERVAL_MS, NEVER_TIMEOUT_MS);
+}
+
+#[test]
+#[should_panic(expected = "before it was due")]
+fn a_poke_that_starts_before_it_is_due_is_a_tight_loop() {
+    // 10 ms after the previous poke ended, well before the interval: still
+    // caught by the derived bound.
+    let pokes = vec![
+        sample_poke(1, at(0), at(500)),
+        sample_poke(2, at(510), at(600)),
+    ];
+    assert_no_tight_loop(&pokes, NEVER_INTERVAL_MS, NEVER_TIMEOUT_MS);
 }
