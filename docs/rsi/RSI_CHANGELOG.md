@@ -54,8 +54,8 @@ experiments keep their numbers.
 - Candidate metric: the regression test is red before the fix (spawn returns `ETXTBSY`)
   and green after; `rust_loc 60583`, `test_fns 830`, all other frozen metrics unchanged.
 - Gates: `cargo fmt --all -- --check` exit 0 locally (scheduler cannot be compiled on
-  Windows: Unix-only dependencies); CI (`fmt, clippy, test`, `test on PostgreSQL`,
-  `cargo-deny`) on the draft PR is the authority.
+  Windows: Unix-only dependencies); CI on PR #41 head `28a61c7`: `fmt, clippy, test`,
+  `test on PostgreSQL` and `cargo-deny` all `success`.
 - Decision: accepted (named defect removed with a regression test that fails before the
   change; bounded retry, no other behavior touched).
 - Lesson: a script or helper file written by one thread and `exec`d by another can fail
