@@ -289,3 +289,42 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 - Decision: accepted (a named defect removed with regression tests that fail before the change; no product code).
 - Lesson: a window is a set of runs, not everything the collector exported around it — when a fix changes what the engine does around the window boundary (draining unpaused), re-read the collector and the summarizer as part of the same chain, because the margin that once only caught catch-up runs now also catches the extra runs the fix creates.
 - Next: RSI-013 — re-rank first; the remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not start.
+
+## RSI-013 re-rank (2026-12-30, before any code)
+- The seeded backlog is drained (B02..B11 done, B01 blocked on the dedicated-host round), parity
+  has no open item (31 specs `implemented`, 1 `part implemented`, 0 unticked boxes), and B12 (the
+  three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node) is blocked on that node
+  — a main-session job this loop must not start. Ladder step 3 (validation track): the slice that
+  decides what B12 has to prove.
+- **Gap (evidence)**: criterion 3 of `benchmarks/PLAN.md` ("every repeat passes the correctness
+  gate; w3 outcomes match Airflow's; no lost or duplicated runs") is judged by hand from the
+  round README tables every time a round ends, and the last two rounds were scored that way:
+  2026-12-21 `63319a5` has 110 measured repeats (79 single-host, 31 kind) with 3 failing
+  (`kind/w5_cron_fleet/airflow-k8s/repeat-00..02`); 2026-12-19 `fdd5f17e8f71` has 104 measured
+  repeats (79 single-host, 25 kind, under `measured_kind`) with 1 failing
+  (`kind/w5_cron_fleet/airflow-k8s/repeat-00`). When the B12 repeats finally run on the node, the
+  same hand reading decides whether the gate is met — and a repeat can only be read out of the
+  committed `summary.json` files `summarize.py` already writes (`correctness.pass`,
+  `duplicate_effects`, `runs_not_finished`, `runs_missing_in_engine`, `bad_hash`,
+  `successful_attempts_without_effect`, `run_states`).
+- Candidate: new `benchmarks/scripts/criterion3_gate.py <round-dir>` that reads every measured
+  repeat under a round directory (`<profile>/raw/measured*/<workload>/<engine>/repeat-NN/summary.json`),
+  reports the cells (repeat passes / repeats run), the failures with their failing correctness
+  fields, the lost-or-duplicated counter total, and whether the w3 run state maps agree across the
+  engines of each profile (with Airflow present to compare against); `--json` for a dict and
+  `--check` exiting 1 when criterion 3 is not met. No run history, no token, no new measurement.
+- Hypothesis: on the committed rounds the gate reproduces the recorded verdicts — 2026-12-21:
+  NOT MET, exactly 3 failures (`kind` `w5_cron_fleet` `airflow-k8s` `repeat-00..02`), 110 repeats,
+  w3 agrees; 2026-12-19: NOT MET, exactly 1 failure (`kind` `w5_cron_fleet` `airflow-k8s`
+  `repeat-00`), 104 repeats, w3 agrees (proves the `measured_kind` layout is read). On a synthetic
+  complete round (all repeats pass, w3 `failed` on every engine) the gate is MET with 0 failures;
+  each guard flips it to NOT MET with a reason — a repeat with `pass: false`, a lost/duplicated
+  counter above 0 even when `pass: true`, w3 run states that differ between RustFlow and Airflow,
+  and w3 with no Airflow engine to compare against. Frozen metrics unchanged (Python and
+  Markdown only; no `.rs` file is touched).
+- Expected result: accepted if the new bench tooling tests pass, `python3 -m unittest discover
+  -s benchmarks/tests` stays green, `cargo fmt --all -- --check` exits 0 and PR CI is green.
+  Criterion 3 itself still needs the three kind repeats on the node (B12); the gate only scores
+  the tree it is given.
+- Rollback: revert `benchmarks/scripts/criterion3_gate.py`, its tests and the README note (no
+  product code touched).
