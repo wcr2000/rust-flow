@@ -18,6 +18,7 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 | E-013 | RSI-013 | V01 — `benchmarks/scripts/criterion3_gate.py` scores criterion 3 of `benchmarks/PLAN.md` from the `summary.json` files a results round directory holds (cells, failing repeats, lost-or-duplicated counters, w3 run-state agreement across engines; `--json`, `--check`) | on the committed rounds the gate reproduces the verdicts the READMEs record — 2026-12-21: NOT MET, exactly 3 failures (`kind` `w5_cron_fleet` `airflow-k8s` `repeat-00..02`), 110 repeats, w3 match on both profiles; 2026-12-19: NOT MET, exactly 1 failure (`kind` `w5_cron_fleet` `airflow-k8s` `repeat-00`), 104 repeats, w3 match (reads the `measured_kind` layout) — a synthetic complete round is MET, and a failing repeat, a lost/duplicated counter with `pass: true`, w3 mismatch / uncompared / not-failed and an empty directory each flip it to NOT MET with a reason; frozen metrics unchanged | criterion 3 was judged by hand from the round README tables every time (2026-12-21: 110 repeats, 3 failing; 2026-12-19: 104 repeats, 1 failing); no command produced the verdict | `2026-12-21`: `repeats 110`, 3 failures (`run_states running 38/35/40`), `w3 match` ×2, `lost_or_duplicated 0`, NOT MET; `2026-12-19`: `repeats 104`, 1 failure (`running 3`), NOT MET; `--check` exit 1; `benchmarks/tests` 142 tests (3 skipped, +7 in `Criterion3GateTests`) | accepted | PR #56 CI on `40e0f93`: all six checks `success` (`fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests`, `Airflow 3.1.7 imports the benchmark DAGs`, `single-host smoke (RustFlow, Airflow Local and Celery)`); `python3 -m unittest discover -s benchmarks/tests` -> `Ran 142 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0 locally; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`) |
 | E-014 | RSI-014 | V01 — `benchmarks/scripts/criterion3_gate.py` fails closed on an incomplete round (`PLAN_SETUPS` + `coverage()` in `benchmarks/scripts/criterion3_gate.py`: a round is NOT MET unless it covers both profiles and the six setups of PLAN.md and each profile has a `w3_retry_timeout` repeat; `--json` gains `coverage`, the render a `coverage:` line; 3 new `Criterion3GateTests` (fixture now a complete round)) | a partial round directory — the committed 2026-12-21 round with the `kind` profile removed, a kind-only copy, or a copy without the `w3_retry_timeout` cell — reads `criterion 3: MET` (exit 0) before the change and NOT MET with a named missing profile / setup / w3 cell after it, while both committed rounds still read NOT MET with their recorded failures and the synthetic complete round still reads MET; frozen metrics unchanged | the gate scores only the repeats present in the directory it is given: single-host-only copy of 2026-12-21 (`63319a5`) → `criterion 3: MET`, 79 repeats, 1 profile, no AF-K/RF-K cell; kind-only copy → `MET`, 28 repeats; single-host copy without `w3_retry_timeout` → `MET`, 64 repeats, a note only although criterion 3 requires the w3 outcomes to match Airflow's | partial 2026-12-21 copies before -> after: single-host only (79 repeats) `criterion 3: MET` rc 0 -> `NOT MET — round does not cover the kind profile` rc 1; kind only (28 repeats) `MET` -> `NOT MET — round does not cover the single-host profile`; kind `w5` 3 repeats `NOT MET` (3 failed) -> NOT MET with missing setups + no w3; single-host without `w3_retry_timeout` (64 repeats) `MET` -> `NOT MET — … single-host has no w3_retry_timeout repeat to compare`; committed 2026-12-21 still NOT MET (3 failures, `coverage complete`, 110 repeats) and 2026-12-19 NOT MET (1 failure, complete, 104); synthetic complete round MET; `benchmarks/tests` 145 tests (3 skipped, +3); frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`) | accepted | new tests error against the pre-change gate (`AttributeError: … has no attribute 'PLAN_SETUPS'`), the behavioral before/after is the CLI probe above; `python3 -m unittest discover -s benchmarks/tests` -> `Ran 145 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0 locally; PR #57 CI on `5277e03`: all six checks `success` (`fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests`, `Airflow 3.1.7 imports the benchmark DAGs`, `single-host smoke (RustFlow, Airflow Local and Celery)`) |
 | E-015 | RSI-015 | V01 — `benchmarks/scripts/round_overlay.py` folds a re-run of existing repeats (the B12 `w5_cron_fleet` / `airflow-k8s` kind repeats) into a copy of the round they replace and scores the copy with `criterion3_gate.evaluate()`; refuses a re-run repeat the round does not hold, an existing output directory, and an overlay holding no measured repeat; writes `overlay.json` | the B12 re-run can be scored by one command: a kind-only re-run directory reads NOT MET (`round does not cover the single-host profile`), the overlaid copy reads the round's own verdict with exactly the overlaid repeat directories changed (their `summary.json` bytes equal the re-run's) and the base directory untouched, and an unknown repeat path or an existing output directory is refused with nothing written | assembling the re-run is a hand copy of the round (1,096 files, 8.8 MB) plus swapping 3 repeat directories (9 files each), with no record in the tree of which repeats came from the re-run; `benchmarks/tests` 145 tests (3 skipped), `test_bench.py` 58 | one command `round_overlay.py <round> <rerun> <out>` prints the replaced repeats and the gate verdict and writes `overlay.json`; 5 new tests in `RoundOverlayTests`; frozen metrics unchanged | accepted (a checked assembly step for the B12 re-run with tests; no product code) | `benchmarks/scripts/round_overlay.py`; 5 tests in `RoundOverlayTests`; probe on the committed round: `round_overlay.py benchmarks/results/2026-12-21/63319a5 <kind-only rerun> <out>` -> 3 repeats replaced (`kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00..02`), copy 110 repeats / 2 profiles / coverage complete / `NOT MET — 3 repeat(s) failed the correctness gate` (the copies were identical, so the verdict equals the base round's), a second run refuses `output directory already exists` rc 2; synthetic fixture: base NOT MET -> copy MET with only the two re-run repeats changed; `benchmarks/tests` 150 tests (3 skipped), `test_bench.py` 63 |
+| E-016 | RSI-016 | V01 — `benchmarks/scripts/round_overlay.py` accepts a re-run directory in the `run_suite.sh` layout (`<workload>/<engine>/repeat-NN`, what the `RFBench` node writes) by mapping each such repeat onto the round repeat with the same workload, engine and repeat number; unknown and ambiguous repeats are refused | the node's w5 re-run directory overlays the 2026-12-21 round in one command: the three `w5_cron_fleet` / `airflow-k8s` repeats are replaced, the copy reads the round's verdict with `coverage: complete`, and a run_suite-layout repeat the round does not hold or one that matches more than one round repeat is refused with nothing written (the round layout keeps working) | a copy of the three 2026-12-21 kind w5 repeats in the run_suite layout -> `refused: no measured repeat under the re-run directory`, rc 2 (`criterion3_gate.repeats` needs the 7-part `<profile>/raw/measured*/...` path); `benchmarks/tests` 150 tests (3 skipped), `test_bench.py` 63 | one command, 3 repeats replaced, `sources` names the re-run path of each replaced round repeat; 3 new tests in `RoundOverlayTests`; frozen metrics unchanged | accepted (one command overlays the node's re-run directory; no product code) | `benchmarks/scripts/round_overlay.py`; `benchmarks/tests/test_bench.py`; `benchmarks/README.md`; probe on the committed 2026-12-21 round: its 3 kind w5 repeats copied into the run_suite layout -> `refused: no measured repeat under the re-run directory` rc 2 before the change, after it `3 repeat(s) replaced`, `sources` = `w5_cron_fleet/airflow-k8s/repeat-00..02`, copy 110 repeats / 2 profiles / coverage complete / `NOT MET — 3 repeat(s) failed the correctness gate`, base untouched; `benchmarks/tests` 153 tests (3 skipped, +3), `test_bench.py` 66; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`) |
 
 ## B01 evaluation (2026-12-29, RSI-001)
 - B01 ("publication-ready benchmark summary") was evaluated first and **left blocked, not
@@ -359,3 +360,68 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   airflow-multi; kind has no cell for rustflow-k8s; kind has no w3_retry_timeout repeat to compare;
   3 repeat(s) failed the correctness gate`; the committed 2026-12-21 round still -> NOT MET with
   3 failures, 110 repeats, coverage complete.
+
+## RSI-016 re-rank (2026-12-30, before any code)
+- Re-ranked before coding — the seeded backlog is drained (B02..B16 done, B01 blocked on the
+  dedicated-host round), parity is empty (31 specs `implemented`, 1 `part implemented`, 0 unticked
+  boxes) and B12 is blocked on the `RFBench` node, so the ladder stays on the validation track.
+  Walking the B12 flow end to end after RSI-015 found the next break: `run_suite.sh` writes its
+  repeats at `<results>/<workload>/<engine>/repeat-NN` (the layout the README and the 2026-12-30
+  diagnostic repeat, `run/w5_cron_fleet/airflow-k8s/repeat-00`, show), while `round_overlay.py` reads
+  repeats through `criterion3_gate.repeats()`, which needs the 7-part round path
+  `<profile>/raw/measured*/<workload>/<engine>/repeat-NN`. Probe — the three 2026-12-21 kind w5
+  repeats copied into a run_suite-layout directory and passed to `round_overlay.py` ->
+  `refused: no measured repeat under the re-run directory`, rc 2. So the node's re-run output still
+  has to be hand-placed into the round layout before the overlay accepts it. New row **B17** is that
+  gap and ships as RSI-016: the overlay resolves a run_suite-layout repeat onto the round repeat
+  with the same workload, engine and repeat number when that is unique and refuses an unknown or
+  ambiguous one by name. Re-rank again at the start of RSI-017.
+- Baseline: `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5
+  <run_suite-layout copy of the 3 w5 repeats> <out>` -> `refused: no measured repeat under the
+  re-run directory`, rc 2, nothing written; `benchmarks/tests` 150 tests (3 skipped), `test_bench.py`
+  63.
+
+## RSI-016 — 2026-12-31 — V01 a run_suite-layout re-run directory overlays the round it replaces (bench tooling + docs)
+- Problem: after RSI-015 the B12 re-run still had a manual step. `run_suite.sh` writes its repeats at
+  `<results>/<workload>/<engine>/repeat-NN` (the README's results layout; the 2026-12-30 diagnostic
+  repeat on the node is `run/w5_cron_fleet/airflow-k8s/repeat-00`), while `round_overlay.py` reads
+  repeats through `criterion3_gate.repeats()`, which needs the 7-part round path
+  `<profile>/raw/measured*/<workload>/<engine>/repeat-NN`. Probe: the three 2026-12-21 kind
+  `w5_cron_fleet` / `airflow-k8s` repeats copied into a run_suite-layout directory ->
+  `refused: no measured repeat under the re-run directory`, rc 2, so the node's output had to be
+  hand-placed into the round layout first. Seeded backlog drained, parity empty, B12 blocked on the
+  `RFBench` node -> validation track (ladder step 3).
+- Change: `benchmarks/scripts/round_overlay.py` — `host_repeat_dirs()` reads repeats at
+  `<workload>/<engine>/repeat-NN/summary.json`; `resolve()` pairs each re-run repeat with the round
+  repeat it replaces (round-layout repeats as they are; a run_suite-layout repeat mapped onto the
+  unique round repeat with the same workload, engine and repeat number; an unknown repeat, a repeat
+  matching more than one round repeat and two re-run repeats claiming the same round repeat are
+  refused with nothing written); `overlay.json` gains `sources` (replaced round path -> re-run path).
+  `benchmarks/tests/test_bench.py` `RoundOverlayTests`: `write_host_repeat` + 3 new tests (a
+  run_suite-layout re-run maps and the copy reads MET, an unknown repeat is refused, an ambiguous one
+  is refused naming both candidates); `benchmarks/README.md` note. No `.rs` file touched.
+- Baseline metric: `round_overlay.py benchmarks/results/2026-12-21/63319a5 <run_suite-layout copy of
+  the 3 kind w5 repeats> <out>` -> `refused: no measured repeat under the re-run directory`, rc 2,
+  nothing written; `benchmarks/tests` 150 tests (3 skipped), `test_bench.py` 63; the 3 new tests
+  against the pre-change script -> `FAILED (failures=2, errors=1)`.
+- Candidate metric: same probe -> `replaced: kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00..02`,
+  `overlay: 3 repeat(s) ...`, `overlay.json` `sources` = each `w5_cron_fleet/airflow-k8s/repeat-NN`,
+  copy `2 profile(s)`, `38 cell(s)`, `110 repeat(s)`, `coverage: complete`,
+  `criterion 3: NOT MET — 3 repeat(s) failed the correctness gate` (the copied repeats are the base
+  round's own bytes), base round untouched (`git status` clean under `benchmarks/results/`); round
+  layout keeps working (RSI-015 tests unchanged); `benchmarks/tests` 153 tests (3 skipped, +3),
+  `test_bench.py` 66; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`,
+  `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 153 tests ... OK (skipped=3)`;
+  `cargo fmt --all -- --check` exit 0 locally; PR CI is the authority on merge.
+- Decision: accepted (one command overlays the node's re-run directory onto the round it replaces,
+  with tests that fail before the change; no product code, no release).
+- Lesson: a checker that reads only the layout its own tree uses rejects the output of the tool that
+  produces the data — walk the producing script's `--results` path before declaring the flow one
+  command; accept the producer's layout by key (workload, engine, repeat) and refuse ambiguity by
+  name rather than guessing a profile.
+- Next: RSI-017 — re-rank first; the remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
+  start: run them (`run_suite.sh --profile kind --engines airflow-k8s --workload w5_cron_fleet
+  --repeats 3`), then `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5
+  <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.

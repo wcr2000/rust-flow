@@ -256,3 +256,34 @@ experiments keep their numbers.
 - Decision: accepted (a checked assembly step for the B12 re-run with unit tests; no product code, no release).
 - Lesson: a fail-closed checker pushes the work upstream — once a partial input can never pass, the step that assembles the complete input must be a checked command too, with the refused cases named and a manifest in the result so a later reader can see which evidence was replaced.
 - Next: RSI-016 — re-rank first; the remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not start: run them, then `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
+
+## RSI-016 — 2026-12-31 — V01 a run_suite-layout re-run directory overlays the round it replaces (bench tooling + docs)
+- Problem: `run_suite.sh` writes repeats at `<results>/<workload>/<engine>/repeat-NN`, the layout the
+  `RFBench` node produced for the 2026-12-30 diagnostic repeat, but `round_overlay.py` read repeats
+  only through `criterion3_gate.repeats()` (7-part `<profile>/raw/measured*/...` path): the three
+  2026-12-21 kind w5 repeats in the run_suite layout were refused with `no measured repeat under the
+  re-run directory` (rc 2), so the B12 re-run output still had to be hand-placed into the round
+  layout. Seeded backlog drained, parity empty, B12 blocked on the node -> validation track.
+- Change: `benchmarks/scripts/round_overlay.py` — `host_repeat_dirs()`, `resolve()` (round-layout
+  repeats as they are; a run_suite-layout repeat mapped onto the unique round repeat with the same
+  workload/engine/repeat; unknown, ambiguous and doubly-claimed repeats refused with nothing
+  written), `overlay.json` `sources`; `benchmarks/tests/test_bench.py` `RoundOverlayTests`
+  `write_host_repeat` + 3 tests; `benchmarks/README.md`.
+- Baseline metric: `round_overlay.py benchmarks/results/2026-12-21/63319a5 <run_suite-layout copy of
+  the 3 kind w5 repeats> <out>` -> `refused: no measured repeat under the re-run directory`, rc 2;
+  the 3 new tests against the pre-change script -> `FAILED (failures=2, errors=1)`; `benchmarks/tests`
+  150 tests (3 skipped), `test_bench.py` 63.
+- Candidate metric: same probe -> 3 repeats replaced (`kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00..02`),
+  `sources` recorded, copy 110 repeats / 2 profiles / coverage complete / `criterion 3: NOT MET — 3
+  repeat(s) failed the correctness gate`, base untouched; `benchmarks/tests` 153 tests (3 skipped,
+  +3), `test_bench.py` 66; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`,
+  `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 153 tests ... OK (skipped=3)`;
+  `cargo fmt --all -- --check` exit 0 locally; PR CI is the authority on merge.
+- Decision: accepted (one command overlays the node's re-run directory; tests fail before the
+  change; no product code, no release).
+- Lesson: a checker that reads only its own tree's layout rejects what the producing script writes —
+  read the producer's `--results` path, accept its layout by key, refuse ambiguity by name.
+- Next: RSI-017 — re-rank first; the remaining validation slice is the three kind `w5_cron_fleet`
+  `airflow-k8s` repeats on the `RFBench` node (B12, main-session job): run them, then
+  `round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir> --check`.
