@@ -4,12 +4,12 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 ## Iteration status
 | | |
 |---|---|
-| Current iteration | RSI-010 — B11 loop prompt size: `scripts/loop_prompt_report.py` reads the cron output files (header characters plus a per-skill/loop-instruction split of the prompt body), a committed baseline records the latest prompt per job, and `--check` fails on a >20% growth (E-010) |
-| Last accepted change | RSI-010 — `scripts/loop_prompt_report.py` + `docs/rsi/loop_prompt_baseline.json` (1 job, 50 runs, latest 89,483 chars) + 25 unit tests; RSI-009 before it (`loop_iteration_report.py`, PR #52) |
-| Next iteration | RSI-011 — re-rank first; the seeded backlog is drained except B01 (blocked on the dedicated-host round), so the ladder moves to the validation track: one bounded docs/script/results slice for the dedicated-host round (a main-session job this loop only prepares for) |
+| Current iteration | RSI-011 — V01 validation (ADR-041 decision 3): `benchmarks/scripts/driver.py` drains an Airflow cron window before pausing the DAGs (`close_cron_window`, `wait_drained(targets=…)`, `run_ref`) and records `drain.targets` (E-011) |
+| Last accepted change | RSI-011 — `benchmarks/scripts/driver.py` (`close_cron_window`, `wait_drained(targets=…)`, `run_ref`) + 8 bench tooling tests in `CronDrainOrderTests`; no `.rs` file touched, no release. RSI-010 before it (`loop_prompt_report.py`, PR #53) |
+| Next iteration | RSI-012 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (`desktop-vqjkhuo`, B12) — a main-session job this loop must not start |
 | Budget | one unit per run, 100 tool iterations per loop run, one release per run |
 
-## System snapshot (measured 2026-12-30 at the RSI-009 branch head; `python3 scripts/rsi_metrics.py`)
+## System snapshot (measured 2026-12-30 at the RSI-011 branch head; `python3 scripts/rsi_metrics.py`)
 - Evaluate command: `python3 scripts/rsi_metrics.py` (add `--json` for a dict, `--out FILE` to save)
 - Release: `v0.1.1`, published, 9 assets (v0.1.0 released earlier the same day); RSI-004, RSI-005, RSI-006 and RSI-007 are tooling/test/docs-only and the benchmark harness fix + AF-K diagnostic record (PR #46, PR #47) are docs/scripts only, so no release shipped for them
 - Specs: 32 files — 31 implemented, 1 part implemented (`RF-201`), 0 unchecked acceptance boxes
@@ -22,6 +22,7 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 - Loop iteration budget (RSI-009): `docs/rsi/loop_iteration_baseline.json` at `7a82476`, 1 job enforced (137 runs): `rustflow-hourly-loop` median 56.0 model round-trips (min 8, max 98, p90 70), cap_hits 0 of 137, 9 runs at >= 100 tool calls; reproduce with `python3 scripts/loop_iteration_report.py --input loop_runs.json --check` (the snapshot is exported from the Hermes session store and never committed)
 - Loop prompt size (RSI-010): `docs/rsi/loop_prompt_baseline.json` at `1210ae9` (2026-12-30), 1 job enforced (`rustflow-hourly-loop`, 50 runs 2026-12-25 .. 2026-12-30): latest 89,483 chars (median 60,038.0, min 55,086, max 89,483), latest split rustflow-dev 50,554 / github-pr-workflow 28,887 / loop instructions 10,018; reproduce with `python3 scripts/loop_prompt_report.py --input <cron output dir> --check` (the cron output files are local and never committed)
 - Spec-to-test traceability (RSI-007): `specs_cited 31` of 32 (`RF-201` is `part implemented` and exempt), `test_citations 98`, `citations_missing 0`, `names_missing 0`; reproduce with `python3 scripts/spec_test_trace.py --check`
+- Airflow cron drain (RSI-011, validation): `benchmarks/scripts/driver.py` `close_cron_window` — an `engine=airflow` cron window snapshots the pending DagRuns at window close, drains them with the DAGs still unpaused (runs created after the window are ignored; `collect.py` drops them by `run_after`) and pauses afterwards; RustFlow keeps pause-before-drain; reproduce with `python3 -m unittest discover -s benchmarks/tests -p test_bench.py` (`CronDrainOrderTests`, 8 tests). Criterion 3 of `benchmarks/PLAN.md` still needs the three kind repeats on the node (B12)
 
 ## Recorded maintainer answers
 - 2026-12-29 (recorded 2026-12-30): benchmark numbers MAY be published per `docs/sop/BENCHMARK_PROTOCOL.md` once criterion 3 of `benchmarks/PLAN.md` is met on a dedicated-host round. B01 stays blocked until that round; the round runs on the RFBench WSL2 distro on `desktop-vqjkhuo` and is a main-session job (the loop only prepares scripts and packages results).

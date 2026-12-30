@@ -197,3 +197,23 @@ experiments keep their numbers.
 - Decision: accepted (recorded latest-prompt baseline + a check that fails only on a >20% growth).
 - Lesson: the prompt is a step function re-sent every iteration — budget the latest run, and split it by section so the growth is attributable.
 - Next: RSI-011 — re-rank first (seeded backlog drained except B01, blocked).
+
+## RSI-011 — 2026-12-30 — V01 ADR-041 decision 3: Airflow cron drain order (bench tooling + docs)
+- Problem: `driver.py` paused the cron DAGs before draining; an Airflow pause also freezes scheduling of
+  queued task instances (ADR-041), so the drain waited on runs the scheduler would never start
+  (`still_pending: 49` after 900.4 s in the 2026-12-30 diagnostic repeat) and criterion 3 of
+  `benchmarks/PLAN.md` could not pass on a re-run. Seeded backlog drained, parity empty -> validation track.
+- Change: `benchmarks/scripts/driver.py` — `run_ref`, `close_cron_window`, `wait_drained(targets=…)`,
+  `Airflow.pending_runs` tags its `pipeline`, cron `finally:` uses `close_cron_window` and records
+  `drain.targets`; `benchmarks/tests/test_bench.py` `CronDrainOrderTests` (8 tests); `benchmarks/PLAN.md`.
+- Baseline metric: frozen-engine probe pause-then-drain -> `{'drained': False, 'still_pending': 1}`; the 8
+  new tests error against the pre-change driver; `benchmarks/tests` 122 tests.
+- Candidate metric: drain-then-pause for Airflow -> `{'drained': True, 'still_pending': 0, 'targets': 1}`
+  then paused; post-window DagRuns ignored; RustFlow order unchanged `[("pause", True), "poll"]`;
+  `benchmarks/tests` 130 tests (3 skipped); frozen metrics unchanged.
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 130 tests ... OK (skipped=3)`;
+  `cargo fmt --all -- --check` exit 0 locally; PR CI recorded in `RSI_EXPERIMENTS.md` (E-011).
+- Decision: accepted (ADR-041 decision 3 with bench tests that fail before the change; no product code).
+- Lesson: an engine's pause is not one behaviour — snapshot the in-flight set at window close and drain
+  that set before pausing on Airflow, while an unpaused cron schedule keeps creating runs.
+- Next: RSI-012 — re-rank first; the remaining validation slice is the three kind repeats on the node (B12).

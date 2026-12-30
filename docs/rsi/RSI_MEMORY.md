@@ -105,3 +105,10 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   prompt of a job is >20% above `docs/rsi/loop_prompt_baseline.json` (the metric is the latest run,
   not the median: the prompt is a step function). Evidence: RSI-010, 50 runs, latest 89,483 chars
   (rustflow-dev 50,554, github-pr-workflow 28,887, loop instructions 10,018), +62% in five days.
+- **An engine's pause is not one behaviour: drain before pausing on Airflow.** Airflow's pause also
+  freezes scheduling for task instances that are already queued, so a drain that runs after the pause
+  waits on runs the scheduler will never start (19 ready task instances stayed `scheduled` for 900 s on
+  kind, ADR-041). Snapshot the in-flight run set when the window closes and wait for that set — an
+  unpaused cron schedule keeps creating DagRuns — then pause; RustFlow's pause only stops new runs, so
+  its order stays pause-then-drain. Evidence: RSI-011, `close_cron_window` in
+  `benchmarks/scripts/driver.py`, `CronDrainOrderTests`.
