@@ -77,6 +77,13 @@ empty and their `state` is the recorded one (`queued`, `scheduled`, `running`, o
 so a non-drained window does not export as all-success. `summary.json` counts them in
 `correctness.tasks_not_started` and leaves them out of every latency metric.
 
+A cron window measures the runs due at or before `window.end_ms` (RSI-012). A drain-first Airflow
+close (ADR-041) keeps the DAGs unpaused while the in-flight runs drain, so the cron schedule keeps
+creating DagRuns after the close and the pause then freezes them `running`; `collect.py` exports them
+inside its ±330 s margin and `summary.json` reports them as `post_window_runs` / `post_window_attempts`.
+They stay out of `run_states`, the correctness gate and every latency metric, and an effect their own
+attempt consumed is not counted as a duplicate.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.

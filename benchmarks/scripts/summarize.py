@@ -20,6 +20,11 @@ Metrics (all from raw samples; n is reported with every percentile):
   retry_gap_ms      failed attempt end -> next attempt start (w3)
   timeout_ms        attempt start -> attempt end for timed-out attempts (w3)
 
+A cron window measures the runs due at or before it closed: runs the unpaused
+cron schedule creates while a drain-first Airflow close drains (ADR-041) are
+exported by collect.py inside its margin but counted only as
+`post_window_runs` / `post_window_attempts`, never in correctness or a metric.
+
 Unknown values are null, never 0.
 """
 
@@ -52,6 +57,18 @@ def failed_attempt_count(attempts: list[dict]) -> int:
 def before_window(due_ms, window_start_ms) -> bool:
     """A cron run due before the window opened is a catch-up, not a measurement (bug 4)."""
     return due_ms is not None and window_start_ms is not None and due_ms < window_start_ms
+
+
+def post_window(x: dict, win: dict) -> bool:
+    """A cron window measures the runs due at or before it closed (ADR-041, RSI-012).
+
+    A drain-first Airflow close keeps the DAGs unpaused while the in-flight runs
+    drain, so the cron schedule keeps creating DagRuns after ``end_ms`` and the
+    pause then freezes them ``running``; collect.py exports them inside its
+    +-330 s margin.  They are not runs of this window: their state, unstarted
+    tasks and latency samples must not reach the correctness gate or a metric."""
+    return (win.get("kind") == "cron" and win.get("end_ms") is not None
+            and x["run_due_ms"] is not None and x["run_due_ms"] > win["end_ms"])
 
 
 SCHEMA = ["run_id", "engine", "version", "commit", "profile", "workload", "repeat",
@@ -159,7 +176,11 @@ def main(argv: list[str] | None = None) -> int:
                 r[k] = num(r[k])
             attempts.append(r)
     effects = load_effects(Path(a.sink), set(win["pipelines"]))
+    # Every exported attempt consumes its own effect first (a post-window run that
+    # finished a task before the pause wrote one), then the window's runs are kept.
     match_effects(attempts, effects)
+    post_window_rows = [x for x in attempts if post_window(x, win)]
+    attempts = [x for x in attempts if not post_window(x, win)]
 
     # Key by (pipeline, run_id): Airflow names scheduled runs by their logical date
     # (scheduled__<ts>), so DAGs firing on the same tick share a run_id.
@@ -239,7 +260,9 @@ def main(argv: list[str] | None = None) -> int:
     unmatched_ok = sum(1 for x in attempts if x["state"] in OK_STATES
                        and "user_start_ms" not in x
                        and (x["pipeline"], x["task_id"]) not in producer)
-    duplicate_effects = max(0, len(effects) - ok_attempts)
+    post_window_effects = sum(1 for x in post_window_rows if "user_start_ms" in x
+                              and (x["pipeline"], x["task_id"]) not in producer)
+    duplicate_effects = max(0, len(effects) - ok_attempts - post_window_effects)
     lost = [r for r in runs_triggered if r.get("final_state") is None and r.get("timed_out_waiting")]
     known_runs = {x["run_id"] for x in attempts}
     if win["kind"] != "cron":
@@ -265,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
         "runs_triggered": len(runs_triggered),
         "runs_seen": len(run_states),
         "pre_window_runs": pre_window,
+        "post_window_runs": len({(x["pipeline"], x["run_id"]) for x in post_window_rows}),
+        "post_window_attempts": len(post_window_rows),
         "run_states": {s: list(run_states.values()).count(s) for s in set(run_states.values())},
         "attempts": len(attempts),
         "effects": len(effects),

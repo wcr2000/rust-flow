@@ -112,3 +112,11 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   unpaused cron schedule keeps creating DagRuns — then pause; RustFlow's pause only stops new runs, so
   its order stays pause-then-drain. Evidence: RSI-011, `close_cron_window` in
   `benchmarks/scripts/driver.py`, `CronDrainOrderTests`.
+- **A cron window is the set of runs due at or before it closed.** A drain-first Airflow close keeps
+  the DAGs unpaused, so the cron schedule creates DagRuns after `end_ms` (1-minute `w5` DAGs) and the
+  pause freezes them `running`; `collect.py` exports them inside its ±330 s margin and a summarizer that
+  counts every exported attempt fails a drained window (`correctness.pass False`, `dispatch_ms` polluted).
+  Scope the reading side to `run_due_ms <= end_ms`, report the excluded rows (`post_window_runs` /
+  `post_window_attempts`), and subtract the effects their own attempts consumed before calling anything
+  a duplicate. Evidence: RSI-012, `post_window` in `benchmarks/scripts/summarize.py`,
+  `SummarizePostWindowTests`.
