@@ -112,6 +112,47 @@ Job-level durations are not in the runs API (they need one `/actions/runs/<id>/j
 run), so the metric is workflow run wall time; a per-job breakdown can be added later without
 changing this definition.
 
+## RSI-009 note (2026-12-30)
+
+New metric `loop_iterations_median` per loop job (RSI_BACKLOG row B08): the median number of
+model round-trips (`api_call_count`) of the finished runs in a snapshot exported from the loop's
+Hermes session store. `tool_call_count` is recorded in the snapshot but not budgeted (one turn can
+call several tools, so it is never smaller than the round-trip count). Suppressed, missed and
+unfinished runs are ignored. Threshold: `--check` fails when an enforced job's median is **>20%**
+above its baseline median, or when the snapshot has more finished runs at the 100-iteration cap
+than the baseline recorded.
+
+Baseline `docs/rsi/loop_iteration_baseline.json` recorded at `7a82476` (2026-12-30) from the
+137-run snapshot (2026-12-19 .. 2026-12-30):
+
+| Job | Runs | Median | Min | Max | At cap (100) | Enforced |
+|---|---|---|---|---|---|---|
+| `rustflow-hourly-loop` | 137 | 56.0 | 8 | 98 | 0 | yes |
+
+Reproduce (the snapshot names local sessions and is never committed):
+
+```sh
+python3 - <<'PY'
+import sqlite3, json, datetime
+con = sqlite3.connect("C:/Users/Administrator/AppData/Local/hermes/state.db")
+iso = lambda t: datetime.datetime.fromtimestamp(t).strftime("%Y-%m-%dT%H:%M:%S") if t else None
+rows = con.execute("select title, started_at, ended_at, end_reason, api_call_count, tool_call_count "
+                   "from sessions where source='cron' and title like 'rustflow-hourly-loop%'").fetchall()
+runs = [{"job": t.split(" \u00b7 ")[0].strip(), "started_at": iso(s), "ended_at": iso(e),
+         "end_reason": r, "iterations": a, "tool_calls": c} for t, s, e, r, a, c in rows]
+json.dump({"runs": runs}, open("loop_runs.json", "w", encoding="utf-8"), indent=1)
+PY
+python3 scripts/loop_iteration_report.py --input loop_runs.json             # medians vs baseline
+python3 scripts/loop_iteration_report.py --input loop_runs.json --check     # exit 1 on a budget regression
+python3 scripts/loop_iteration_report.py --input loop_runs.json --record docs/rsi/loop_iteration_baseline.json \
+  --commit <sha> --date <YYYY-MM-DD>                                        # re-record after a deliberate change
+```
+
+The frozen metrics are unchanged by RSI-009 (no `.rs` file is touched): `python3 scripts/rsi_metrics.py`
+prints `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`,
+`specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`,
+`benchmark_result_sets 5`; `benchmarks/tests` runs 97 tests (3 skipped).
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts
