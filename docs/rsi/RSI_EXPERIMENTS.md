@@ -425,3 +425,27 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   start: run them (`run_suite.sh --profile kind --engines airflow-k8s --workload w5_cron_fleet
   --repeats 3`), then `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5
   <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
+## RSI-017 re-rank (2026-12-31, before any code)
+- Re-ranked before coding — the seeded backlog is drained (B02..B17 done, B01 blocked on the
+  dedicated-host round), parity is empty (31 specs `implemented`, 1 `part implemented`, 0 unticked
+  boxes) and B12 is blocked on the `RFBench` node, so the ladder stays on the validation track.
+  Walking the B12 re-run command the handoff names after RSI-016 (`run_suite.sh --profile kind
+  --engines airflow-k8s --workload w5_cron_fleet --repeats 3`) showed it drops the window length the
+  round recorded: `driver.py` falls back to the spec's `observe_minutes` 30 for w5 when `--minutes`
+  is not given, while all three 2026-12-21 kind w5 repeats record `window.json` `minutes: 2.0`; it
+  carries no `--results` either, so `run_suite.sh` would default to `benchmarks/results/<date>/<commit>`
+  on the node. New row **B18** is that gap and ships as RSI-017: `benchmarks/scripts/rerun_plan.py
+  <round> <selector>` reads the re-run command for a set of round repeats from the round's own
+  `window.json`/`summary.json` — profile, engine, workload, recorded pipelines, repeat count and the
+  recorded `--minutes`/`--rate`/`--runs` — prints `--results <rerun-dir>` as a literal placeholder,
+  and refuses by name a cell whose repeats are not numbered from 0, whose repeats disagree on a
+  recorded parameter, or that has no `window.json`. Re-rank again at the start of RSI-018.
+- Hypothesis (E-017): `python3 benchmarks/scripts/rerun_plan.py benchmarks/results/2026-12-21/63319a5
+  kind/raw/measured/w5_cron_fleet/airflow-k8s` prints one command with `--profile kind --engines
+  airflow-k8s --workload w5_cron_fleet`, the 20 recorded `--pipelines`, `--repeats 3 --minutes 2`,
+  no `--rate`/`--runs` and `--results <rerun-dir>`; a serial fixture cell with 2 pipelines and
+  `runs_triggered 4` prints `--runs 2`, a poisson cell with `rate_per_minute 30`/`minutes 1` prints
+  `--rate 30 --minutes 1`; a cell holding only repeat-02 is refused naming it and the 3 repeats
+  needed; repeats disagreeing on `minutes` are refused naming the field. Expected metric: re-run
+  parameters per B12 command 5 hand-copied -> 1 derived from the round (0 wrong); `benchmarks/tests`
+  153 -> 158 tests; frozen metrics unchanged.
