@@ -510,6 +510,159 @@ class WindowFixTests(unittest.TestCase):
         self.assertIn("engine unreachable", res["error"])
 
 
+class CronDrainOrderTests(unittest.TestCase):
+    """ADR-041 decision 3: an Airflow pause freezes queued task instances, so an
+    Airflow cron window drains the runs that existed at window close with the DAGs
+    still unpaused and pauses afterwards; RustFlow keeps pause-before-drain."""
+
+    def test_airflow_cron_drains_while_unpaused_then_pauses(self):
+        class Engine:
+            def __init__(self):
+                self.pending = [{"pipeline": "p", "dag_run_id": "r1", "state": "queued"}]
+                self.paused = False
+                self.polls = 0
+                self.events = []
+
+            def pending_runs(self, pipelines):
+                self.polls += 1
+                self.events.append(("poll", self.paused))
+                if self.paused:
+                    return list(self.pending)  # a pause freezes the queued run
+                if self.polls >= 2:
+                    self.pending = []
+                return list(self.pending)
+
+            def set_paused(self, pipeline, paused):
+                self.events.append(("pause", pipeline, paused))
+                self.paused = paused
+
+        e = Engine()
+        drain, errors = driver.close_cron_window(e, ["p"], 5, "airflow")
+        self.assertEqual(errors, [])
+        self.assertTrue(drain["drained"])
+        self.assertEqual(drain["still_pending"], 0)
+        self.assertEqual(drain["targets"], 1)
+        self.assertTrue(e.paused)
+        # every drain poll ran unpaused and the pause came last
+        self.assertEqual(e.events[-1], ("pause", "p", True))
+        self.assertTrue(all(not ev[1] for ev in e.events if ev[0] == "poll"))
+
+    def test_airflow_cron_ignores_dag_runs_created_after_the_window_closed(self):
+        class Engine:
+            """The DAGs stay unpaused, so the cron schedule keeps creating DagRuns."""
+
+            def __init__(self):
+                self.polls = 0
+                self.paused = False
+
+            def pending_runs(self, pipelines):
+                self.polls += 1
+                out = []
+                if self.polls >= 2:
+                    out.append({"pipeline": "p", "dag_run_id": f"after-{self.polls}",
+                                "state": "queued"})
+                if self.polls < 3:
+                    out.append({"pipeline": "p", "dag_run_id": "target", "state": "queued"})
+                return out
+
+            def set_paused(self, pipeline, paused):
+                self.paused = paused
+
+        e = Engine()
+        drain, errors = driver.close_cron_window(e, ["p"], 5, "airflow")
+        self.assertEqual(errors, [])
+        self.assertEqual(drain["targets"], 1)
+        self.assertTrue(drain["drained"])
+        self.assertEqual(drain["still_pending"], 0)
+        self.assertTrue(e.paused)
+
+    def test_airflow_cron_reports_a_target_that_never_finishes(self):
+        class Engine:
+            def __init__(self):
+                self.paused = False
+
+            def pending_runs(self, pipelines):
+                return [{"pipeline": "p", "dag_run_id": "stuck", "state": "scheduled"}]
+
+            def set_paused(self, pipeline, paused):
+                self.paused = paused
+
+        e = Engine()
+        drain, errors = driver.close_cron_window(e, ["p"], 0, "airflow")
+        self.assertEqual(errors, [])
+        self.assertFalse(drain["drained"])
+        self.assertEqual(drain["still_pending"], 1)
+        self.assertEqual(drain["targets"], 1)
+        self.assertTrue(e.paused)
+
+    def test_airflow_cron_pauses_even_when_the_snapshot_fails(self):
+        class Engine:
+            def __init__(self):
+                self.paused = False
+                self.calls = 0
+
+            def pending_runs(self, pipelines):
+                self.calls += 1
+                raise RuntimeError("scheduler unreachable")
+
+            def set_paused(self, pipeline, paused):
+                self.paused = paused
+
+        e = Engine()
+        drain, errors = driver.close_cron_window(e, ["p"], 5, "airflow")
+        self.assertFalse(drain["drained"])
+        self.assertIn("scheduler unreachable", drain["error"])
+        self.assertEqual(e.calls, 1)  # the snapshot failed; no drain loop ran
+        self.assertTrue(e.paused)
+
+    def test_rustflow_cron_still_pauses_before_draining(self):
+        class Engine:
+            def __init__(self):
+                self.events = []
+
+            def pending_runs(self, pipelines):
+                self.events.append("poll")
+                return []
+
+            def set_paused(self, pipeline, paused):
+                self.events.append(("pause", paused))
+
+        e = Engine()
+        drain, errors = driver.close_cron_window(e, ["p"], 5, "rustflow")
+        self.assertEqual(errors, [])
+        self.assertEqual(drain, {"drained": True, "waited_ms": 0, "still_pending": 0})
+        self.assertEqual(e.events, [("pause", True), "poll"])
+
+    def test_a_failing_pause_is_reported_and_the_drain_stands(self):
+        class Engine:
+            def pending_runs(self, pipelines):
+                return []
+
+            def set_paused(self, pipeline, paused):
+                raise RuntimeError("auth expired")
+
+        drain, errors = driver.close_cron_window(Engine(), ["p1", "p2"], 5, "airflow")
+        self.assertTrue(drain["drained"])
+        self.assertEqual(len(errors), 2)
+        self.assertTrue(errors[0].startswith("p1: "))
+        self.assertIn("auth expired", errors[0])
+
+    def test_airflow_pending_runs_name_their_dag(self):
+        class FakeHttp:
+            def call(self, method, path, body=None, headers=None):
+                return 200, {"dag_runs": [{"dag_run_id": "a", "state": "running"},
+                                          {"dag_run_id": "b", "state": "success"}]}
+
+        eng = driver.Airflow.__new__(driver.Airflow)
+        eng.http = FakeHttp()
+        rows = eng.pending_runs(["w5_m01"])
+        self.assertEqual([(r["pipeline"], r["dag_run_id"]) for r in rows], [("w5_m01", "a")])
+
+    def test_run_ref_identifies_both_engines(self):
+        self.assertEqual(driver.run_ref({"dag_run_id": "x", "pipeline": "p"}), ("p", "x"))
+        self.assertEqual(driver.run_ref({"run_id": "r1"}), ("", "r1"))
+
+
 class CollectAirflowTests(unittest.TestCase):
     def test_unstarted_task_instances_are_exported(self):
         # ADR-039 decision 5: the collector used to drop `t.start_date IS NULL`,
