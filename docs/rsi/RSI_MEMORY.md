@@ -125,5 +125,10 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   it reads the `summary.json` every measured repeat already has (`correctness.pass` and its counters,
   `run_states`) and must be proved against the recorded rounds before it is trusted on the next one
   (2026-12-21: 3 failing `kind/w5_cron_fleet/airflow-k8s` repeats of 110; 2026-12-19: 1 of 104, under
-  the older `measured_kind` layout — read both layouts). Score the repeats present in the directory and
-  say so: a partial directory is not a full-round verdict. Evidence: RSI-013, `Criterion3GateTests`.
+  the older `measured_kind` layout — read both layouts). Evidence: RSI-013, `Criterion3GateTests`.
+- **A checker that scores only what it finds is fail-open.** `criterion3_gate.py` read `criterion 3: MET` on
+  a single-host-only copy of the 2026-12-21 round (79 repeats), a kind-only copy (28) and a copy without the
+  `w3_retry_timeout` cell (64) until RSI-014 added `PLAN_SETUPS` + `coverage()`: the verdict requires both
+  profiles, the six setups of `benchmarks/PLAN.md` and a w3 comparison in each profile. Encode the expected
+  coverage in the checker and prove it by flipping a partial copy of a real round to NOT MET with a named
+  reason; a partial directory must never produce a MET. Evidence: RSI-014, `Criterion3GateTests`.
