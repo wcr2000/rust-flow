@@ -746,5 +746,141 @@ class SummarizeUnstartedTests(unittest.TestCase):
             self.assertFalse(s["correctness"]["pass"])
 
 
+class SummarizePostWindowTests(unittest.TestCase):
+    """RSI-012 / ADR-041: a drain-first Airflow cron close keeps the DAGs unpaused
+    while the in-flight runs drain, so the cron schedule creates DagRuns after
+    end_ms (collect.py exports them inside its +-330 s margin) and the pause then
+    freezes them running. They are not runs of the window."""
+
+    START, END = 1_000_000, 1_060_000
+    P = "w1_seq_d100ms"
+
+    def row(self, run, due, state, tid, astate, start=None, end=None, queued=None):
+        r = {c: "" for c in collect.COLUMNS} | {
+            "engine": "airflow", "pipeline": self.P, "run_id": run, "trigger": "schedule",
+            "run_due_ms": due, "run_created_ms": due, "run_start_ms": due + 5,
+            "run_state": state, "task_id": tid, "attempt": 1, "state": astate,
+            "ready_ms": (start - 20) if start else queued, "queued_ms": queued or start}
+        if start is not None:
+            r["start_ms"], r["end_ms"] = start, end
+        return r
+
+    def effect(self, tid, start):
+        return {"engine": "airflow", "pipeline": self.P, "task_id": tid, "item": None, "pid": 1,
+                "result_hash": bench_spec.result_hash(self.P, tid, None, "rf-bench-1"),
+                "user_start_ns": (start + 30) * 1_000_000,
+                "user_end_ns": (start + 130) * 1_000_000}
+
+    def finished_run(self, run, due, rows, effects, t0, tasks=20):
+        t = t0
+        for i in range(1, tasks + 1):
+            tid = f"t{i:02d}"
+            rows.append(self.row(run, due, "success", tid, "success", t, t + 150, t))
+            effects.append(self.effect(tid, t))
+            t += 200
+        return t
+
+    def summarize_dir(self, d, rows, effects, kind="cron"):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "window.json").write_text(json.dumps({
+            "engine": "airflow", "workload": "w1_sequential", "pipelines": [self.P],
+            "kind": kind, "repeat": 0, "start_ms": self.START, "end_ms": self.END}))
+        (d / "runs.jsonl").write_text("")
+        with open(d / "attempts.csv", "w", newline="") as f:
+            wr = csv.DictWriter(f, fieldnames=collect.COLUMNS)
+            wr.writeheader()
+            wr.writerows(rows)
+        (d / "effects.jsonl").write_text("".join(json.dumps(e) + "\n" for e in effects))
+        rc = summarize.main(["--results", str(d), "--sink", str(d)])
+        return rc, json.loads((d / "summary.json").read_text())
+
+    def fixture(self):
+        rows, effects = [], []
+        self.finished_run("catchup", self.START - 60_000, rows, effects, self.START + 1_000)
+        self.finished_run("r1", self.START + 10_000, rows, effects, self.START + 11_000)
+        # post-window DagRuns the unpaused tick created while draining: r2 finished
+        # one task before the pause and is frozen running with 2 tasks scheduled;
+        # r3 is frozen with its first task scheduled. 4 rows, 1 effect.
+        rows.append(self.row("r2", self.END + 60_000, "running", "t01", "success",
+                             self.END + 70_000, self.END + 70_150, self.END + 70_000))
+        effects.append(self.effect("t01", self.END + 70_000))
+        for i in (2, 3):
+            rows.append(self.row("r2", self.END + 60_000, "running", f"t{i:02d}", "scheduled",
+                                 queued=self.END + 70_300))
+        rows.append(self.row("r3", self.END + 120_000, "running", "t01", "scheduled",
+                             queued=self.END + 130_000))
+        return rows, effects
+
+    def test_post_window_runs_are_not_part_of_a_cron_window(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, s = self.summarize_dir(Path(td, "repeat-00"), *self.fixture())
+            self.assertEqual(rc, 0)
+            self.assertEqual(s["attempts"], 40)          # 44 exported, 4 post-window
+            self.assertEqual(s["post_window_runs"], 2)
+            self.assertEqual(s["post_window_attempts"], 4)
+            self.assertEqual(s["runs_seen"], 2)
+            self.assertEqual(s["run_states"], {"success": 2})
+            self.assertTrue(s["correctness"]["pass"])
+            self.assertEqual(s["correctness"]["tasks_not_started"], 0)
+            self.assertEqual(s["correctness"]["duplicate_effects"], 0)
+            self.assertEqual(s["metrics_ms"]["dispatch_ms"]["n"], 20)
+            self.assertEqual(s["metrics_ms"]["first_task_ms"]["n"], 1)
+
+    def test_a_post_window_run_that_finished_its_tasks_adds_no_duplicate(self):
+        with tempfile.TemporaryDirectory() as td:
+            rows, effects = [], []
+            self.finished_run("r1", self.START + 10_000, rows, effects, self.START + 11_000)
+            t = self.END + 70_000
+            for i in (1, 2):
+                tid = f"t{i:02d}"
+                rows.append(self.row("r2", self.END + 60_000, "success", tid, "success",
+                                     t, t + 150, t))
+                effects.append(self.effect(tid, t))
+                t += 200
+            rc, s = self.summarize_dir(Path(td, "repeat-00"), rows, effects)
+            self.assertEqual(rc, 0)
+            self.assertEqual(s["post_window_runs"], 1)
+            self.assertEqual(s["correctness"]["duplicate_effects"], 0)
+            self.assertTrue(s["correctness"]["pass"])
+            self.assertEqual(s["metrics_ms"]["dispatch_ms"]["n"], 20)
+
+    def test_an_unfinished_in_window_run_still_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            rows, effects = [], []
+            self.finished_run("r1", self.START + 10_000, rows, effects, self.START + 11_000,
+                              tasks=19)
+            for x in rows:  # the run itself is still running when it is collected
+                x["run_state"] = "running"
+            rows.append(self.row("r1", self.START + 10_000, "running", "t20", "queued",
+                                 queued=self.END - 500))
+            rc, s = self.summarize_dir(Path(td, "repeat-00"), rows, effects)
+            self.assertEqual(rc, 0)
+            self.assertEqual(s["post_window_runs"], 0)
+            self.assertFalse(s["correctness"]["pass"])
+            self.assertEqual(s["correctness"]["tasks_not_started"], 1)
+
+    def test_a_run_due_at_window_close_is_in_the_window(self):
+        with tempfile.TemporaryDirectory() as td:
+            rows, effects = [], []
+            self.finished_run("r1", self.END, rows, effects, self.END + 1_000)
+            rc, s = self.summarize_dir(Path(td, "repeat-00"), rows, effects)
+            self.assertEqual(rc, 0)
+            self.assertEqual(s["post_window_runs"], 0)
+            self.assertEqual(s["runs_seen"], 1)
+            self.assertTrue(s["correctness"]["pass"])
+
+    def test_the_filter_applies_to_cron_windows_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            rows, effects = [], []
+            self.finished_run("r1", self.START + 10_000, rows, effects, self.START + 11_000)
+            rows.append(self.row("r2", self.END + 60_000, "running", "t01", "scheduled",
+                                 queued=self.END + 70_000))
+            rc, s = self.summarize_dir(Path(td, "repeat-00"), rows, effects, kind="serial")
+            self.assertEqual(rc, 0)
+            self.assertEqual(s["post_window_runs"], 0)
+            self.assertEqual(s["runs_seen"], 2)
+            self.assertFalse(s["correctness"]["pass"])
+
+
 if __name__ == "__main__":
     unittest.main()
