@@ -197,3 +197,30 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 - Decision: accepted (a committed latest-prompt baseline per loop job plus a check that fails on a >20% growth; the section split names the block that holds most of the prompt without budgeting it separately).
 - Lesson: the prompt is a step function re-sent every iteration, so budget the latest run rather than a median; split the body into its skill and instruction blocks so growth is attributable, and keep the snapshot (cron output files with session transcripts) out of the repo like the iteration snapshot.
 - Next: RSI-011 — re-rank first; the seeded backlog is drained except B01 (blocked on the dedicated-host round), so the next unit is a validation-track slice.
+
+## RSI-011 re-rank (2026-12-30, before any code)
+- The seeded backlog is drained: B02..B11 are done and B01 stays blocked on the dedicated-host round
+  (criterion 3 of `benchmarks/PLAN.md` unmet; the round is a main-session job this loop only prepares
+  for). Parity (ladder step 2) is empty: 31 specs `implemented`, 1 `part implemented` (`RF-201`), no
+  unticked acceptance box. The ladder moves to step 3, the validation track.
+- **ADR-041 decision 3** names the next bounded slice for the AF-K `w5_cron_fleet` `airflow-k8s` drain:
+  `benchmarks/scripts/driver.py` pauses every DAG in the cron `finally:` block and only then calls
+  `wait_drained`, but an Airflow pause also freezes scheduling of task instances that are already
+  queued. In the 2026-12-30 diagnostic repeat (`benchmarks/results/2026-12-30/816ad82d/w5-afk-drain-diag.md`)
+  19 task instances were ready before the pause and never got a queue time, 65 successors never
+  started, and `still_pending` stayed 49 after 900.4 s. Until the driver drains first, a re-run of the
+  three `63319a5` kind repeats cannot pass criterion 3 whatever the engine does.
+- Candidate: in `driver.py`, for `engine == airflow` and `kind == cron` only, snapshot the pending runs
+  when the window closes, drain those targets while the DAGs are still unpaused (DagRuns created after
+  the window are ignored, so the unpaused cron schedule cannot hold the drain open), then pause and
+  record `drain.targets`. RustFlow keeps pause-before-drain (its pause stops new runs only). New
+  `close_cron_window` helper + `wait_drained(targets=...)`, covered by bench tooling tests.
+- Hypothesis: with the current order a fake Airflow engine that freezes queued runs while paused gives
+  `drained: false` and `still_pending: 1`; with the fix the same engine gives `drained: true`,
+  `still_pending: 0`, `targets: 1` and is paused only after the drain; a DagRun that appears after the
+  snapshot does not hold the drain open; RustFlow still pauses before its first drain poll. Frozen
+  metrics do not move (no `.rs` file is touched).
+- Expected result: accepted if the new bench tooling tests pass locally, `python3 -m unittest discover
+  -s benchmarks/tests` stays green, and PR CI is green. The real gate (criterion 3) still needs the
+  three kind repeats on the node, which this loop must not start.
+- Rollback: revert `benchmarks/scripts/driver.py` and its tests (no product code touched).

@@ -2,6 +2,13 @@
 Ranked improvement opportunities. Re-rank on every iteration; each item names
 the metric it would move (see `RSI_BENCHMARKS.md`) and one line of evidence.
 Scores: impact / feasibility / cost (higher is cheaper) / risk (higher is safer), 1-5 each.
+Ranking note (RSI-011): re-ranked before coding — the seeded backlog is drained (B02..B11 done, B01
+blocked on the dedicated-host round) and parity has no open item, so the ladder moves to the
+validation track: ADR-041 decision 3, the `driver.py` cron drain for Airflow (drain the runs that
+existed at window close while the DAGs are still unpaused, then pause), ships with bench tooling
+tests. Once that lands, the next validation slice is the three `w5_cron_fleet` `airflow-k8s` kind
+repeats on the `desktop-vqjkhuo` node — a main-session job this loop must not start (B12, blocked
+on the node). Re-rank again at the start of RSI-012.
 Ranking note (RSI-010): re-ranked before coding — **B11** first (loop prompt size): it is the only
 unblocked seeded row left (B01 stays blocked on the dedicated-host round) and its data source exists
 outside the repo — the cron output headers under `cron/output/a923e41d7b43/` record
