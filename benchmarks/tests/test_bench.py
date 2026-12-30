@@ -28,6 +28,7 @@ import criterion3_gate  # noqa: E402
 import driver  # noqa: E402
 import idle_start  # noqa: E402
 import round_overlay  # noqa: E402
+import rerun_plan  # noqa: E402
 import summarize  # noqa: E402
 
 
@@ -1258,6 +1259,119 @@ class RoundOverlayTests(unittest.TestCase):
             self.assertIn("kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00", msg)
             self.assertIn("kind/raw/measured_kind/w5_cron_fleet/airflow-k8s/repeat-00", msg)
             self.assertFalse(out.exists())
+
+class RerunPlanTests(unittest.TestCase):
+    """RSI-017: the re-run command is read from the round's recorded parameters."""
+
+    ROUND = BENCH / "results" / "2026-12-21" / "63319a5"
+    W5 = "kind/raw/measured/w5_cron_fleet/airflow-k8s"
+
+    def write_cell_repeat(self, root, profile, workload, engine, repeat, *, minutes=None,
+                          rate=None, pipelines=("p1",), runs_triggered=0, window=True):
+        d = root / profile / "raw" / "measured" / workload / engine / f"repeat-{repeat:02d}"
+        d.mkdir(parents=True, exist_ok=True)
+        if window:
+            w = {"engine": engine, "workload": workload, "pipelines": list(pipelines),
+                 "repeat": repeat}
+            if minutes is not None:
+                w["minutes"] = minutes
+            if rate is not None:
+                w["rate_per_minute"] = rate
+            (d / "window.json").write_text(json.dumps(w), encoding="utf-8")
+        (d / "summary.json").write_text(json.dumps({
+            "runs_triggered": runs_triggered, "run_states": {"succeeded": 20},
+            "correctness": {"pass": True}}), encoding="utf-8")
+        return d
+
+    def test_the_2026_12_21_kind_w5_cell_plans_the_recorded_two_minute_three_repeat_run(self):
+        entries = rerun_plan.plan(self.ROUND, [self.W5])
+        self.assertEqual(len(entries), 1)
+        e = entries[0]
+        self.assertEqual((e["profile"], e["workload"], e["engine"], e["repeats"]),
+                         ("kind", "w5_cron_fleet", "airflow-k8s", 3))
+        self.assertEqual(e["minutes"], 2)
+        self.assertIsNone(e["rate"])
+        self.assertIsNone(e["runs"])
+        self.assertEqual(e["replaces"], [f"{self.W5}/repeat-{i:02d}" for i in range(3)])
+        self.assertEqual(len(e["pipelines"]), 20)
+        self.assertTrue(e["command"].startswith("bash benchmarks/scripts/run_suite.sh --no-build "))
+        self.assertIn("--profile kind --engines airflow-k8s --workload w5_cron_fleet ", e["command"])
+        self.assertIn(" --repeats 3 --minutes 2 --results <rerun-dir>", e["command"])
+        self.assertNotIn("--rate", e["command"])
+        self.assertNotIn("--runs", e["command"])
+
+    def test_serial_and_poisson_cells_take_runs_and_rate_from_the_record(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            for rep in (0, 1):
+                self.write_cell_repeat(td, "single-host", "w1_sequential", "rustflow", rep,
+                                       pipelines=("w1_seq_d100ms", "w1_seq_d1s"), runs_triggered=4)
+            self.write_cell_repeat(td, "single-host", "w4_short_tasks_load", "airflow-local", 0,
+                                   minutes=1.0, rate=30.0, pipelines=("w4_p00",), runs_triggered=29)
+            entries = rerun_plan.plan(td, ["single-host/raw/measured"])
+            self.assertEqual(len(entries), 2)
+            w1, w4 = entries
+            self.assertEqual((w1["workload"], w1["repeats"], w1["runs"], w1["minutes"]),
+                             ("w1_sequential", 2, 2, None))
+            self.assertIn("--pipelines w1_seq_d100ms,w1_seq_d1s --repeats 2 --runs 2 "
+                          "--results <rerun-dir>", w1["command"])
+            self.assertEqual((w4["workload"], w4["rate"], w4["minutes"], w4["runs"]),
+                             ("w4_short_tasks_load", 30, 1, None))
+            self.assertIn(" --repeats 1 --rate 30 --minutes 1 --results <rerun-dir>",
+                          w4["command"])
+
+    def test_a_cell_not_numbered_from_zero_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.write_cell_repeat(td, "kind", "w5_cron_fleet", "airflow-k8s", 2, minutes=2.0)
+            with self.assertRaises(rerun_plan.PlanError) as cm:
+                rerun_plan.plan(td, ["kind/raw/measured/w5_cron_fleet/airflow-k8s"])
+            self.assertIn("round repeats are [2]", str(cm.exception))
+            self.assertIn("run 3 repeat(s)", str(cm.exception))
+
+    def test_repeats_disagreeing_on_a_recorded_parameter_are_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.write_cell_repeat(td, "kind", "w5_cron_fleet", "airflow-k8s", 0, minutes=2.0)
+            self.write_cell_repeat(td, "kind", "w5_cron_fleet", "airflow-k8s", 1, minutes=5.0)
+            with self.assertRaises(rerun_plan.PlanError) as cm:
+                rerun_plan.plan(td, ["kind/raw/measured/w5_cron_fleet/airflow-k8s"])
+            self.assertIn("disagree on minutes", str(cm.exception))
+            self.assertIn("repeat-01", str(cm.exception))
+
+    def test_a_serial_cell_without_a_recorded_run_count_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.write_cell_repeat(td, "single-host", "w1_sequential", "rustflow", 0,
+                                   pipelines=("w1_seq_d100ms",), runs_triggered=0)
+            with self.assertRaises(rerun_plan.PlanError) as cm:
+                rerun_plan.plan(td, ["single-host/raw/measured/w1_sequential/rustflow"])
+            self.assertIn("--runs is not recorded", str(cm.exception))
+
+    def test_the_cli_prints_the_plan_and_refuses_an_unknown_selector(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.write_cell_repeat(td, "kind", "w5_cron_fleet", "airflow-k8s", 0, minutes=2.0)
+            self.write_cell_repeat(td, "kind", "w1_sequential", "airflow-k8s", 0, window=False)
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = rerun_plan.main([str(td), "kind/raw/measured/w5_cron_fleet/airflow-k8s"])
+            self.assertEqual(rc, 0)
+            text = stdout.getvalue()
+            self.assertIn("replaces kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00", text)
+            self.assertIn(" --repeats 1 --minutes 2 --results <rerun-dir>", text)
+            self.assertIn("round_overlay.py", text)
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = rerun_plan.main([str(td), "kind/raw/measured/w5_cron_fleet", "--json"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(stdout.getvalue())[0]["minutes"], 2)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                rc = rerun_plan.main([str(td), "kind/raw/measured/w6_notify_branches"])
+            self.assertEqual(rc, 2)
+            self.assertIn("refused:", err.getvalue())
+            with self.assertRaises(rerun_plan.PlanError) as cm:
+                rerun_plan.plan(td, ["kind/raw/measured/w1_sequential/airflow-k8s"])
+            self.assertIn("no recorded window.json", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

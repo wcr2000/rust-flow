@@ -145,3 +145,12 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   directory`. Accept the producer's layout by key (workload, engine, repeat) against the unique round
   repeat and refuse an unknown or ambiguous one by name. Evidence: RSI-016, `host_repeat_dirs` /
   `resolve` in `benchmarks/scripts/round_overlay.py`, `RoundOverlayTests`.
+- **A hand-copied re-run command drifts from the record it must reproduce.** The B12 handoff named
+  `run_suite.sh --profile kind --engines airflow-k8s --workload w5_cron_fleet --repeats 3`, with no
+  `--minutes` (driver defaults to the spec's `observe_minutes` 30, while the 2026-12-21 kind w5
+  repeats recorded `minutes: 2.0`) and no `--results` (run_suite.sh defaults into
+  `benchmarks/results/<date>/<commit>`). Read the re-run parameters from the round's own
+  `window.json`/`summary.json` (`benchmarks/scripts/rerun_plan.py <round> <selector>`), print the
+  output path as a literal placeholder, and refuse a cell the record cannot reproduce (not numbered
+  from 0, repeats disagreeing, no `window.json`, unreadable `--runs`). Evidence: RSI-017,
+  `RerunPlanTests`.
