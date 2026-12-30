@@ -166,3 +166,34 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 - Decision: accepted (a committed median baseline per loop job plus a check that fails on a >20% median growth or on any finished run at the 100-iteration cap; no product code touched).
 - Lesson: a budget is only enforceable when its counter is exported to a snapshot the repo can read; use the model round-trip count (`api_call_count`) as iterations — tool calls over-count because one turn can call several tools in parallel — and treat the cap as a hard rule, not a percentage (baseline cap_hits 0, so one run at 100 fails even when the median is flat).
 - Next: RSI-010 — B11 loop prompt size (re-rank first); B01 stays blocked.
+
+## RSI-010 re-rank (2026-12-30, before any code)
+- **B11** is the only unblocked candidate left in the backlog: B01 stays blocked (criterion 3 of
+  `benchmarks/PLAN.md` unmet, the dedicated-host round is a main-session job) and every other seeded
+  row is done (B02, B03, B04, B05, B06, B07, B08, B09, B10). B11's data source exists outside the repo:
+  each loop fire writes a cron output file under `cron/output/a923e41d7b43/` whose header carries
+  `**Prompt Characters:**` — 50 runs from 2026-12-25 to 2026-12-30 span 55,086 -> 89,483 characters
+  (+62%), and the prompt is re-sent with every model round-trip (RSI-009 baseline median 56 per run),
+  so one run re-reads about 5.0M characters of prompt before any tool output.
+- Candidate: B11 — `scripts/loop_prompt_report.py` parses the cron output files (the header counts plus
+  a section split of the prompt body: one entry per invoked skill and the loop instructions), records a
+  committed baseline `docs/rsi/loop_prompt_baseline.json`, and `--check` exits 1 when the latest prompt
+  of a job is more than 20% above the baseline character count.
+- Hypothesis: with the baseline recorded from the 50-file snapshot at 1210ae9 (`rustflow-hourly-loop`
+  latest 89,483 characters: rustflow-dev skill 50,554, github-pr-workflow skill 28,887, loop
+  instructions 10,020), `--check` on the recorded snapshot exits 0 and a snapshot scaled by 1.21 exits
+  1; a synthetic baseline of 100 characters passes at 120 and fails at 121 (the threshold is strictly
+  >20%); the frozen metrics do not move (no `.rs` file is touched).
+- Expected result: accepted if the new unit tests pass locally, `--check` on the recorded snapshot
+  exits 0 and on the +21% fixture exits 1, and PR CI is green.
+- Rollback: revert the script, tests, baseline JSON and docs (no product code touched).
+
+## RSI-010 — 2026-12-30 — B11 loop prompt size (tooling + docs)
+- Problem: every fire of the loop loads the full skills text plus the loop instructions and re-sends that prompt on every model round-trip; nothing in the tree recorded how large it is. The 50-file cron output snapshot at 1210ae9 spans 55,086 -> 89,483 characters (+62% in five days, the conventions sections grew after the repo went public) and the latest prompt is 89,483 chars against an RSI-009 median of 56 round-trips per run. B11 was the only unblocked backlog row (B01 blocked).
+- Change: `scripts/loop_prompt_report.py` (stdlib; `--input` file or directory, `--record`, `--baseline`, `--check`, `--json`), `benchmarks/tests/test_loop_prompt_report.py` (25 tests), `docs/rsi/loop_prompt_baseline.json` recorded from the 50-file snapshot, E-010 re-rank (`b3839ab`) before the code, RSI docs updated. No `.rs` file touched, no release (tooling + docs only).
+- Baseline metric: no recorded `loop_prompt_chars`; 50 `rustflow-hourly-loop` runs (2026-12-25 .. 2026-12-30): latest 89,483 chars, median 60,038.0, min 55,086, max 89,483; latest split rustflow-dev 50,554 / github-pr-workflow 28,887 / loop instructions 10,018; no check could fail.
+- Candidate metric: baseline JSON 1 job enforced (50 samples); `--check` on the recorded snapshot exits 0, on a 5-file fixture at 108,000 chars (+20.7%) exits 1; unit boundary: 120 chars against a 100 baseline passes and 121 fails; frozen metrics unchanged (no `.rs` file touched: `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 5`); `benchmarks/tests` runs 122 tests (3 skipped, +25).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 122 tests ... OK (skipped=3)`; `python3 scripts/loop_prompt_report.py --input <cron output dir> --check` exit 0; `cargo fmt --all -- --check` exit 0 locally; PR #53 CI on `6eeaa4c`: all six checks `success` (`fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests`, `Airflow 3.1.7 imports the benchmark DAGs`, `single-host smoke (RustFlow, Airflow Local and Celery)`).
+- Decision: accepted (a committed latest-prompt baseline per loop job plus a check that fails on a >20% growth; the section split names the block that holds most of the prompt without budgeting it separately).
+- Lesson: the prompt is a step function re-sent every iteration, so budget the latest run rather than a median; split the body into its skill and instruction blocks so growth is attributable, and keep the snapshot (cron output files with session transcripts) out of the repo like the iteration snapshot.
+- Next: RSI-011 — re-rank first; the seeded backlog is drained except B01 (blocked on the dedicated-host round), so the next unit is a validation-track slice.

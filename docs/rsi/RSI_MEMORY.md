@@ -98,3 +98,10 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   any run at the 100-iteration cap (baseline `cap_hits` 0 makes one run at 100 a failure even with a
   flat median). The snapshot is local and never committed; the baseline is. Evidence: RSI-009,
   `docs/rsi/loop_iteration_baseline.json`, 137 runs, median 56.0 iterations.
+- **Budget the input the loop pays for on every iteration, not only its run count.** The schedule
+  prompt is re-sent on each model round-trip, so its size is a per-run multiplier; the cron output
+  header `**Prompt Characters:**` records it, and the prompt body splits into one block per invoked
+  skill plus the loop instructions. `scripts/loop_prompt_report.py --check` fails when the latest
+  prompt of a job is >20% above `docs/rsi/loop_prompt_baseline.json` (the metric is the latest run,
+  not the median: the prompt is a step function). Evidence: RSI-010, 50 runs, latest 89,483 chars
+  (rustflow-dev 50,554, github-pr-workflow 28,887, loop instructions 10,018), +62% in five days.

@@ -4,9 +4,9 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 ## Iteration status
 | | |
 |---|---|
-| Current iteration | RSI-009 — B08 loop iteration budget: `scripts/loop_iteration_report.py` computes the median model round-trips per loop job from a session snapshot, a committed baseline records it, and `--check` fails on a >20% median growth or on any finished run at the 100-iteration cap (E-009) |
-| Last accepted change | RSI-009 — `scripts/loop_iteration_report.py` + `docs/rsi/loop_iteration_baseline.json` (1 job, median 56.0 iterations, cap_hits 0) + 17 unit tests; RSI-008 before it (`ci_duration_report.py`, PR #51) |
-| Next iteration | RSI-010 — B11 loop prompt size (re-rank first; the seeded backlog is drained except B01, still blocked) |
+| Current iteration | RSI-010 — B11 loop prompt size: `scripts/loop_prompt_report.py` reads the cron output files (header characters plus a per-skill/loop-instruction split of the prompt body), a committed baseline records the latest prompt per job, and `--check` fails on a >20% growth (E-010) |
+| Last accepted change | RSI-010 — `scripts/loop_prompt_report.py` + `docs/rsi/loop_prompt_baseline.json` (1 job, 50 runs, latest 89,483 chars) + 25 unit tests; RSI-009 before it (`loop_iteration_report.py`, PR #52) |
+| Next iteration | RSI-011 — re-rank first; the seeded backlog is drained except B01 (blocked on the dedicated-host round), so the ladder moves to the validation track: one bounded docs/script/results slice for the dedicated-host round (a main-session job this loop only prepares for) |
 | Budget | one unit per run, 100 tool iterations per loop run, one release per run |
 
 ## System snapshot (measured 2026-12-30 at the RSI-009 branch head; `python3 scripts/rsi_metrics.py`)
@@ -20,6 +20,7 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 - Local metrics: `rust_loc 60806`, `test_fns 835` (unchanged by RSI-007: Python and Markdown only)
 - CI duration baseline (RSI-008): `docs/rsi/ci_duration_baseline.json` at `c5c310a`, 8 `<workflow>|<event>` groups, 3 enforced (>= 5 runs): `CI|pull_request` median 212.0 s (n=30), `CI|push` 223.0 s (n=14), `Benchmark tooling|pull_request` 573.5 s (n=12); `CI|pull_request` median 212.0 s at c5c310a; reproduce with `python3 scripts/ci_duration_report.py --input runs.json --check`
 - Loop iteration budget (RSI-009): `docs/rsi/loop_iteration_baseline.json` at `7a82476`, 1 job enforced (137 runs): `rustflow-hourly-loop` median 56.0 model round-trips (min 8, max 98, p90 70), cap_hits 0 of 137, 9 runs at >= 100 tool calls; reproduce with `python3 scripts/loop_iteration_report.py --input loop_runs.json --check` (the snapshot is exported from the Hermes session store and never committed)
+- Loop prompt size (RSI-010): `docs/rsi/loop_prompt_baseline.json` at `1210ae9` (2026-12-30), 1 job enforced (`rustflow-hourly-loop`, 50 runs 2026-12-25 .. 2026-12-30): latest 89,483 chars (median 60,038.0, min 55,086, max 89,483), latest split rustflow-dev 50,554 / github-pr-workflow 28,887 / loop instructions 10,018; reproduce with `python3 scripts/loop_prompt_report.py --input <cron output dir> --check` (the cron output files are local and never committed)
 - Spec-to-test traceability (RSI-007): `specs_cited 31` of 32 (`RF-201` is `part implemented` and exempt), `test_citations 98`, `citations_missing 0`, `names_missing 0`; reproduce with `python3 scripts/spec_test_trace.py --check`
 
 ## Recorded maintainer answers
@@ -27,6 +28,7 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 
 ## Open questions for the maintainer
 - CI metrics (`open_issues`, `open_prs`, `releases_published`) are still API-only; the script does not fetch them (no token in the repo).
+- Loop prompt size: the largest block is the `rustflow-dev` skill (50,554 of 89,483 chars, 56.5%); trimming it means editing the Hermes skill store (not this repo) and would change the prompt every later run is budgeted against — RSI-010 only records and checks the size.
 
 ## Where things live
 - Baseline metrics and how to reproduce them: `RSI_BENCHMARKS.md`
