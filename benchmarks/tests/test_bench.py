@@ -10,6 +10,7 @@ import csv
 import io
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -906,10 +907,12 @@ class Criterion3GateTests(unittest.TestCase):
         return d
 
     def round_fixture(self, root):
-        for e in ("airflow-k8s", "airflow-multi", "rustflow-k8s"):
-            self.write_repeat(root, "kind", "w3_retry_timeout", e, 0, {"failed": 1},
-                              failures_expected_by_design=True)
-            self.write_repeat(root, "kind", "w5_cron_fleet", e, 0, {"succeeded": 20})
+        # a complete round: both profiles and every setup of PLAN.md, w3 in both
+        for profile, engines in criterion3_gate.PLAN_SETUPS.items():
+            for e in engines:
+                self.write_repeat(root, profile, "w3_retry_timeout", e, 0, {"failed": 1},
+                                  failures_expected_by_design=True)
+                self.write_repeat(root, profile, "w5_cron_fleet", e, 0, {"succeeded": 20})
 
     def test_a_complete_passing_round_meets_criterion_3(self):
         with tempfile.TemporaryDirectory() as td:
@@ -917,11 +920,13 @@ class Criterion3GateTests(unittest.TestCase):
             self.round_fixture(root)
             r = criterion3_gate.evaluate(root)
             self.assertEqual(r["criterion_3"], {"met": True, "reasons": []})
-            self.assertEqual(r["repeats"], 6)
-            self.assertEqual(len(r["cells"]), 6)
+            self.assertEqual(r["repeats"], 12)
+            self.assertEqual(len(r["cells"]), 12)
             self.assertEqual(r["failures"], [])
             self.assertEqual(r["lost_or_duplicated"], 0)
-            self.assertEqual(r["w3"]["kind"]["verdict"], "match")
+            self.assertEqual(r["coverage"]["complete"], True)
+            self.assertEqual({p: w["verdict"] for p, w in r["w3"].items()},
+                             {"kind": "match", "single-host": "match"})
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 rc = criterion3_gate.main([str(root), "--check"])
             self.assertEqual(rc, 0)
@@ -935,7 +940,7 @@ class Criterion3GateTests(unittest.TestCase):
                               passed=False, measured="measured_kind")
             r = criterion3_gate.evaluate(root)
             self.assertFalse(r["criterion_3"]["met"])
-            self.assertEqual(r["repeats"], 7)
+            self.assertEqual(r["repeats"], 13)
             self.assertEqual(r["failures"], [{
                 "profile": "kind", "workload": "w5_cron_fleet", "engine": "airflow-k8s",
                 "repeat": 1, "reasons": ["run_states running 3"]}])
@@ -987,6 +992,47 @@ class Criterion3GateTests(unittest.TestCase):
             self.assertEqual(r["w3"]["kind"]["verdict"], "not-failed")
             self.assertFalse(r["criterion_3"]["met"])
 
+    def test_a_round_missing_a_profile_is_not_met_even_when_every_repeat_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            shutil.rmtree(root / "single-host")
+            r = criterion3_gate.evaluate(root)
+            self.assertEqual(r["repeats"], 6)
+            self.assertEqual(r["failures"], [])
+            self.assertFalse(r["criterion_3"]["met"])
+            self.assertIn("round does not cover the single-host profile",
+                          r["criterion_3"]["reasons"])
+            self.assertFalse(r["coverage"]["complete"])
+            self.assertEqual(r["coverage"]["missing_profiles"], ["single-host"])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(criterion3_gate.main([str(root), "--check"]), 1)
+            self.assertIn("coverage: INCOMPLETE — missing profile single-host", out.getvalue())
+
+    def test_a_round_missing_one_setup_is_not_met(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            shutil.rmtree(root / "kind" / "raw" / "measured" / "w5_cron_fleet" / "airflow-multi")
+            shutil.rmtree(root / "kind" / "raw" / "measured" / "w3_retry_timeout" / "airflow-multi")
+            r = criterion3_gate.evaluate(root)
+            self.assertFalse(r["coverage"]["complete"])
+            self.assertEqual(r["coverage"]["missing_engines"], {"kind": ["airflow-multi"]})
+            self.assertFalse(r["criterion_3"]["met"])
+            self.assertIn("kind has no cell for airflow-multi", r["criterion_3"]["reasons"])
+
+    def test_a_profile_without_a_w3_comparison_is_not_met(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            shutil.rmtree(root / "kind" / "raw" / "measured" / "w3_retry_timeout")
+            r = criterion3_gate.evaluate(root)
+            self.assertEqual(r["failures"], [])
+            self.assertTrue(r["coverage"]["complete"])
+            self.assertFalse(r["criterion_3"]["met"])
+            self.assertEqual(r["criterion_3"]["reasons"],
+                             ["kind has no w3_retry_timeout repeat to compare"])
+
     def test_an_empty_directory_is_not_met(self):
         with tempfile.TemporaryDirectory() as td:
             r = criterion3_gate.evaluate(Path(td))
@@ -1007,6 +1053,8 @@ class Criterion3GateTests(unittest.TestCase):
         self.assertEqual({p: w["verdict"] for p, w in r["w3"].items()},
                          {"kind": "match", "single-host": "match"})
         self.assertEqual(r["lost_or_duplicated"], 0)
+        self.assertEqual(r["coverage"], {"profiles": ["kind", "single-host"], "missing_profiles": [],
+                                         "missing_engines": {}, "complete": True})
 
     def test_committed_round_2026_12_19_reads_measured_kind_and_one_failed_repeat(self):
         r = criterion3_gate.evaluate(self.ROUND_1219)
@@ -1016,6 +1064,7 @@ class Criterion3GateTests(unittest.TestCase):
                           for f in r["failures"]],
                          [("kind", "w5_cron_fleet", "airflow-k8s", 0)])
         self.assertEqual(r["w3"]["kind"]["verdict"], "match")
+        self.assertEqual(r["coverage"]["complete"], True)
 
 
 if __name__ == "__main__":

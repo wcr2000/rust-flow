@@ -12,7 +12,11 @@ it scores recorded verdicts only and takes no new measurement:
   python3 benchmarks/scripts/criterion3_gate.py <round> --json
   python3 benchmarks/scripts/criterion3_gate.py <round> --check   # exit 1 when not met
 
-The round directory is never modified.
+A round is scored as a whole: criterion 3 is a verdict on the round, so a
+directory that does not cover every profile and setup of PLAN.md's "Setups
+compared" table, or that has no w3 comparison in a profile it does cover, is
+NOT MET however clean the repeats it does hold.  The round directory is never
+modified.
 """
 
 from __future__ import annotations
@@ -34,6 +38,15 @@ LOST_OR_DUPLICATED_FIELDS = ("bad_hash", "successful_attempts_without_effect",
                              "duplicate_effects", "runs_not_finished",
                              "runs_missing_in_engine")
 W3_WORKLOAD = "w3_retry_timeout"
+# The setups benchmarks/PLAN.md compares ("Setups compared"), by profile.  The
+# gate scores the repeats present in the directory it is given, so without this
+# expectation a partial directory (only the single-host profile, only a re-run
+# cell) would read MET for a subset of the comparison.  A round that adds or
+# renames a setup in PLAN.md updates this table with it.
+PLAN_SETUPS = {
+    "single-host": ("rustflow", "airflow-local", "airflow-celery"),
+    "kind": ("airflow-k8s", "airflow-multi", "rustflow-k8s"),
+}
 
 
 def repeats(root: Path) -> list[dict]:
@@ -120,6 +133,24 @@ def w3_outcomes(rows: list[dict]) -> dict:
     return out
 
 
+def coverage(rows: list[dict]) -> dict:
+    """Whether the round covers every profile and setup of PLAN.md."""
+    engines: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        engines[r["profile"]].add(r["engine"])
+    missing_profiles = [p for p in PLAN_SETUPS if p not in engines]
+    missing_engines = {
+        p: [e for e in setups if e not in engines[p]]
+        for p, setups in PLAN_SETUPS.items() if p in engines and any(e not in engines[p] for e in setups)
+    }
+    return {
+        "profiles": sorted(engines),
+        "missing_profiles": missing_profiles,
+        "missing_engines": missing_engines,
+        "complete": not missing_profiles and not missing_engines,
+    }
+
+
 def evaluate(root: Path) -> dict:
     rows = repeats(root)
     cells: dict[tuple, dict] = {}
@@ -138,6 +169,7 @@ def evaluate(root: Path) -> dict:
             failures.append({"profile": r["profile"], "workload": r["workload"],
                              "engine": r["engine"], "repeat": r["repeat"], "reasons": reasons})
     w3 = w3_outcomes(rows)
+    cover = coverage(rows)
     notes = []
     if not rows:
         notes.append("no measured repeat under this directory")
@@ -146,6 +178,14 @@ def evaluate(root: Path) -> dict:
     reasons = []
     if not rows:
         reasons.append("no measured repeat under the directory")
+    for profile in cover["missing_profiles"]:
+        reasons.append(f"round does not cover the {profile} profile")
+    for profile, engines in cover["missing_engines"].items():
+        for engine in engines:
+            reasons.append(f"{profile} has no cell for {engine}")
+    for profile in sorted({r["profile"] for r in rows}):
+        if profile not in w3:
+            reasons.append(f"{profile} has no {W3_WORKLOAD} repeat to compare")
     if failures:
         reasons.append(f"{len(failures)} repeat(s) failed the correctness gate")
     if total_lost:
@@ -163,6 +203,7 @@ def evaluate(root: Path) -> dict:
         "workloads": sorted({r["workload"] for r in rows}),
         "cells": [cells[k] for k in sorted(cells)],
         "repeats": len(rows),
+        "coverage": cover,
         "failures": failures,
         "lost_or_duplicated": total_lost,
         "w3": w3,
@@ -176,6 +217,15 @@ def render(result: dict) -> str:
     lines.append(f"scope: {len(result['profiles'])} profile(s) {result['profiles']}, "
                  f"{len(result['workloads'])} workload(s), {len(result['cells'])} cell(s), "
                  f"{result['repeats']} repeat(s)")
+    cov = result["coverage"]
+    if cov["complete"]:
+        cover_line = "complete — every profile and setup of PLAN.md"
+    else:
+        missing = [f"missing profile {p}" for p in cov["missing_profiles"]]
+        missing += [f"{p} missing setup {e}" for p, engines in cov["missing_engines"].items()
+                    for e in engines]
+        cover_line = "INCOMPLETE — " + "; ".join(missing)
+    lines.append(f"coverage: {cover_line}")
     lines.append("cells (repeats passing / repeats run):")
     for c in result["cells"]:
         flag = "" if c["passed"] == c["repeats"] else "  FAIL"

@@ -93,6 +93,11 @@ lost-or-duplicated counter total and whether the `w3_retry_timeout` run states a
 engines of each profile; `--json` prints the same as a dict and `--check` exits 1 when the gate is
 not met. On the committed 2026-12-21 round it reports NOT MET with the three kind `w5_cron_fleet` /
 `airflow-k8s` repeats and on 2026-12-19 NOT MET with one — the verdicts both round READMEs record.
+A round is scored as a whole (RSI-014): the verdict is NOT MET unless the directory covers both
+profiles (`single-host`, `kind`) and every setup of PLAN.md's "Setups compared" table (`rustflow`,
+`airflow-local`, `airflow-celery`; `airflow-k8s`, `airflow-multi`, `rustflow-k8s`) and each profile
+has a `w3_retry_timeout` comparison, so a partial directory (one profile only, only a re-run cell, or
+no w3) can never read MET; `--json` carries the same as `coverage`.
 
 ## Rules
 
