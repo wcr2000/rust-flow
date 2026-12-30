@@ -425,3 +425,74 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   start: run them (`run_suite.sh --profile kind --engines airflow-k8s --workload w5_cron_fleet
   --repeats 3`), then `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5
   <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
+## RSI-017 re-rank (2026-12-31, before any code)
+- Re-ranked before coding — the seeded backlog is drained (B02..B17 done, B01 blocked on the
+  dedicated-host round), parity is empty (31 specs `implemented`, 1 `part implemented`, 0 unticked
+  boxes) and B12 is blocked on the `RFBench` node, so the ladder stays on the validation track.
+  Walking the B12 re-run command the handoff names after RSI-016 (`run_suite.sh --profile kind
+  --engines airflow-k8s --workload w5_cron_fleet --repeats 3`) showed it drops the window length the
+  round recorded: `driver.py` falls back to the spec's `observe_minutes` 30 for w5 when `--minutes`
+  is not given, while all three 2026-12-21 kind w5 repeats record `window.json` `minutes: 2.0`; it
+  carries no `--results` either, so `run_suite.sh` would default to `benchmarks/results/<date>/<commit>`
+  on the node. New row **B18** is that gap and ships as RSI-017: `benchmarks/scripts/rerun_plan.py
+  <round> <selector>` reads the re-run command for a set of round repeats from the round's own
+  `window.json`/`summary.json` — profile, engine, workload, recorded pipelines, repeat count and the
+  recorded `--minutes`/`--rate`/`--runs` — prints `--results <rerun-dir>` as a literal placeholder,
+  and refuses by name a cell whose repeats are not numbered from 0, whose repeats disagree on a
+  recorded parameter, or that has no `window.json`. Re-rank again at the start of RSI-018.
+- Hypothesis (E-017): `python3 benchmarks/scripts/rerun_plan.py benchmarks/results/2026-12-21/63319a5
+  kind/raw/measured/w5_cron_fleet/airflow-k8s` prints one command with `--profile kind --engines
+  airflow-k8s --workload w5_cron_fleet`, the 20 recorded `--pipelines`, `--repeats 3 --minutes 2`,
+  no `--rate`/`--runs` and `--results <rerun-dir>`; a serial fixture cell with 2 pipelines and
+  `runs_triggered 4` prints `--runs 2`, a poisson cell with `rate_per_minute 30`/`minutes 1` prints
+  `--rate 30 --minutes 1`; a cell holding only repeat-02 is refused naming it and the 3 repeats
+  needed; repeats disagreeing on `minutes` are refused naming the field. Expected metric: re-run
+  parameters per B12 command 5 hand-copied -> 1 derived from the round (0 wrong); `benchmarks/tests`
+  153 -> 158 tests; frozen metrics unchanged.
+## RSI-017 — 2026-12-31 — V01 the re-run command is read from the round it replaces (bench tooling + docs)
+- Problem: the B12 finish after RSI-016 was still hand-copied. The handoff named
+  `run_suite.sh --profile kind --engines airflow-k8s --workload w5_cron_fleet --repeats 3`, which
+  drops two parameters the round it replaces recorded: no `--minutes`, so `driver.py` falls back to
+  the workload spec's `observe_minutes` 30 for `w5_cron_fleet` while all three 2026-12-21 kind w5
+  repeats recorded `window.json` `minutes: 2.0` (a 30-minute window neither compares cell for cell
+  with the round nor fits the ~2 h the node can be spared), and no `--results`, so `run_suite.sh`
+  would write into `benchmarks/results/<date>/<commit>` on the node. Seeded backlog drained, parity
+  empty, B12 blocked on the `RFBench` node -> validation track (ladder step 3).
+- Change: `benchmarks/scripts/rerun_plan.py` — `select()` (round repeat dir or cell prefix against
+  `criterion3_gate.repeats`), `_cell()` (repeat numbers must be 0..N-1; `window.json` `minutes`,
+  `rate_per_minute`, `pipelines`; serial `--runs` = `runs_triggered` // pipelines from
+  `summary.json`; all repeats of a cell must agree on each parameter or the cell is refused with the
+  disagreeing field and repeat named; a repeat with no `window.json` or an unreadable `--runs` is
+  refused), `command()` (`bash benchmarks/scripts/run_suite.sh --no-build --profile … --engines …
+  --workload … --pipelines … --repeats N [--rate|--minutes|--runs] --results <rerun-dir>`, the
+  literal placeholder so a copy cannot write into the round), `plan()`, `main()` (`--json`, rc 2
+  `refused:` on stderr). `benchmarks/tests/test_bench.py` `RerunPlanTests` (6 tests: the committed
+  2026-12-21 kind w5 cell, serial + poisson fixture cells, a cell not numbered from 0, repeats
+  disagreeing on `minutes`, a serial cell with no recorded run count, the CLI print/`--json`/unknown
+  selector/refusal); `benchmarks/README.md` script table + re-run paragraph. No `.rs` file touched.
+- Baseline metric: the handoff command has no `--minutes` (driver default `observe_minutes` 30 vs
+  the record's 2.0) and no `--results`; `benchmarks/scripts/rerun_plan.py` absent (`import rerun_plan`
+  -> ModuleNotFoundError, so the 6 new tests cannot run before the change); `benchmarks/tests`
+  153 tests (3 skipped), `test_bench.py` 66.
+- Candidate metric: `python3 benchmarks/scripts/rerun_plan.py benchmarks/results/2026-12-21/63319a5
+  kind/raw/measured/w5_cron_fleet/airflow-k8s` -> one command `--profile kind --engines airflow-k8s
+  --workload w5_cron_fleet --pipelines <20 recorded> --repeats 3 --minutes 2 --results <rerun-dir>`
+  plus the `round_overlay.py <round> <rerun-dir> <out-dir> --check` follow-up, rc 0; a serial fixture
+  cell (2 pipelines, `runs_triggered 4`) -> `--repeats 2 --runs 2`; a poisson cell (`rate_per_minute
+  30`, `minutes 1`) -> `--repeats 1 --rate 30 --minutes 1`; repeat-02 alone -> refused `round repeats
+  are [2] … run 3 repeat(s)`, rc 2; `benchmarks/tests` 159 tests (3 skipped, +6), `test_bench.py` 72;
+  frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 159 tests ... OK (skipped=3)`;
+  `cargo fmt --all -- --check` exit 0 locally; PR CI is the authority on merge.
+- Decision: accepted (the B12 re-run command is derived from the round's recorded parameters with
+  tests for the derivation and every refusal; no product code, no release).
+- Lesson: a re-run command copied into a handoff drifts from the record it has to reproduce — read
+  the parameters (window minutes, rate, runs, pipeline set) from the round's own `window.json` /
+  `summary.json` and print the placeholder for the output path so the command cannot write into the
+  round or the repo tree; refuse a cell the record cannot reproduce rather than filling defaults.
+- Next: RSI-018 — re-rank first; the remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
+  start: derive the node command with `python3 benchmarks/scripts/rerun_plan.py
+  benchmarks/results/2026-12-21/63319a5 kind/raw/measured/w5_cron_fleet/airflow-k8s`, run it on the
+  node with a fresh `--results` dir, copy the directory back, then `round_overlay.py` + `--check`.
+  B01 stays blocked behind criterion 3.

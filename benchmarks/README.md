@@ -23,6 +23,7 @@ scripts/sample_resources.py    CPU/memory sampler (cgroup v2, docker, or kubectl
 scripts/summarize.py           metrics, correctness gate, one row in the protocol's data schema
 scripts/criterion3_gate.py     criterion 3 of PLAN.md scored from a round's summary.json files
 scripts/round_overlay.py       folds a re-run of repeats into a copy of the round they replace
+scripts/rerun_plan.py          the run_suite.sh re-run command read from a round's recorded parameters
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
 scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
@@ -112,6 +113,20 @@ writes on the host (`<workload>/<engine>/repeat-NN`, RSI-016): the latter is map
 repeat with the same workload, engine and repeat number, and refused by name when the round has no
 such repeat or more than one. The base round is never modified; the round's `README.md` still has to
 record what the re-run replaced.
+
+The re-run command itself is read from the round it replaces (RSI-017):
+`benchmarks/scripts/rerun_plan.py <round> <selector> [<selector> ...]` takes round repeat
+directories or a cell prefix (`kind/raw/measured/w5_cron_fleet/airflow-k8s`) and prints one
+`run_suite.sh` command per `(profile, workload, engine)` cell carrying the recorded `--pipelines`,
+`--repeats`, and the recorded `--minutes` (windowed), `--rate` (poisson) or `--runs` (serial, from
+`runs_triggered` over the recorded pipelines) — `driver.py` would otherwise fall back to the
+workload spec (`observe_minutes` 30 for w5, while the 2026-12-21 kind w5 repeats recorded
+`minutes: 2.0`) and `run_suite.sh` would default `--results` into `benchmarks/results/<date>/<commit>`.
+`--results` is printed as the literal placeholder `<rerun-dir>`, and a cell is refused by name when
+its repeats are not numbered from 0 (run_suite.sh numbers repeats 0..N-1), when its repeats disagree
+on a recorded parameter, when a repeat has no `window.json`, or when a serial cell's `--runs` cannot
+be read from the record (`--json` prints the plan as JSON). The printed follow-up is
+`round_overlay.py <round> <rerun-dir> <out-dir> --check`.
 
 ## Rules
 

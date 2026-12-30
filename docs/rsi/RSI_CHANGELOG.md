@@ -287,3 +287,26 @@ experiments keep their numbers.
 - Next: RSI-017 — re-rank first; the remaining validation slice is the three kind `w5_cron_fleet`
   `airflow-k8s` repeats on the `RFBench` node (B12, main-session job): run them, then
   `round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir> --check`.
+## RSI-017 — 2026-12-31 — V01 the B12 re-run command is read from the round it replaces (bench tooling + docs)
+- Problem: the handoff's B12 re-run command (`run_suite.sh --profile kind --engines airflow-k8s
+  --workload w5_cron_fleet --repeats 3`) drops `--minutes` (driver default `observe_minutes` 30 vs the
+  2026-12-21 kind w5 repeats' recorded `minutes: 2.0`) and `--results` (run_suite.sh would write into
+  `benchmarks/results/<date>/<commit>`). Seeded backlog drained, parity empty, B12 blocked on the
+  `RFBench` node -> validation track.
+- Change: `benchmarks/scripts/rerun_plan.py` (`select`, `_cell`, `command`, `plan`, `main`) +
+  `benchmarks/tests/test_bench.py` `RerunPlanTests` (6 tests) + `benchmarks/README.md`.
+- Baseline metric: handoff command missing `--minutes`/`--results`; `rerun_plan.py` absent;
+  `benchmarks/tests` 153 tests (3 skipped), `test_bench.py` 66.
+- Candidate metric: the committed 2026-12-21 kind w5 cell -> `--pipelines <20 recorded> --repeats 3
+  --minutes 2 --results <rerun-dir>`, rc 0; layout refusals by name; `benchmarks/tests` 159 tests
+  (3 skipped, +6), `test_bench.py` 72; frozen metrics unchanged.
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 159 tests ... OK (skipped=3)`;
+  `cargo fmt --all -- --check` exit 0 locally; PR CI is the authority on merge.
+- Decision: accepted (re-run parameters derived from the round's record, refusals tested; no product
+  code, no release).
+- Lesson: a hand-copied re-run command drifts from the record it must reproduce — derive it from the
+  round's `window.json`/`summary.json`, print a placeholder output path, refuse a cell the record
+  cannot reproduce.
+- Next: RSI-018 — re-rank first; the remaining validation slice is the B12 kind w5 repeats on the
+  `RFBench` node (main-session job): `rerun_plan.py` -> run on the node -> `round_overlay.py
+  <round> <rerun-dir> <out-dir> --check`.
