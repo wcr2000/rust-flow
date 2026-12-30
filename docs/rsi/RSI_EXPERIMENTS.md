@@ -166,3 +166,24 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 - Decision: accepted (a committed median baseline per loop job plus a check that fails on a >20% median growth or on any finished run at the 100-iteration cap; no product code touched).
 - Lesson: a budget is only enforceable when its counter is exported to a snapshot the repo can read; use the model round-trip count (`api_call_count`) as iterations — tool calls over-count because one turn can call several tools in parallel — and treat the cap as a hard rule, not a percentage (baseline cap_hits 0, so one run at 100 fails even when the median is flat).
 - Next: RSI-010 — B11 loop prompt size (re-rank first); B01 stays blocked.
+
+## RSI-010 re-rank (2026-12-30, before any code)
+- **B11** is the only unblocked candidate left in the backlog: B01 stays blocked (criterion 3 of
+  `benchmarks/PLAN.md` unmet, the dedicated-host round is a main-session job) and every other seeded
+  row is done (B02, B03, B04, B05, B06, B07, B08, B09, B10). B11's data source exists outside the repo:
+  each loop fire writes a cron output file under `cron/output/a923e41d7b43/` whose header carries
+  `**Prompt Characters:**` — 50 runs from 2026-12-25 to 2026-12-30 span 55,086 -> 89,483 characters
+  (+62%), and the prompt is re-sent with every model round-trip (RSI-009 baseline median 56 per run),
+  so one run re-reads about 5.0M characters of prompt before any tool output.
+- Candidate: B11 — `scripts/loop_prompt_report.py` parses the cron output files (the header counts plus
+  a section split of the prompt body: one entry per invoked skill and the loop instructions), records a
+  committed baseline `docs/rsi/loop_prompt_baseline.json`, and `--check` exits 1 when the latest prompt
+  of a job is more than 20% above the baseline character count.
+- Hypothesis: with the baseline recorded from the 50-file snapshot at 1210ae9 (`rustflow-hourly-loop`
+  latest 89,483 characters: rustflow-dev skill 50,554, github-pr-workflow skill 28,887, loop
+  instructions 10,020), `--check` on the recorded snapshot exits 0 and a snapshot scaled by 1.21 exits
+  1; a synthetic baseline of 100 characters passes at 120 and fails at 121 (the threshold is strictly
+  >20%); the frozen metrics do not move (no `.rs` file is touched).
+- Expected result: accepted if the new unit tests pass locally, `--check` on the recorded snapshot
+  exits 0 and on the +21% fixture exits 1, and PR CI is green.
+- Rollback: revert the script, tests, baseline JSON and docs (no product code touched).
