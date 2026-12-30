@@ -2,6 +2,13 @@
 Ranked improvement opportunities. Re-rank on every iteration; each item names
 the metric it would move (see `RSI_BENCHMARKS.md`) and one line of evidence.
 Scores: impact / feasibility / cost (higher is cheaper) / risk (higher is safer), 1-5 each.
+Ranking note (RSI-010): re-ranked before coding — **B11** first (loop prompt size): it is the only
+unblocked seeded row left (B01 stays blocked on the dedicated-host round) and its data source exists
+outside the repo — the cron output headers under `cron/output/a923e41d7b43/` record
+`**Prompt Characters:**` per fire: 50 runs (2026-12-25 .. 2026-12-30) span 55,086 -> 89,483 chars
+(+62%), split rustflow-dev 50,554 / github-pr-workflow 28,887 / loop instructions 10,018. Re-rank
+again at the start of RSI-011: the seeded backlog is drained except B01, so the next unit comes from
+the validation track (ladder step 3).
 Ranking note (RSI-009): re-ranked before coding — **B08** first: it is the only unblocked seeded row
 (B01 stays blocked), and its data source does exist — the loop's Hermes session store records
 `api_call_count` (model round-trips, what the iteration counter counts) and `tool_call_count` per cron
@@ -47,4 +54,4 @@ RSI-005.
 | B08 | Loop token/iteration efficiency: report iteration count per run and cut it (runs repeatedly hit the 100 cap) | median tool iterations per merged unit | loop reports; prompt's own cap note | 3 | 3 | 2 | 4 | done — RSI-009, accepted (E-009): `scripts/loop_iteration_report.py` records the median model round-trips per loop job (`docs/rsi/loop_iteration_baseline.json`, 137 runs, median 56.0, cap_hits 0) and `--check` exits 1 on a >20% median growth or any finished run at the 100-iteration cap |
 | B09 | Remove the `Text file busy (os error 26)` flake when `rf116_secrets.rs` spawns its helper script (`the secret helper could not be started`) | CI failure rate (flaky reruns per 20 runs) | 2026-12-29 `test on PostgreSQL` on PR #40 failed at `crates/rustflow-scheduler/tests/rf116_secrets.rs:381` with `Text file busy (os error 26)` on a Python-only change; rerun passed | 4 | 4 | 3 | 4 | done — RSI-002, accepted (E-002): bounded `ETXTBSY` retry in `resolve_command` + regression test |
 | B10 | Wall-clock bound in `crates/rustflow-cli/tests/rf007_cli_signals.rs:99` (`took < 4 s` for a 1 s timeout CLI run): failed with `took 4.07378683s` on a docs-only PR #43 commit `e88e663` (`fmt, clippy, test`) | CI failure rate (flaky reruns per 20 runs) | job log of check-run 162408579564: the CLI run took 4.07 s under parallel test load; the test measured process start plus the run | 3 | 4 | 4 | 4 | done — RSI-005, accepted (E-005): the task writes a marker from its TERM trap and the test asserts the marker (a SIGKILL-only stop leaves none); the wall clock is only a 60 s hang guard |
-| B11 | Loop prompt size: every fire of the loop loads an 89,483-character prompt (both skills plus the loop instructions) and the prompt is re-sent with every iteration | prompt characters per run | `cron/output/a923e41d7b43` headers: the latest two runs record `**Prompt Characters:** 89483`, older runs 55-63k | 3 | 3 | 3 | 4 | proposed |
+| B11 | Loop prompt size: every fire of the loop loads an 89,483-character prompt (both skills plus the loop instructions) and the prompt is re-sent with every iteration | prompt characters per run | `cron/output/a923e41d7b43` headers: the latest two runs record `**Prompt Characters:** 89483`, older runs 55-63k | 3 | 3 | 3 | 4 | done — RSI-010, accepted (E-010): `scripts/loop_prompt_report.py` parses the cron output files (header characters plus the per-skill/loop-instruction split), `docs/rsi/loop_prompt_baseline.json` records the baseline at `1210ae9` (latest 89,483 chars, 50 runs), and `--check` exits 1 when a job's latest prompt is >20% above the baseline |

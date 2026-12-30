@@ -153,6 +153,43 @@ prints `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `sp
 `specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`,
 `benchmark_result_sets 5`; `benchmarks/tests` runs 97 tests (3 skipped).
 
+## RSI-010 note (2026-12-30)
+
+New metric `loop_prompt_chars` per loop job (RSI_BACKLOG row B11): the characters the scheduler
+loaded as the prompt of the newest cron fire, read from the `**Prompt Characters:**` header of the
+cron output markdown files (falling back to the prompt body length when the header is absent). The
+prompt is a step function — it grows whenever a skill or the loop instructions change — so the unit
+budgets the **latest** run of a job, with median and max recorded for context. The prompt body is
+also split into sections (one entry per invoked skill plus the loop instructions) to show where the
+characters come from; only the total is budgeted. Threshold: `--check` fails when an enforced job's
+latest prompt is **>20%** above the baseline character count.
+
+Baseline `docs/rsi/loop_prompt_baseline.json` recorded at `1210ae9` (2026-12-30) from the 50-file
+cron output snapshot (2026-12-25 .. 2026-12-30):
+
+| Job | Runs | Latest | Median | Min | Max | Enforced |
+|---|---|---|---|---|---|---|
+| `rustflow-hourly-loop` | 50 | 89,483 | 60,038.0 | 55,086 | 89,483 | yes |
+
+Section split of the latest prompt: `skill: rustflow-dev` 50,554 (56.5%), `skill: github-pr-workflow`
+28,887 (32.3%), `loop instructions` 10,018 (11.2%). The prompt is re-sent on every model round-trip,
+so at the RSI-009 baseline median of 56 iterations one run re-reads about 5.0M prompt characters
+before any tool output.
+
+Reproduce (the cron output files carry local session transcripts and are never committed):
+
+```sh
+python3 scripts/loop_prompt_report.py --input <hermes>/cron/output/a923e41d7b43          # latest vs baseline + sections
+python3 scripts/loop_prompt_report.py --input <hermes>/cron/output/a923e41d7b43 --check  # exit 1 on a >20% growth
+python3 scripts/loop_prompt_report.py --input <dir> --record docs/rsi/loop_prompt_baseline.json \
+  --commit <sha> --date <YYYY-MM-DD>                                                     # re-record after a deliberate change
+```
+
+The frozen metrics are unchanged by RSI-010 (no `.rs` file is touched): `python3 scripts/rsi_metrics.py`
+prints `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`,
+`specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`,
+`benchmark_result_sets 5`; `benchmarks/tests` runs 122 tests (3 skipped).
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts
