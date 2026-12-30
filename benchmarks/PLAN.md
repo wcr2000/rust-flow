@@ -187,7 +187,10 @@ no scheduling, memory or eviction warning. The stall is harness-side; ADR-039's 
 diagnosis is superseded by [ADR-041](../docs/adr/ADR-041-benchmark-afk-w5-drain-harness-side.md).
 The fix is the `driver.py` cron drain (do not pause before draining, or use Airflow's
 draining state ≥ 3.4) followed by a re-run of the three kind repeats; criterion 3 stays not
-met until then. Evidence:
+met until then. The driver side landed with RSI-011: for `engine=airflow` cron windows
+`driver.py` snapshots the pending DagRuns at window close, drains them with the DAGs still
+unpaused and pauses afterwards (`collect.py` already drops DagRuns whose `run_after` is
+outside the window). The re-run of the three kind repeats is still owed. Evidence:
 [results/2026-12-30/816ad82d/w5-afk-drain-diag.md](results/2026-12-30/816ad82d/w5-afk-drain-diag.md).
 
 Newest run (2026-12-21, `63319a5`), cells are repeats passing the correctness gate / repeats run:

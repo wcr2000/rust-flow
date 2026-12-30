@@ -166,14 +166,25 @@ class Airflow:
             st, body = self.http.call("GET", f"/api/v2/dags/{p}/dagRuns?limit=200")
             if st != 200:
                 raise RuntimeError(f"airflow runs {p}: {st} {body}")
-            out += [r for r in body.get("dag_runs", [])
+            out += [dict(r, pipeline=p) for r in body.get("dag_runs", [])
                     if r.get("state") not in self.TERMINAL]
         return out
 
 
-def wait_drained(engine, pipelines: list[str], timeout_s: float, poll_s: float = 2.0) -> dict:
+def run_ref(run: dict) -> tuple[str, str]:
+    """Identity of a pending-run row: (pipeline, engine run id)."""
+    rid = run.get("run_id") or run.get("dag_run_id") or run.get("id") or ""
+    return (run.get("pipeline") or "", rid)
+
+
+def wait_drained(engine, pipelines: list[str], timeout_s: float, poll_s: float = 2.0,
+                 targets: set | None = None) -> dict:
     """Wait until every run of these pipelines is terminal, so a cron window is not
-    collected with runs still in flight (bug 5).  Returns what happened either way."""
+    collected with runs still in flight (bug 5).  Returns what happened either way.
+
+    targets: when given, the (pipeline, run) refs that were pending when the window
+    closed.  Runs created later are ignored: an unpaused cron schedule keeps creating
+    them, so only the snapshot can be waited for (ADR-041)."""
     t0 = time.monotonic()
     while True:
         try:
@@ -181,12 +192,49 @@ def wait_drained(engine, pipelines: list[str], timeout_s: float, poll_s: float =
         except Exception as e:  # keep the window; report the failure
             return {"drained": False, "waited_ms": int((time.monotonic() - t0) * 1000),
                     "still_pending": None, "error": f"{e}"}
+        if targets is not None:
+            pending = [r for r in pending if run_ref(r) in targets]
         waited_ms = int((time.monotonic() - t0) * 1000)
         if not pending:
             return {"drained": True, "waited_ms": waited_ms, "still_pending": 0}
         if time.monotonic() - t0 > timeout_s:
             return {"drained": False, "waited_ms": waited_ms, "still_pending": len(pending)}
         time.sleep(poll_s)
+
+
+def close_cron_window(engine, names: list[str], timeout_s: float,
+                      engine_name: str) -> tuple[dict, list[str]]:
+    """Close a cron window: drain the runs still in flight, then pause the pipelines.
+
+    RustFlow's pause only stops new runs, so pausing first and draining after is
+    right there.  An Airflow pause also freezes scheduling of task instances that
+    are already queued (ADR-041: 19 ready task instances stayed `scheduled` for
+    900 s after the pause), so for Airflow the runs that existed when the window
+    closed are drained FIRST, with the DAGs still unpaused, and the DAGs are
+    paused afterwards.  Returns (drain, pause_errors)."""
+    pause_errors: list[str] = []
+
+    def pause() -> None:
+        for p in names:
+            try:
+                engine.set_paused(p, True)
+            except Exception as e:  # keep going; record it
+                pause_errors.append(f"{p}: {e}")
+
+    if engine_name != "airflow":
+        pause()
+        return wait_drained(engine, names, timeout_s), pause_errors
+
+    try:
+        targets = {run_ref(r) for r in engine.pending_runs(names)}
+    except Exception as e:  # keep the window; pause anyway
+        pause()
+        return ({"drained": False, "waited_ms": 0, "still_pending": None, "error": f"{e}"},
+                pause_errors)
+    drain = wait_drained(engine, names, timeout_s, targets=targets)
+    drain["targets"] = len(targets)
+    pause()
+    return drain, pause_errors
 
 
 def wait_all(engine, runs: list[dict], timeout_s: float, poll_s: float = 1.0) -> None:
@@ -319,15 +367,18 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"unknown arrival kind {kind}")
     finally:
         window["end_ms"] = now_ms()
-        for p in names:
-            try:
-                engine.set_paused(p, True)
-            except Exception as e:  # keep going; record it
-                window.setdefault("pause_errors", []).append(f"{p}: {e}")
         if kind == "cron":
-            # Paused only stops new runs; the last chains are still in flight.
-            # Collect only after they end, or the window reports them as failures (bug 5).
-            window["drain"] = wait_drained(engine, names, a.run_timeout)
+            # Drain then pause for Airflow, pause then drain for RustFlow (ADR-041).
+            window["drain"], pause_errors = close_cron_window(engine, names, a.run_timeout,
+                                                              a.engine)
+            if pause_errors:
+                window.setdefault("pause_errors", []).extend(pause_errors)
+        else:
+            for p in names:
+                try:
+                    engine.set_paused(p, True)
+                except Exception as e:  # keep going; record it
+                    window.setdefault("pause_errors", []).append(f"{p}: {e}")
         with open(out / "runs.jsonl", "w", encoding="utf-8") as f:
             for r in runs:
                 f.write(json.dumps(r, sort_keys=True) + "\n")
