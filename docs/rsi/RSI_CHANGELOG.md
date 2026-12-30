@@ -184,7 +184,7 @@ experiments keep their numbers.
 - Change: `scripts/loop_iteration_report.py` (stdlib; `--input`, `--record`, `--baseline`, `--check`, `--json`), `benchmarks/tests/test_loop_iteration_report.py` (17 tests), `docs/rsi/loop_iteration_baseline.json` recorded from the 137-run snapshot, E-009 re-rank (`6c1a4a3`) before the code, RSI docs updated. No `.rs` file touched, no release (tooling + docs only).
 - Baseline metric: no recorded `loop_iterations_median`; 137 finished `rustflow-hourly-loop` runs: median 56.0 iterations, p90 70, max 98, cap_hits 0.
 - Candidate metric: baseline JSON 1 job enforced; `--check` exit 0 on the recorded snapshot, exit 1 on a +25% snapshot (median 70.0, 9 cap hits) and on a single run at 100 iterations; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`), `benchmarks/tests` 97 tests (3 skipped).
-- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 97 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0; PR CI recorded in the E-009 gate line.
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 97 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0; PR #52 CI on `594c598`: all six checks `success`.
 - Decision: accepted (recorded baseline + a check that fails on a >20% median growth or any run at the 100-iteration cap).
 - Lesson: the iteration counter is only a budget once a snapshot of it is readable from the repo; count model round-trips (`api_call_count`), not tool calls, and treat the cap as a hard rule because a median alone hides one run at the ceiling.
 - Next: RSI-010 — B11 loop prompt size (re-rank first); B01 stays blocked.
