@@ -92,3 +92,9 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   recorded from at least 5 runs — tag-only workflows (`Build binaries|push`, n=2) would otherwise
   fire on normal runner spread. `scripts/ci_duration_report.py --check` exits 1 only above +20%
   of the baseline median. Evidence: RSI-008, 8 groups / 3 enforced at `c5c310a`.
+- **A budget needs an exported counter and a hard ceiling, not only a median.** One loop run's cost is
+  its model round-trips (`api_call_count` in the Hermes session store), not tool calls — one turn can
+  call several tools. `scripts/loop_iteration_report.py --check` fails on a >20% median growth or on
+  any run at the 100-iteration cap (baseline `cap_hits` 0 makes one run at 100 a failure even with a
+  flat median). The snapshot is local and never committed; the baseline is. Evidence: RSI-009,
+  `docs/rsi/loop_iteration_baseline.json`, 137 runs, median 56.0 iterations.

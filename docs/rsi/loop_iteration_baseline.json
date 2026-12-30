@@ -1,0 +1,18 @@
+{
+  "cap": 100,
+  "commit": "7a82476",
+  "jobs": {
+    "rustflow-hourly-loop": {
+      "cap_hits": 0,
+      "enforced": true,
+      "max_iterations": 98,
+      "median_iterations": 56.0,
+      "min_iterations": 8,
+      "samples": 137
+    }
+  },
+  "min_samples": 5,
+  "recorded_at": "2026-12-30",
+  "schema": 1,
+  "threshold": 0.2
+}
