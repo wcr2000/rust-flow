@@ -235,3 +235,46 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
 - Decision: accepted (ADR-041 decision 3 implemented with bench tooling tests that fail before the change; RustFlow's pause semantics untouched; no product code).
 - Lesson: an engine's "pause" is not one behaviour — Airflow's pause stops scheduling for queued task instances too, so a drain that runs after the pause waits on runs the scheduler will never start. Snapshot the in-flight set at the moment the window closes and wait for that set (a still-running cron schedule keeps creating runs), rather than asking the engine "is anything pending" after you told it to stop.
 - Next: RSI-012 — re-rank first; the remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not start.
+## RSI-012 re-rank (2026-12-30, before any code)
+- The seeded backlog is drained (B02..B11 done, B01 blocked on the dedicated-host round),
+  parity has no open item (31 specs `implemented`, 1 `part implemented`, 0 unticked boxes) and
+  B12 (the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node) is blocked on
+  that node — a main-session job this loop must not start. Ladder step 3 (validation track):
+  read RSI-011's own result through the chain it feeds.
+- **Defect found (evidence)**: RSI-011 drains Airflow cron windows with the DAGs still unpaused
+  and pauses afterwards (`driver.py` `close_cron_window`). While the targets drain, the cron
+  schedule keeps ticking: the 20 `w5` DAGs fire every minute (`w5_m01` `* * * * *`), so
+  post-window DagRuns are created and then frozen `running` by the pause. `collect.py` exports
+  every DagRun with `dr.run_after BETWEEN start - 330 s AND end + 330 s` (`MARGIN_MS`), so those
+  post-window DagRuns are in `attempts.csv`, and `summarize.py` counts them as runs of the window:
+  `run_states` includes `running`, `all(s in OK_STATES ...)` is false and `correctness.pass`
+  is false; their started tasks also add latency samples. Reproduced with a 2-run fixture
+  (in-window runs finished, one post-window run frozen `running` with 1 finished and 2 scheduled
+  tasks, one more post-window run scheduled): `attempts 44`, `runs_seen 4`,
+  `run_states {'running': 2, 'success': 2}`, `correctness.pass False`,
+  `tasks_not_started 3`, `dispatch_ms n 21` (1 sample from outside the window). The skill note
+  "collect.py drops them by dr.run_after" holds only for DagRuns due more than 330 s after the
+  close; a drain that takes seconds leaves two or more 1-minute ticks inside the margin. A
+  single-host Airflow w5 repeat can also finish a post-window task before the pause, whose
+  effect would then read as a duplicate. So the RSI-011 fix alone would still fail the B12
+  re-run for a second, harness-side reason.
+- Candidate: in `summarize.py`, a cron window measures the runs due at or before `end_ms`
+  (and after `start_ms` for latency, catch-up runs counted for correctness as today). Runs due
+  after `end_ms` are exported by `collect.py` but are not part of the window: exclude them from
+  `run_states`, correctness, `tasks_not_started`, failed counts and every latency distribution,
+  report them as `post_window_runs`/`post_window_attempts`, and subtract the effects their own
+  attempts consumed from `duplicate_effects` so a post-window task that finished before the
+  pause is not called a duplicate. Effects are matched and consumed against every attempt
+  before the filter, so attribution stays time-proximity based as it is today.
+- Hypothesis: on the post-window fixture above, before the change `correctness.pass` is False
+  (`run_states` holds `running`, `tasks_not_started 3`, `dispatch_ms n 21`); after it
+  `correctness.pass` is True, `runs_seen 2`, `attempts 40`, `correctness.tasks_not_started 0`,
+  `post_window_runs 2`, `post_window_attempts 4`, `duplicate_effects 0`, `dispatch_ms n 20`,
+  `first_task_ms n 1`; an in-window unfinished run still fails correctness (guard), and a
+  run due exactly at `end_ms` is still counted. Frozen metrics unchanged (Python and
+  Markdown only; no `.rs` file is touched).
+- Expected result: accepted if the new bench tooling tests pass, `python3 -m unittest discover
+  -s benchmarks/tests` stays green, `cargo fmt --all -- --check` exits 0 and PR CI is green.
+  The real gate (criterion 3) still needs the three kind repeats on the node (B12).
+- Rollback: revert `benchmarks/scripts/summarize.py`, its tests and the README note (no product
+  code touched).
