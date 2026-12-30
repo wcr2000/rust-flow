@@ -27,6 +27,7 @@ import collect  # noqa: E402
 import criterion3_gate  # noqa: E402
 import driver  # noqa: E402
 import idle_start  # noqa: E402
+import round_overlay  # noqa: E402
 import summarize  # noqa: E402
 
 
@@ -1066,6 +1067,132 @@ class Criterion3GateTests(unittest.TestCase):
         self.assertEqual(r["w3"]["kind"]["verdict"], "match")
         self.assertEqual(r["coverage"]["complete"], True)
 
+
+class RoundOverlayTests(unittest.TestCase):
+    """RSI-015: a re-run of a cell is folded into a copy of the round it replaces,
+    so the criterion 3 gate scores the re-run inside a complete round."""
+
+    W5 = "kind/raw/measured/w5_cron_fleet/airflow-k8s"
+
+    def write_repeat(self, root, profile, workload, engine, repeat, states,
+                     passed=True, measured="measured", **counters):
+        d = root / profile / "raw" / measured / workload / engine / f"repeat-{repeat:02d}"
+        d.mkdir(parents=True, exist_ok=True)
+        c = {"pass": passed, "bad_hash": 0, "successful_attempts_without_effect": 0,
+             "duplicate_effects": 0, "runs_not_finished": 0, "runs_missing_in_engine": 0,
+             "failed_attempts": 0, "tasks_not_started": 0, "failures_expected_by_design": False}
+        c.update(counters)
+        (d / "summary.json").write_text(json.dumps({"run_states": states, "correctness": c}),
+                                        encoding="utf-8")
+        (d / "runs.jsonl").write_text('{"state": "succeeded"}\n', encoding="utf-8")
+        return d
+
+    def round_fixture(self, root):
+        """A complete round (both profiles, six setups, w3) whose two kind AF-K
+        w5 repeats failed — the shape of the committed 2026-12-21 round."""
+        for profile, engines in criterion3_gate.PLAN_SETUPS.items():
+            for e in engines:
+                self.write_repeat(root, profile, "w3_retry_timeout", e, 0, {"failed": 1},
+                                  failures_expected_by_design=True)
+                for rep in (0, 1):
+                    states, passed = {"succeeded": 20}, True
+                    if profile == "kind" and e == "airflow-k8s":
+                        states, passed = {"running": 3}, False
+                    self.write_repeat(root, profile, "w5_cron_fleet", e, rep, states, passed=passed)
+
+    def rerun_fixture(self, root):
+        for rep in (0, 1):
+            self.write_repeat(root, "kind", "w5_cron_fleet", "airflow-k8s", rep, {"succeeded": 20})
+
+    def test_overlay_replaces_only_the_rerun_repeats_and_the_copy_reads_met(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.rerun_fixture(rerun)
+            self.assertFalse(criterion3_gate.evaluate(base)["criterion_3"]["met"])
+            manifest = round_overlay.overlay(base, rerun, out)
+            self.assertEqual(manifest["replaced"],
+                             [f"{self.W5}/repeat-00", f"{self.W5}/repeat-01"])
+            self.assertEqual(json.loads((out / "overlay.json").read_text(encoding="utf-8")),
+                             manifest)
+            r = criterion3_gate.evaluate(out)
+            self.assertEqual(r["criterion_3"], {"met": True, "reasons": []})
+            self.assertEqual(r["repeats"], 18)
+            self.assertEqual(r["failures"], [])
+            self.assertEqual(r["coverage"]["complete"], True)
+            for rel in manifest["replaced"]:
+                self.assertEqual((out / rel / "summary.json").read_bytes(),
+                                 (rerun / rel / "summary.json").read_bytes())
+            kept = "single-host/raw/measured/w3_retry_timeout/rustflow/repeat-00/summary.json"
+            self.assertEqual((out / kept).read_bytes(), (base / kept).read_bytes())
+            self.assertFalse((base / "overlay.json").exists())
+            self.assertTrue(criterion3_gate.evaluate(base)["failures"])
+
+    def test_a_rerun_repeat_the_round_does_not_have_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.write_repeat(rerun, "kind", "w5_cron_fleet", "airflow-k8s", 5, {"succeeded": 20})
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-05",
+                          str(cm.exception))
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                rc = round_overlay.main([str(base), str(rerun), str(out)])
+            self.assertEqual(rc, 2)
+            self.assertIn("refused:", err.getvalue())
+            self.assertFalse(out.exists())
+
+    def test_an_existing_output_directory_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.rerun_fixture(rerun)
+            out.mkdir()
+            (out / "keep.txt").write_text("x", encoding="utf-8")
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("already exists", str(cm.exception))
+            self.assertEqual([p.name for p in out.iterdir()], ["keep.txt"])
+
+    def test_a_rerun_without_a_measured_repeat_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            idle = rerun / "kind/raw/idle_10m/B01/airflow-k8s"
+            idle.mkdir(parents=True)
+            (idle / "summary.json").write_text("{}", encoding="utf-8")
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("no measured repeat", str(cm.exception))
+            self.assertFalse(out.exists())
+
+    def test_the_cli_scores_the_copy_and_check_exits_1_while_a_repeat_still_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            for rep in (0, 1):
+                self.write_repeat(rerun, "kind", "w5_cron_fleet", "airflow-k8s", rep,
+                                  {"running": 3}, passed=False)
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = round_overlay.main([str(base), str(rerun), str(out), "--check"])
+            self.assertEqual(rc, 1)
+            text = stdout.getvalue()
+            self.assertIn(f"replaced: {self.W5}/repeat-00", text)
+            self.assertIn("criterion 3: NOT MET", text)
+            out2 = td / "merged-json"
+            with contextlib.redirect_stdout(io.StringIO()) as stdout:
+                rc = round_overlay.main([str(base), str(rerun), str(out2), "--json"])
+            self.assertEqual(rc, 0)
+            d = json.loads(stdout.getvalue())
+            self.assertEqual(d["overlay"]["replaced"],
+                             [f"{self.W5}/repeat-00", f"{self.W5}/repeat-01"])
+            self.assertEqual(d["criterion_3_gate"]["criterion_3"]["met"], False)
 
 if __name__ == "__main__":
     unittest.main()
