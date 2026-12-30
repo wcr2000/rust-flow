@@ -190,6 +190,23 @@ prints `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `sp
 `specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`,
 `benchmark_result_sets 5`; `benchmarks/tests` runs 122 tests (3 skipped).
 
+## RSI-013 note (2026-12-30)
+
+No frozen metric moved (no `.rs` file is touched); the unit adds the command that scores criterion 3
+of `benchmarks/PLAN.md` from the committed round directories:
+
+```sh
+python3 benchmarks/scripts/criterion3_gate.py benchmarks/results/2026-12-21/63319a5   # NOT MET, 3 failures of 110 repeats
+python3 benchmarks/scripts/criterion3_gate.py benchmarks/results/2026-12-19/fdd5f17e8f71  # NOT MET, 1 failure of 104 repeats
+python3 benchmarks/scripts/criterion3_gate.py <round> --json                          # the evaluation as a dict
+python3 benchmarks/scripts/criterion3_gate.py <round> --check                         # exit 1 when criterion 3 is not met
+```
+
+The frozen metrics are unchanged by RSI-013: `python3 scripts/rsi_metrics.py` prints `rust_loc 60806`,
+`test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 40`,
+`provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 5`; `benchmarks/tests` runs 142
+tests (3 skipped, 7 of them `Criterion3GateTests`).
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts
