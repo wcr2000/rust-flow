@@ -104,9 +104,14 @@ A re-run of one cell replaces repeats inside the round they were measured in (RS
 `benchmarks/scripts/round_overlay.py <round> <rerun-dir> <out-dir>` copies the round, replaces only
 the repeat directories the re-run directory holds (a repeat the round does not have, an existing
 `out-dir` and a re-run with no measured repeat are refused with nothing written), writes
-`out-dir/overlay.json` naming the base round, the re-run directory and every replaced repeat, and
-prints the criterion 3 verdict of the copy (`--json`, `--check`). The base round is never modified;
-the round's `README.md` still has to record what the re-run replaced.
+`out-dir/overlay.json` naming the base round, the re-run directory, every replaced repeat and
+`sources` (the re-run path each replaced repeat came from), and prints the criterion 3 verdict of
+the copy (`--json`, `--check`). A repeat may be given in the round layout
+(`<profile>/raw/measured*/<workload>/<engine>/repeat-NN`) or directly in the layout `run_suite.sh`
+writes on the host (`<workload>/<engine>/repeat-NN`, RSI-016): the latter is mapped onto the round
+repeat with the same workload, engine and repeat number, and refused by name when the round has no
+such repeat or more than one. The base round is never modified; the round's `README.md` still has to
+record what the re-run replaced.
 
 ## Rules
 

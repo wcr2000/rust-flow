@@ -1,12 +1,12 @@
 # RSI State
-Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `docs/adr/ADR-040-recursive-self-improvement-loop.md`
+Last updated: 2026-12-31 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `docs/adr/ADR-040-recursive-self-improvement-loop.md`
 
 ## Iteration status
 | | |
 |---|---|
-| Current iteration | RSI-015 — V01 validation: `benchmarks/scripts/round_overlay.py` folds a re-run of existing repeats (the B12 kind `w5_cron_fleet` repeats) into a copy of the round they replace, writes `overlay.json` and scores the copy with the criterion 3 gate (`overlay()`, refusals for an unknown repeat / existing out dir / empty re-run, `--json`, `--check`; E-015) |
-| Last accepted change | RSI-015 — `benchmarks/scripts/round_overlay.py` + 5 bench tooling tests in `RoundOverlayTests` + `benchmarks/README.md`; no `.rs` file touched, no release. RSI-014 before it (the fail-closed coverage gate, PR #57) |
-| Next iteration | RSI-016 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (`desktop-vqjkhuo`, B12) — a main-session job this loop must not start. Then fold the re-run into the round it replaces: `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir> --check` (RSI-015) |
+| Current iteration | RSI-016 — V01 validation: `benchmarks/scripts/round_overlay.py` accepts a re-run directory in the `run_suite.sh` layout the `RFBench` node writes (`<workload>/<engine>/repeat-NN`) by mapping each such repeat onto the round repeat with the same workload, engine and repeat number; unknown, ambiguous and doubly-claimed repeats refused with nothing written; `overlay.json` gains `sources` (E-016) |
+| Last accepted change | RSI-016 — `benchmarks/scripts/round_overlay.py` + 3 bench tooling tests in `RoundOverlayTests` + `benchmarks/README.md`; no `.rs` file touched, no release. RSI-015 before it (the round overlay, PR #58) |
+| Next iteration | RSI-017 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (`desktop-vqjkhuo`, B12) — a main-session job this loop must not start. Then fold the re-run straight from the node's results directory: `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir> --check` (RSI-015/RSI-016) |
 | Budget | one unit per run, 100 tool iterations per loop run, one release per run |
 
 ## System snapshot (measured 2026-12-30 at the RSI-013 branch head; `python3 scripts/rsi_metrics.py`)
@@ -16,7 +16,7 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 - ADRs: 40 files, highest `ADR-041`
 - Provenance: 33 records, 0 pending
 - Open: 2 issues (#33 P1 pilot track, #24 RF-113 standing worker), 0 PRs
-- Benchmarks: 5 result sets under `benchmarks/results/` (2026-12-19 .. 2026-12-30), none published yet; criterion 3 of `benchmarks/PLAN.md` still unmet. A re-run of a cell is folded into a copy of the round it replaces with `python3 benchmarks/scripts/round_overlay.py <round> <rerun-dir> <out-dir> [--json|--check]` (RSI-015: 3 repeats replaced on the 2026-12-21 copy, 110 repeats, coverage complete, `NOT MET` with the same 3 failing repeats; `RoundOverlayTests`, 5 tests; `benchmarks/tests` 150 tests, 3 skipped)
+- Benchmarks: 5 result sets under `benchmarks/results/` (2026-12-19 .. 2026-12-30), none published yet; criterion 3 of `benchmarks/PLAN.md` still unmet. A re-run of a cell is folded into a copy of the round it replaces with `python3 benchmarks/scripts/round_overlay.py <round> <rerun-dir> <out-dir> [--json|--check]` (RSI-015), and since RSI-016 the re-run directory may be in the `run_suite.sh` layout the node writes (`<workload>/<engine>/repeat-NN`), mapped onto the unique round repeat by workload/engine/repeat: probe on the 2026-12-21 round's 3 kind w5 repeats in that layout -> 3 repeats replaced, `sources` recorded, copy 110 repeats, 2 profiles, coverage complete, `NOT MET` with the same 3 failing repeats, base untouched; `RoundOverlayTests`, 8 tests; `benchmarks/tests` 153 tests, 3 skipped
 - Local metrics: `rust_loc 60806`, `test_fns 835` (unchanged by RSI-007 and RSI-013/RSI-014: Python and Markdown only)
 - CI duration baseline (RSI-008): `docs/rsi/ci_duration_baseline.json` at `c5c310a`, 8 `<workflow>|<event>` groups, 3 enforced (>= 5 runs): `CI|pull_request` median 212.0 s (n=30), `CI|push` 223.0 s (n=14), `Benchmark tooling|pull_request` 573.5 s (n=12); `CI|pull_request` median 212.0 s at c5c310a; reproduce with `python3 scripts/ci_duration_report.py --input runs.json --check`
 - Loop iteration budget (RSI-009): `docs/rsi/loop_iteration_baseline.json` at `7a82476`, 1 job enforced (137 runs): `rustflow-hourly-loop` median 56.0 model round-trips (min 8, max 98, p90 70), cap_hits 0 of 137, 9 runs at >= 100 tool calls; reproduce with `python3 scripts/loop_iteration_report.py --input loop_runs.json --check` (the snapshot is exported from the Hermes session store and never committed)

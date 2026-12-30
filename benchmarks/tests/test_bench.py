@@ -1077,6 +1077,14 @@ class RoundOverlayTests(unittest.TestCase):
     def write_repeat(self, root, profile, workload, engine, repeat, states,
                      passed=True, measured="measured", **counters):
         d = root / profile / "raw" / measured / workload / engine / f"repeat-{repeat:02d}"
+        return self.write_repeat_dir(d, states, passed=passed, **counters)
+
+    def write_host_repeat(self, root, workload, engine, repeat, states, passed=True, **counters):
+        """A repeat in the layout run_suite.sh writes on the benchmark host."""
+        d = root / workload / engine / f"repeat-{repeat:02d}"
+        return self.write_repeat_dir(d, states, passed=passed, **counters)
+
+    def write_repeat_dir(self, d, states, passed=True, **counters):
         d.mkdir(parents=True, exist_ok=True)
         c = {"pass": passed, "bad_hash": 0, "successful_attempts_without_effect": 0,
              "duplicate_effects": 0, "runs_not_finished": 0, "runs_missing_in_engine": 0,
@@ -1193,6 +1201,63 @@ class RoundOverlayTests(unittest.TestCase):
             self.assertEqual(d["overlay"]["replaced"],
                              [f"{self.W5}/repeat-00", f"{self.W5}/repeat-01"])
             self.assertEqual(d["criterion_3_gate"]["criterion_3"]["met"], False)
+
+    def test_a_run_suite_layout_rerun_is_mapped_onto_the_round_repeats(self):
+        """RSI-016: the benchmark host writes <workload>/<engine>/repeat-NN."""
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            for rep in (0, 1):
+                self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", rep, {"succeeded": 20})
+            self.assertFalse(criterion3_gate.evaluate(base)["criterion_3"]["met"])
+            manifest = round_overlay.overlay(base, rerun, out)
+            self.assertEqual(manifest["replaced"],
+                             [f"{self.W5}/repeat-00", f"{self.W5}/repeat-01"])
+            self.assertEqual(manifest["sources"], {
+                f"{self.W5}/repeat-00": "w5_cron_fleet/airflow-k8s/repeat-00",
+                f"{self.W5}/repeat-01": "w5_cron_fleet/airflow-k8s/repeat-01"})
+            self.assertEqual(json.loads((out / "overlay.json").read_text(encoding="utf-8")),
+                             manifest)
+            r = criterion3_gate.evaluate(out)
+            self.assertEqual(r["criterion_3"], {"met": True, "reasons": []})
+            self.assertEqual(r["repeats"], 18)
+            self.assertEqual(r["coverage"]["complete"], True)
+            for rep in (0, 1):
+                self.assertEqual(
+                    (out / self.W5 / f"repeat-{rep:02d}" / "summary.json").read_bytes(),
+                    (rerun / "w5_cron_fleet" / "airflow-k8s" / f"repeat-{rep:02d}" /
+                     "summary.json").read_bytes())
+            self.assertTrue(criterion3_gate.evaluate(base)["failures"])
+            self.assertFalse((rerun / "kind").exists())
+
+    def test_a_run_suite_layout_repeat_the_round_does_not_have_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 5, {"succeeded": 20})
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("w5_cron_fleet/airflow-k8s/repeat-05", str(cm.exception))
+            self.assertIn("not in the round it replaces", str(cm.exception))
+            self.assertFalse(out.exists())
+
+    def test_a_run_suite_layout_repeat_matching_two_round_repeats_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.write_repeat(base, "kind", "w5_cron_fleet", "airflow-k8s", 0, {"succeeded": 20},
+                              measured="measured_kind")
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 0, {"succeeded": 20})
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            msg = str(cm.exception)
+            self.assertIn("matches more than one round repeat", msg)
+            self.assertIn("kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00", msg)
+            self.assertIn("kind/raw/measured_kind/w5_cron_fleet/airflow-k8s/repeat-00", msg)
+            self.assertFalse(out.exists())
 
 if __name__ == "__main__":
     unittest.main()

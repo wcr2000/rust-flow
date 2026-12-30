@@ -12,10 +12,16 @@ Only repeats the round already holds are replaced (the whole repeat directory:
 ``summary.json``, ``runs.jsonl``, ``attempts.csv``, ``effects.jsonl``,
 ``samples.csv``, ...).  A re-run repeat the round does not hold, an existing
 output directory and an overlay holding no measured repeat are refused with
-nothing written.  The base round is never modified.  ``<out-dir>/overlay.json``
-records the base round, the re-run directory and the repeat paths replaced.
-The copy is scored with the criterion 3 gate and the verdict printed
-(``--check`` exits 1 when not met).
+nothing written.  A repeat may come in the round layout
+(``<profile>/raw/measured*/<workload>/<engine>/repeat-NN``) or in the
+``run_suite.sh`` layout the benchmark host writes
+(``<workload>/<engine>/repeat-NN``); the latter is mapped onto the round repeat
+with the same workload, engine and repeat number when that repeat is unique in
+the round, and refused by name when it is unknown or matches more than one.
+The base round is never modified.  ``<out-dir>/overlay.json`` records the base
+round, the re-run directory, the repeat paths replaced and ``sources`` (the
+re-run path each replaced repeat came from).  The copy is scored with the
+criterion 3 gate and the verdict printed (``--check`` exits 1 when not met).
 """
 
 from __future__ import annotations
@@ -44,6 +50,61 @@ def repeat_dirs(root: Path) -> list[Path]:
     return sorted({Path(r["path"]).parent for r in criterion3_gate.repeats(root)})
 
 
+def host_repeat_dirs(root: Path) -> list[Path]:
+    """Relative repeat directories in the ``run_suite.sh`` layout, sorted.
+
+    The benchmark host writes a repeat at ``<results>/<workload>/<engine>/
+    repeat-NN/`` (no ``<profile>/raw/measured`` prefix), so the gate cannot see
+    it; a repeat at that depth is read here instead.
+    """
+    found = set()
+    for path in sorted(root.rglob("summary.json")):
+        rel = path.relative_to(root).parts
+        if len(rel) != 4 or criterion3_gate.REPEAT_RE.match(rel[2]) is None:
+            continue
+        found.add(Path(*rel[:3]))
+    return sorted(found)
+
+
+def resolve(base: Path, rerun: Path) -> list[tuple[Path, Path]]:
+    """``(re-run repeat dir, round repeat dir)`` pairs for one overlay.
+
+    Round-layout repeats are used as they are; a ``run_suite.sh``-layout repeat
+    is mapped onto the unique round repeat with the same workload, engine and
+    repeat number.  An unknown repeat and an ambiguous one are refused by name.
+    """
+    pairs: list[tuple[Path, Path]] = []
+    for rel in repeat_dirs(rerun):
+        if not (base / rel / "summary.json").is_file():
+            raise OverlayError("re-run repeat not in the round it replaces: " + rel.as_posix())
+        pairs.append((rel, rel))
+    by_key: dict[tuple[str, str, int], list[Path]] = {}
+    for r in criterion3_gate.repeats(base):
+        by_key.setdefault((r["workload"], r["engine"], r["repeat"]), []).append(
+            Path(r["path"]).parent)
+    for rel in host_repeat_dirs(rerun):
+        workload, engine, rep = rel.parts
+        m = criterion3_gate.REPEAT_RE.match(rep)
+        if m is None:
+            continue
+        number = int(m.group(1))
+        matches = by_key.get((workload, engine, number), [])
+        if not matches:
+            raise OverlayError("re-run repeat not in the round it replaces: " + rel.as_posix())
+        if len(matches) > 1:
+            raise OverlayError(
+                f"re-run repeat matches more than one round repeat: {rel.as_posix()} -> "
+                + ", ".join(m.as_posix() for m in matches))
+        pairs.append((rel, matches[0]))
+    claimed: dict[Path, Path] = {}
+    for source, target in pairs:
+        if target in claimed:
+            raise OverlayError("two re-run repeats replace the same round repeat: "
+                               f"{claimed[target].as_posix()}, {source.as_posix()} -> {target.as_posix()}")
+        claimed[target] = source
+    return sorted(pairs, key=lambda p: p[1].as_posix())
+
+
 def overlay(base: Path, rerun: Path, out: Path) -> dict:
     """Copy ``base`` to ``out`` and replace the repeats ``rerun`` holds."""
     if not base.is_dir():
@@ -52,19 +113,19 @@ def overlay(base: Path, rerun: Path, out: Path) -> dict:
         raise OverlayError(f"not a directory: {rerun}")
     if out.exists():
         raise OverlayError(f"output directory already exists: {out}")
-    rels = repeat_dirs(rerun)
-    if not rels:
+    pairs = resolve(base, rerun)
+    if not pairs:
         raise OverlayError(f"no measured repeat under the re-run directory: {rerun}")
-    unknown = [d.as_posix() for d in rels if not (base / d / "summary.json").is_file()]
-    if unknown:
-        raise OverlayError("re-run repeat not in the round it replaces: " + ", ".join(unknown))
     shutil.copytree(base, out)
     replaced = []
-    for rel in rels:
-        shutil.rmtree(out / rel)
-        shutil.copytree(rerun / rel, out / rel)
-        replaced.append(rel.as_posix())
-    manifest = {"base": base.as_posix(), "overlay": rerun.as_posix(), "replaced": replaced}
+    sources = {}
+    for source, target in pairs:
+        shutil.rmtree(out / target)
+        shutil.copytree(rerun / source, out / target)
+        replaced.append(target.as_posix())
+        sources[target.as_posix()] = source.as_posix()
+    manifest = {"base": base.as_posix(), "overlay": rerun.as_posix(),
+                "replaced": replaced, "sources": sources}
     (out / OVERLAY_MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     return manifest
 

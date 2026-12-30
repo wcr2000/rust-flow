@@ -138,3 +138,10 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   `benchmarks/scripts/round_overlay.py` copies the round, replaces only the repeats the re-run holds,
   refuses an unknown repeat path / existing out dir / empty re-run with nothing written, and leaves
   `overlay.json` naming what was replaced. Evidence: RSI-015, `RoundOverlayTests`.
+- **A checker that reads only its own tree's layout rejects what the producing script writes.**
+  `run_suite.sh` writes repeats at `<results>/<workload>/<engine>/repeat-NN` but `round_overlay.py`
+  read repeats only through `criterion3_gate.repeats()` (7-part `<profile>/raw/measured*/...` path),
+  so the benchmark host's re-run directory was refused as `no measured repeat under the re-run
+  directory`. Accept the producer's layout by key (workload, engine, repeat) against the unique round
+  repeat and refuse an unknown or ambiguous one by name. Evidence: RSI-016, `host_repeat_dirs` /
+  `resolve` in `benchmarks/scripts/round_overlay.py`, `RoundOverlayTests`.
