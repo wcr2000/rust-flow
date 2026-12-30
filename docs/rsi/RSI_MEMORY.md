@@ -132,3 +132,9 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   profiles, the six setups of `benchmarks/PLAN.md` and a w3 comparison in each profile. Encode the expected
   coverage in the checker and prove it by flipping a partial copy of a real round to NOT MET with a named
   reason; a partial directory must never produce a MET. Evidence: RSI-014, `Criterion3GateTests`.
+- **A fail-closed checker pushes the assembly step upstream — make that step a checked command too.**
+  Once `criterion3_gate.py` read NOT MET on any partial round (RSI-014), a kind-only re-run directory
+  could never pass and the repeats had to be folded into a copy of the round by hand (1,096 files).
+  `benchmarks/scripts/round_overlay.py` copies the round, replaces only the repeats the re-run holds,
+  refuses an unknown repeat path / existing out dir / empty re-run with nothing written, and leaves
+  `overlay.json` naming what was replaced. Evidence: RSI-015, `RoundOverlayTests`.

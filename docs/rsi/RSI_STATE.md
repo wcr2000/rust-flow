@@ -4,9 +4,9 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 ## Iteration status
 | | |
 |---|---|
-| Current iteration | RSI-014 — V01 validation: `benchmarks/scripts/criterion3_gate.py` fails closed on an incomplete round — the verdict requires both profiles, the six setups of `benchmarks/PLAN.md`'s "Setups compared" table and a `w3_retry_timeout` comparison in every profile (`PLAN_SETUPS`, `coverage()`), so a partial round directory cannot read MET (E-014) |
-| Last accepted change | RSI-014 — `criterion3_gate.py` `PLAN_SETUPS` + `coverage()` + 3 bench tooling tests in `Criterion3GateTests` (the fixture is now a complete round) + `benchmarks/README.md`; no `.rs` file touched, no release. RSI-013 before it (the gate itself, PR #56) |
-| Next iteration | RSI-015 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (`desktop-vqjkhuo`, B12) — a main-session job this loop must not start. Score a re-run only inside a complete round directory (both profiles, six setups, w3): a kind-only re-run directory now reads NOT MET (`round does not cover the single-host profile`), so the re-run repeats go into a copy of the round they replace — `python3 benchmarks/scripts/criterion3_gate.py <round> --check` |
+| Current iteration | RSI-015 — V01 validation: `benchmarks/scripts/round_overlay.py` folds a re-run of existing repeats (the B12 kind `w5_cron_fleet` repeats) into a copy of the round they replace, writes `overlay.json` and scores the copy with the criterion 3 gate (`overlay()`, refusals for an unknown repeat / existing out dir / empty re-run, `--json`, `--check`; E-015) |
+| Last accepted change | RSI-015 — `benchmarks/scripts/round_overlay.py` + 5 bench tooling tests in `RoundOverlayTests` + `benchmarks/README.md`; no `.rs` file touched, no release. RSI-014 before it (the fail-closed coverage gate, PR #57) |
+| Next iteration | RSI-016 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet` `airflow-k8s` kind repeats on the `RFBench` node (`desktop-vqjkhuo`, B12) — a main-session job this loop must not start. Then fold the re-run into the round it replaces: `python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir> --check` (RSI-015) |
 | Budget | one unit per run, 100 tool iterations per loop run, one release per run |
 
 ## System snapshot (measured 2026-12-30 at the RSI-013 branch head; `python3 scripts/rsi_metrics.py`)
@@ -16,7 +16,7 @@ Last updated: 2026-12-30 | Protocol: `docs/sop/RSI_PROTOCOL.md` | Decision: `doc
 - ADRs: 40 files, highest `ADR-041`
 - Provenance: 33 records, 0 pending
 - Open: 2 issues (#33 P1 pilot track, #24 RF-113 standing worker), 0 PRs
-- Benchmarks: 5 result sets under `benchmarks/results/` (2026-12-19 .. 2026-12-30), none published yet; criterion 3 of `benchmarks/PLAN.md` still unmet
+- Benchmarks: 5 result sets under `benchmarks/results/` (2026-12-19 .. 2026-12-30), none published yet; criterion 3 of `benchmarks/PLAN.md` still unmet. A re-run of a cell is folded into a copy of the round it replaces with `python3 benchmarks/scripts/round_overlay.py <round> <rerun-dir> <out-dir> [--json|--check]` (RSI-015: 3 repeats replaced on the 2026-12-21 copy, 110 repeats, coverage complete, `NOT MET` with the same 3 failing repeats; `RoundOverlayTests`, 5 tests; `benchmarks/tests` 150 tests, 3 skipped)
 - Local metrics: `rust_loc 60806`, `test_fns 835` (unchanged by RSI-007 and RSI-013/RSI-014: Python and Markdown only)
 - CI duration baseline (RSI-008): `docs/rsi/ci_duration_baseline.json` at `c5c310a`, 8 `<workflow>|<event>` groups, 3 enforced (>= 5 runs): `CI|pull_request` median 212.0 s (n=30), `CI|push` 223.0 s (n=14), `Benchmark tooling|pull_request` 573.5 s (n=12); `CI|pull_request` median 212.0 s at c5c310a; reproduce with `python3 scripts/ci_duration_report.py --input runs.json --check`
 - Loop iteration budget (RSI-009): `docs/rsi/loop_iteration_baseline.json` at `7a82476`, 1 job enforced (137 runs): `rustflow-hourly-loop` median 56.0 model round-trips (min 8, max 98, p90 70), cap_hits 0 of 137, 9 runs at >= 100 tool calls; reproduce with `python3 scripts/loop_iteration_report.py --input loop_runs.json --check` (the snapshot is exported from the Hermes session store and never committed)

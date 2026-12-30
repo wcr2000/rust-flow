@@ -22,6 +22,7 @@ scripts/collect.py             exports attempt timings from each engine's own st
 scripts/sample_resources.py    CPU/memory sampler (cgroup v2, docker, or kubectl top)
 scripts/summarize.py           metrics, correctness gate, one row in the protocol's data schema
 scripts/criterion3_gate.py     criterion 3 of PLAN.md scored from a round's summary.json files
+scripts/round_overlay.py       folds a re-run of repeats into a copy of the round they replace
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
 scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
@@ -98,6 +99,14 @@ profiles (`single-host`, `kind`) and every setup of PLAN.md's "Setups compared" 
 `airflow-local`, `airflow-celery`; `airflow-k8s`, `airflow-multi`, `rustflow-k8s`) and each profile
 has a `w3_retry_timeout` comparison, so a partial directory (one profile only, only a re-run cell, or
 no w3) can never read MET; `--json` carries the same as `coverage`.
+
+A re-run of one cell replaces repeats inside the round they were measured in (RSI-015):
+`benchmarks/scripts/round_overlay.py <round> <rerun-dir> <out-dir>` copies the round, replaces only
+the repeat directories the re-run directory holds (a repeat the round does not have, an existing
+`out-dir` and a re-run with no measured repeat are refused with nothing written), writes
+`out-dir/overlay.json` naming the base round, the re-run directory and every replaced repeat, and
+prints the criterion 3 verdict of the copy (`--json`, `--check`). The base round is never modified;
+the round's `README.md` still has to record what the re-run replaced.
 
 ## Rules
 

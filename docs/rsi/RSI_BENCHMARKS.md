@@ -207,6 +207,20 @@ The frozen metrics are unchanged by RSI-013: `python3 scripts/rsi_metrics.py` pr
 `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 5`; `benchmarks/tests` runs 142
 tests (3 skipped, 7 of them `Criterion3GateTests`).
 
+## RSI-015 note (2026-12-30)
+
+No frozen metric moved (no `.rs` file is touched); the unit adds the command that folds a re-run of a cell into a copy of the round it replaces and scores the copy:
+
+```sh
+python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir>
+#   replaced: kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00..02; copy 110 repeats, coverage complete
+python3 benchmarks/scripts/round_overlay.py <round> <rerun-dir> <out-dir> --json   # manifest + gate result
+python3 benchmarks/scripts/round_overlay.py <round> <rerun-dir> <out-dir> --check  # exit 1 when not met
+python3 -m unittest discover -s benchmarks/tests -p test_bench.py -k RoundOverlayTests  # 5 tests
+```
+
+The frozen metrics are unchanged by RSI-015: `python3 scripts/rsi_metrics.py` prints `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 5`; `benchmarks/tests` runs 150 tests (3 skipped).
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts
