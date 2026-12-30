@@ -212,7 +212,7 @@ experiments keep their numbers.
   then paused; post-window DagRuns ignored; RustFlow order unchanged `[("pause", True), "poll"]`;
   `benchmarks/tests` 130 tests (3 skipped); frozen metrics unchanged.
 - Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 130 tests ... OK (skipped=3)`;
-  `cargo fmt --all -- --check` exit 0 locally; PR CI recorded in `RSI_EXPERIMENTS.md` (E-011).
+  `cargo fmt --all -- --check` exit 0 locally; PR #54 CI on `a9797ab`: all six checks `success` (`fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests`, `Airflow 3.1.7 imports the benchmark DAGs`, `single-host smoke (RustFlow, Airflow Local and Celery)`).
 - Decision: accepted (ADR-041 decision 3 with bench tests that fail before the change; no product code).
 - Lesson: an engine's pause is not one behaviour — snapshot the in-flight set at window close and drain
   that set before pausing on Airflow, while an unpaused cron schedule keeps creating runs.
