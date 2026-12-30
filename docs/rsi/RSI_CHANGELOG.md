@@ -193,7 +193,7 @@ experiments keep their numbers.
 - Change: `scripts/loop_prompt_report.py` (latest prompt characters per loop job from the cron output headers, with a per-skill/loop-instruction section split; `--record`, `--check`, `--json`), `benchmarks/tests/test_loop_prompt_report.py` (25 tests), `docs/rsi/loop_prompt_baseline.json` recorded at `1210ae9` from the 50-file snapshot, E-010 re-rank (`b3839ab`) before the code, RSI docs updated. No `.rs` file touched.
 - Baseline metric: no recorded `loop_prompt_chars`; 50 runs: latest 89,483 chars (median 60,038.0, min 55,086, max 89,483); sections rustflow-dev 50,554 / github-pr-workflow 28,887 / loop instructions 10,018.
 - Candidate metric: baseline JSON 1 job enforced; `--check` exit 0 on the recorded snapshot, exit 1 on a +20.7% fixture (108,000 chars), unit boundary 120 vs 100 passes / 121 fails; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`), `benchmarks/tests` 122 tests (3 skipped).
-- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 122 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0; PR CI recorded in the E-010 gate line.
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 122 tests ... OK (skipped=3)`; `cargo fmt --all -- --check` exit 0; PR #53 CI on `6eeaa4c`: all six checks `success`.
 - Decision: accepted (recorded latest-prompt baseline + a check that fails only on a >20% growth).
 - Lesson: the prompt is a step function re-sent every iteration — budget the latest run, and split it by section so the growth is attributable.
 - Next: RSI-011 — re-rank first (seeded backlog drained except B01, blocked).
