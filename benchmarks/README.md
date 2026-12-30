@@ -21,6 +21,7 @@ scripts/driver.py              triggers runs (serial, random arrivals, or engine
 scripts/collect.py             exports attempt timings from each engine's own state into one CSV schema
 scripts/sample_resources.py    CPU/memory sampler (cgroup v2, docker, or kubectl top)
 scripts/summarize.py           metrics, correctness gate, one row in the protocol's data schema
+scripts/criterion3_gate.py     criterion 3 of PLAN.md scored from a round's summary.json files
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
 scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
@@ -83,6 +84,15 @@ creating DagRuns after the close and the pause then freezes them `running`; `col
 inside its ±330 s margin and `summary.json` reports them as `post_window_runs` / `post_window_attempts`.
 They stay out of `run_states`, the correctness gate and every latency metric, and an effect their own
 attempt consumed is not counted as a duplicate.
+
+Criterion 3 of [PLAN.md](PLAN.md) is scored from a round directory instead of by reading the report
+tables (RSI-013). `benchmarks/scripts/criterion3_gate.py results/<date>/<commit>` reads every measured
+repeat's `summary.json` (`<profile>/raw/measured*/<workload>/<engine>/repeat-NN/`), prints the cells
+(repeats passing / repeats run), the failing repeats with their failing correctness counters, the
+lost-or-duplicated counter total and whether the `w3_retry_timeout` run states agree across the
+engines of each profile; `--json` prints the same as a dict and `--check` exits 1 when the gate is
+not met. On the committed 2026-12-21 round it reports NOT MET with the three kind `w5_cron_fleet` /
+`airflow-k8s` repeats and on 2026-12-19 NOT MET with one — the verdicts both round READMEs record.
 
 ## Rules
 
