@@ -120,3 +120,10 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   `post_window_attempts`), and subtract the effects their own attempts consumed before calling anything
   a duplicate. Evidence: RSI-012, `post_window` in `benchmarks/scripts/summarize.py`,
   `SummarizePostWindowTests`.
+- **A win criterion kept only in a report table is re-judged by hand every round — make it a command.**
+  Criterion 3 of `benchmarks/PLAN.md` is now `benchmarks/scripts/criterion3_gate.py <round-dir> --check`:
+  it reads the `summary.json` every measured repeat already has (`correctness.pass` and its counters,
+  `run_states`) and must be proved against the recorded rounds before it is trusted on the next one
+  (2026-12-21: 3 failing `kind/w5_cron_fleet/airflow-k8s` repeats of 110; 2026-12-19: 1 of 104, under
+  the older `measured_kind` layout — read both layouts). Score the repeats present in the directory and
+  say so: a partial directory is not a full-round verdict. Evidence: RSI-013, `Criterion3GateTests`.

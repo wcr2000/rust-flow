@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import io
 import json
 import os
 import sqlite3
@@ -21,6 +23,7 @@ sys.path.insert(0, str(BENCH / "scripts"))
 
 import bench_spec  # noqa: E402
 import collect  # noqa: E402
+import criterion3_gate  # noqa: E402
 import driver  # noqa: E402
 import idle_start  # noqa: E402
 import summarize  # noqa: E402
@@ -880,6 +883,139 @@ class SummarizePostWindowTests(unittest.TestCase):
             self.assertEqual(s["post_window_runs"], 0)
             self.assertEqual(s["runs_seen"], 2)
             self.assertFalse(s["correctness"]["pass"])
+
+
+class Criterion3GateTests(unittest.TestCase):
+    """RSI-013: criterion 3 of benchmarks/PLAN.md is computed from the summary.json
+    files a round directory holds, so a round (the B12 kind repeats included) is
+    scored by one command instead of by reading the README tables."""
+
+    ROUND_1221 = BENCH / "results" / "2026-12-21" / "63319a5"
+    ROUND_1219 = BENCH / "results" / "2026-12-19" / "fdd5f17e8f71"
+
+    def write_repeat(self, root, profile, workload, engine, repeat, states,
+                     passed=True, measured="measured", **counters):
+        d = root / profile / "raw" / measured / workload / engine / f"repeat-{repeat:02d}"
+        d.mkdir(parents=True, exist_ok=True)
+        c = {"pass": passed, "bad_hash": 0, "successful_attempts_without_effect": 0,
+             "duplicate_effects": 0, "runs_not_finished": 0, "runs_missing_in_engine": 0,
+             "failed_attempts": 0, "tasks_not_started": 0, "failures_expected_by_design": False}
+        c.update(counters)
+        (d / "summary.json").write_text(json.dumps({"run_states": states, "correctness": c}),
+                                        encoding="utf-8")
+        return d
+
+    def round_fixture(self, root):
+        for e in ("airflow-k8s", "airflow-multi", "rustflow-k8s"):
+            self.write_repeat(root, "kind", "w3_retry_timeout", e, 0, {"failed": 1},
+                              failures_expected_by_design=True)
+            self.write_repeat(root, "kind", "w5_cron_fleet", e, 0, {"succeeded": 20})
+
+    def test_a_complete_passing_round_meets_criterion_3(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            r = criterion3_gate.evaluate(root)
+            self.assertEqual(r["criterion_3"], {"met": True, "reasons": []})
+            self.assertEqual(r["repeats"], 6)
+            self.assertEqual(len(r["cells"]), 6)
+            self.assertEqual(r["failures"], [])
+            self.assertEqual(r["lost_or_duplicated"], 0)
+            self.assertEqual(r["w3"]["kind"]["verdict"], "match")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = criterion3_gate.main([str(root), "--check"])
+            self.assertEqual(rc, 0)
+            self.assertIn("criterion 3: MET", out.getvalue())
+
+    def test_a_failed_repeat_is_named_and_check_exits_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            self.write_repeat(root, "kind", "w5_cron_fleet", "airflow-k8s", 1, {"running": 3},
+                              passed=False, measured="measured_kind")
+            r = criterion3_gate.evaluate(root)
+            self.assertFalse(r["criterion_3"]["met"])
+            self.assertEqual(r["repeats"], 7)
+            self.assertEqual(r["failures"], [{
+                "profile": "kind", "workload": "w5_cron_fleet", "engine": "airflow-k8s",
+                "repeat": 1, "reasons": ["run_states running 3"]}])
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = criterion3_gate.main([str(root), "--check"])
+            self.assertEqual(rc, 1)
+            self.assertIn("kind / w5_cron_fleet / airflow-k8s / repeat-01", out.getvalue())
+            self.assertIn("NOT MET", out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(criterion3_gate.main([str(root), "--json"]), 0)
+            self.assertFalse(json.loads(out.getvalue())["criterion_3"]["met"])
+
+    def test_lost_or_duplicated_counter_blocks_even_when_pass_is_true(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            self.write_repeat(root, "single-host", "w1_sequential", "rustflow", 0,
+                              {"succeeded": 2}, duplicate_effects=1)
+            r = criterion3_gate.evaluate(root)
+            self.assertFalse(r["criterion_3"]["met"])
+            self.assertEqual(r["failures"], [])
+            self.assertEqual(r["lost_or_duplicated"], 1)
+            self.assertTrue(any("lost or duplicated" in x for x in r["criterion_3"]["reasons"]))
+
+    def test_w3_outcomes_must_match_airflow_and_end_failed(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            self.write_repeat(root, "kind", "w3_retry_timeout", "rustflow-k8s", 0,
+                              {"failed": 2}, failures_expected_by_design=True)
+            r = criterion3_gate.evaluate(root)
+            self.assertEqual(r["w3"]["kind"]["verdict"], "mismatch")
+            self.assertFalse(r["criterion_3"]["met"])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.write_repeat(root, "kind", "w3_retry_timeout", "rustflow-k8s", 0, {"failed": 1},
+                              failures_expected_by_design=True)
+            r = criterion3_gate.evaluate(root)
+            self.assertEqual(r["w3"]["kind"]["verdict"], "uncompared")
+            self.assertFalse(r["criterion_3"]["met"])
+            self.assertTrue(any("no Airflow engine" in x for x in r["criterion_3"]["reasons"]))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.round_fixture(root)
+            for e in ("airflow-k8s", "airflow-multi", "rustflow-k8s"):
+                self.write_repeat(root, "kind", "w3_retry_timeout", e, 0, {"failed": 1, "running": 1},
+                                  failures_expected_by_design=True)
+            r = criterion3_gate.evaluate(root)
+            self.assertEqual(r["w3"]["kind"]["verdict"], "not-failed")
+            self.assertFalse(r["criterion_3"]["met"])
+
+    def test_an_empty_directory_is_not_met(self):
+        with tempfile.TemporaryDirectory() as td:
+            r = criterion3_gate.evaluate(Path(td))
+            self.assertFalse(r["criterion_3"]["met"])
+            self.assertEqual(r["repeats"], 0)
+            self.assertTrue(any("no measured repeat" in n for n in r["notes"]))
+
+    def test_committed_round_2026_12_21_reads_not_met_with_the_three_afk_w5_repeats(self):
+        r = criterion3_gate.evaluate(self.ROUND_1221)
+        self.assertFalse(r["criterion_3"]["met"])
+        self.assertEqual(r["repeats"], 110)
+        self.assertEqual(r["profiles"], ["kind", "single-host"])
+        self.assertEqual([(f["profile"], f["workload"], f["engine"], f["repeat"])
+                          for f in r["failures"]],
+                         [("kind", "w5_cron_fleet", "airflow-k8s", 0),
+                          ("kind", "w5_cron_fleet", "airflow-k8s", 1),
+                          ("kind", "w5_cron_fleet", "airflow-k8s", 2)])
+        self.assertEqual({p: w["verdict"] for p, w in r["w3"].items()},
+                         {"kind": "match", "single-host": "match"})
+        self.assertEqual(r["lost_or_duplicated"], 0)
+
+    def test_committed_round_2026_12_19_reads_measured_kind_and_one_failed_repeat(self):
+        r = criterion3_gate.evaluate(self.ROUND_1219)
+        self.assertFalse(r["criterion_3"]["met"])
+        self.assertEqual(r["repeats"], 104)
+        self.assertEqual([(f["profile"], f["workload"], f["engine"], f["repeat"])
+                          for f in r["failures"]],
+                         [("kind", "w5_cron_fleet", "airflow-k8s", 0)])
+        self.assertEqual(r["w3"]["kind"]["verdict"], "match")
 
 
 if __name__ == "__main__":
