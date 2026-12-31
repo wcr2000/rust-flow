@@ -1615,6 +1615,77 @@ class RerunPlanTests(unittest.TestCase):
             self.assertIn("no recorded window.json", str(cm.exception))
 
 
+    def test_a_kind_chart_cell_carries_the_pre_fetched_chart_on_its_command(self):
+        tgz = "/mnt/d/rfbench/charts/airflow-1.22.0.tgz"
+        entries = rerun_plan.plan(self.ROUND, [self.W5], chart_tgz=tgz)
+        e = entries[0]
+        self.assertEqual(e["chart_version"], "1.22.0")
+        self.assertEqual(e["chart_tgz"], tgz)
+        self.assertTrue(e["command"].startswith(
+            f"AIRFLOW_CHART_TGZ={tgz} bash benchmarks/scripts/run_suite.sh --no-build "))
+        self.assertIn(" --profile kind --engines airflow-k8s --workload w5_cron_fleet ", e["command"])
+        self.assertIn(" --repeats 3 --minutes 2 --results <rerun-dir>", e["command"])
+
+    def test_the_chart_version_is_the_run_suite_pin(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rs = td / "run_suite.sh"
+            rs.write_text('AIRFLOW_CHART_VERSION="${AIRFLOW_CHART_VERSION:-2.0.1}"\n', encoding="utf-8")
+            tgz = "/mnt/d/rfbench/charts/airflow-2.0.1.tgz"
+            e = rerun_plan.plan(self.ROUND, [self.W5], chart_tgz=tgz, run_suite=rs)[0]
+            self.assertEqual(e["chart_version"], "2.0.1")
+            self.assertTrue(e["command"].startswith(f"AIRFLOW_CHART_TGZ={tgz} bash "))
+            with self.assertRaises(rerun_plan.PlanError) as cm:
+                rerun_plan.plan(self.ROUND, [self.W5], run_suite=rs,
+                                chart_tgz="/mnt/d/rfbench/charts/airflow-1.22.0.tgz")
+            self.assertIn("airflow-1.22.0.tgz is not the pinned chart airflow-2.0.1.tgz",
+                          str(cm.exception))
+
+    def test_a_chart_tarball_of_another_version_is_refused(self):
+        with self.assertRaises(rerun_plan.PlanError) as cm:
+            rerun_plan.plan(self.ROUND, [self.W5], chart_tgz="/mnt/d/rfbench/charts/airflow-1.20.0.tgz")
+        self.assertIn("airflow-1.20.0.tgz is not the pinned chart airflow-1.22.0.tgz",
+                      str(cm.exception))
+        self.assertIn("AIRFLOW_CHART_VERSION 1.22.0", str(cm.exception))
+
+    def test_a_cell_that_does_not_install_the_chart_never_carries_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            self.write_cell_repeat(td, "kind", "w5_cron_fleet", "rustflow-k8s", 0, minutes=2.0)
+            self.write_cell_repeat(td, "single-host", "w4_short_tasks_load", "airflow-local", 0,
+                                   minutes=1.0, rate=30.0)
+            tgz = "/mnt/d/rfbench/charts/airflow-1.22.0.tgz"
+            e = rerun_plan.plan(td, ["kind/raw/measured"], chart_tgz=tgz)[0]
+            self.assertEqual((e["engine"], e["chart_version"], e["chart_tgz"]),
+                             ("rustflow-k8s", None, None))
+            self.assertNotIn("AIRFLOW_CHART_TGZ", e["command"])
+            e = rerun_plan.plan(td, ["single-host/raw/measured"], chart_tgz=tgz)[0]
+            self.assertEqual((e["chart_version"], e["chart_tgz"]), (None, None))
+            self.assertNotIn("AIRFLOW_CHART_TGZ", e["command"])
+
+    def test_the_cli_names_the_chart_step_and_carries_the_tarball_when_given(self):
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            rc = rerun_plan.main([str(self.ROUND), self.W5])
+        self.assertEqual(rc, 0)
+        text = stdout.getvalue()
+        self.assertIn("Airflow chart 1.22.0 (airflow-1.22.0.tgz)", text)
+        self.assertIn("fetch_airflow_chart.py", text)
+        self.assertIn("--chart-tgz", text)
+        self.assertNotIn("AIRFLOW_CHART_TGZ=/", text)
+        tgz = "/mnt/d/rfbench/charts/airflow-1.22.0.tgz"
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            rc = rerun_plan.main([str(self.ROUND), self.W5, "--chart-tgz", tgz, "--json"])
+        self.assertEqual(rc, 0)
+        e = json.loads(stdout.getvalue())[0]
+        self.assertEqual((e["chart_version"], e["chart_tgz"]), ("1.22.0", tgz))
+        self.assertTrue(e["command"].startswith(f"AIRFLOW_CHART_TGZ={tgz} bash "))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = rerun_plan.main([str(self.ROUND), self.W5,
+                                  "--chart-tgz", "/mnt/d/rfbench/charts/airflow-1.20.0.tgz"])
+        self.assertEqual(rc, 2)
+        self.assertIn("not the pinned chart airflow-1.22.0.tgz", err.getvalue())
+
+
 class FetchAirflowChartTests(unittest.TestCase):
     """RSI-020: the pinned Airflow chart a kind round needs is pre-fetched and
     digest-verified in one command, so the benchmark host never fetches it."""
