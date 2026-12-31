@@ -156,3 +156,12 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   `RerunPlanTests`.
 - **A re-run is only a replacement when its recorded window equals the round's.** The overlay folds repeats in on path alone, so a re-run recorded under another window (the handoff command's 30-minute default vs the round's 2.0, a smaller pipeline set, another cell kind) would replace the round repeat silently and the copy would read as a cell-for-cell comparison it is not. Compare the recorded `window.json` fields before copying and refuse the mismatch or a missing record by name. Evidence: RSI-018, `check_record()` in `benchmarks/scripts/round_overlay.py`, `RoundOverlayTests`.
 - **A copy has to say what it replaced.** `round_overlay.py` copies the round verbatim, so the overlaid copy's `README.md` still described the round as first measured (`the three w5_cron_fleet airflow-k8s repeats failed to drain`, `kind 28/31 pass`) and `overlay.json` held no verdict — a reader could not tell the copy was a re-run. Score the copy at overlay time and record it: a generated `## Re-run overlay` section in the copy's `README.md` (base round, re-run directory, each replaced repeat with its source, `overlay.json`, the criterion 3 verdict with its reasons; created when the round has no README), keeping the round's original text above it verbatim and the base round untouched, and the same `criterion_3` verdict in `overlay.json`. Evidence: RSI-019, `readme_record` / `write_readme_record` in `benchmarks/scripts/round_overlay.py`, `RoundOverlayTests`.
+- **An infrastructure step the next round cannot run without belongs in the repo as a checked command.**
+  The kind round pins its Airflow Helm chart in `run_suite.sh` (`AIRFLOW_CHART_VERSION`, 1.22.0), the
+  benchmark host cannot fetch it from archive.apache.org (resets/times out in under 5 minutes), and the
+  pre-fetch was a hand procedure across the 157 KB Helm repo index. `benchmarks/scripts/fetch_airflow_chart.py
+  --out-dir <dir>` reads the version from the pin, takes `urls`/`digest` from the index (`--index-file`
+  offline), downloads to a temp file and keeps it only when the sha256 equals the digest, reuses a
+  verified tarball, refuses a tampered existing file / unknown version / unreadable index by name and
+  prints the `AIRFLOW_CHART_TGZ=` line (`--check` exits 1 until present). Evidence: RSI-020,
+  `FetchAirflowChartTests`.
