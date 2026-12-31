@@ -18,9 +18,14 @@ nothing written.  A repeat may come in the round layout
 (``<workload>/<engine>/repeat-NN``); the latter is mapped onto the round repeat
 with the same workload, engine and repeat number when that repeat is unique in
 the round, and refused by name when it is unknown or matches more than one.
-The base round is never modified.  ``<out-dir>/overlay.json`` records the base
-round, the re-run directory, the repeat paths replaced and ``sources`` (the
-re-run path each replaced repeat came from).  The copy is scored with the
+A re-run has to reproduce the cell it replaces, so the re-run repeat's
+recorded ``window.json`` (workload, kind, minutes, rate_per_minute, pipeline
+set, repeat) must equal the round repeat's; a re-run repeat recording a
+different window — or no ``window.json`` at all, on either side — is refused by
+name with nothing written (``rerun_plan.py`` derives the command from the same
+record).  The base round is never modified.  ``<out-dir>/overlay.json`` records
+the base round, the re-run directory, the repeat paths replaced and ``sources``
+(the re-run path each replaced repeat came from).  The copy is scored with the
 criterion 3 gate and the verdict printed (``--check`` exits 1 when not met).
 """
 
@@ -105,6 +110,55 @@ def resolve(base: Path, rerun: Path) -> list[tuple[Path, Path]]:
     return sorted(pairs, key=lambda p: p[1].as_posix())
 
 
+RECORD_FIELDS = ("workload", "kind", "minutes", "rate_per_minute", "pipelines", "repeat")
+
+
+def recorded_window(repeat_dir: Path):
+    """The ``window.json`` a repeat records, or None when it holds none."""
+    path = repeat_dir / "window.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _recorded_value(window: dict, key: str):
+    """A recorded parameter in a comparable form (pipeline order does not matter)."""
+    value = window.get(key)
+    if key == "pipelines":
+        return sorted(value or [])
+    if key in ("minutes", "rate_per_minute"):
+        return None if value is None else float(value)
+    return value
+
+
+def check_record(rerun: Path, source: Path, base: Path, target: Path) -> None:
+    """Refuse a re-run repeat whose recorded window differs from the round repeat.
+
+    The re-run replaces the round repeat cell for cell, so the parameters
+    ``rerun_plan.py`` derives the command from have to be the ones the round
+    recorded; a differing field is named with both values.
+    """
+    new = recorded_window(rerun / source)
+    if new is None:
+        raise OverlayError(
+            "re-run repeat records no window.json, so it cannot be compared with the "
+            "repeat it replaces: " + source.as_posix())
+    old = recorded_window(base / target)
+    if old is None:
+        raise OverlayError(
+            "round repeat records no window.json, so a re-run repeat cannot be compared "
+            "with it: " + target.as_posix())
+    differences = []
+    for key in RECORD_FIELDS:
+        was, now = _recorded_value(old, key), _recorded_value(new, key)
+        if was != now:
+            differences.append(f"{key} {was!r} -> {now!r}")
+    if differences:
+        raise OverlayError(
+            "re-run repeat does not reproduce the round repeat it replaces: "
+            f"{source.as_posix()} -> {target.as_posix()}: " + "; ".join(differences))
+
+
 def overlay(base: Path, rerun: Path, out: Path) -> dict:
     """Copy ``base`` to ``out`` and replace the repeats ``rerun`` holds."""
     if not base.is_dir():
@@ -116,6 +170,8 @@ def overlay(base: Path, rerun: Path, out: Path) -> dict:
     pairs = resolve(base, rerun)
     if not pairs:
         raise OverlayError(f"no measured repeat under the re-run directory: {rerun}")
+    for source, target in pairs:
+        check_record(rerun, source, base, target)
     shutil.copytree(base, out)
     replaced = []
     sources = {}

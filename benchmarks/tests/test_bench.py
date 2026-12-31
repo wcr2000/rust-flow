@@ -1085,7 +1085,7 @@ class RoundOverlayTests(unittest.TestCase):
         d = root / workload / engine / f"repeat-{repeat:02d}"
         return self.write_repeat_dir(d, states, passed=passed, **counters)
 
-    def write_repeat_dir(self, d, states, passed=True, **counters):
+    def write_repeat_dir(self, d, states, passed=True, window=None, **counters):
         d.mkdir(parents=True, exist_ok=True)
         c = {"pass": passed, "bad_hash": 0, "successful_attempts_without_effect": 0,
              "duplicate_effects": 0, "runs_not_finished": 0, "runs_missing_in_engine": 0,
@@ -1094,6 +1094,15 @@ class RoundOverlayTests(unittest.TestCase):
         (d / "summary.json").write_text(json.dumps({"run_states": states, "correctness": c}),
                                         encoding="utf-8")
         (d / "runs.jsonl").write_text('{"state": "succeeded"}\n', encoding="utf-8")
+        # The window record a repeat was measured under (RSI-018): the round and a
+        # faithful re-run agree on it, so a fixture repeat records one derived from
+        # its own path and a test can override a field to model a drifted re-run.
+        record = {"engine": "rustflow" if d.parts[-2].startswith("rustflow") else "airflow",
+                  "workload": d.parts[-3], "pipelines": ["p1", "p2"], "kind": "cron",
+                  "repeat": int(d.parts[-1].split("-")[1]), "minutes": 2.0}
+        if window:
+            record.update(window)
+        (d / "window.json").write_text(json.dumps(record), encoding="utf-8")
         return d
 
     def round_fixture(self, root):
@@ -1259,6 +1268,120 @@ class RoundOverlayTests(unittest.TestCase):
             self.assertIn("kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00", msg)
             self.assertIn("kind/raw/measured_kind/w5_cron_fleet/airflow-k8s/repeat-00", msg)
             self.assertFalse(out.exists())
+
+    def test_a_rerun_recording_a_different_window_length_is_refused(self):
+        """RSI-018: the handoff command's 30-minute default is not the round's 2.0."""
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 0, {"succeeded": 20},
+                                   window={"minutes": 30.0})
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 1, {"succeeded": 20})
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            msg = str(cm.exception)
+            self.assertIn("does not reproduce the round repeat it replaces", msg)
+            self.assertIn("w5_cron_fleet/airflow-k8s/repeat-00", msg)
+            self.assertIn(f"{self.W5}/repeat-00", msg)
+            self.assertIn("minutes 2.0 -> 30.0", msg)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                rc = round_overlay.main([str(base), str(rerun), str(out)])
+            self.assertEqual(rc, 2)
+            self.assertIn("refused:", err.getvalue())
+            self.assertFalse(out.exists())
+
+    def test_a_rerun_recording_a_different_pipeline_set_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 0, {"succeeded": 20},
+                                   window={"pipelines": ["p1"]})
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("pipelines ['p1', 'p2'] -> ['p1']", str(cm.exception))
+            self.assertFalse(out.exists())
+
+    def test_a_rerun_recording_a_different_cell_kind_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 0, {"succeeded": 20},
+                                   window={"kind": "poisson", "rate_per_minute": 30.0})
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            msg = str(cm.exception)
+            self.assertIn("kind 'cron' -> 'poisson'", msg)
+            self.assertIn("rate_per_minute None -> 30.0", msg)
+            self.assertFalse(out.exists())
+
+    def test_a_rerun_repeat_filed_under_another_repeat_number_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            d = self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 1, {"succeeded": 20})
+            record = json.loads((d / "window.json").read_text(encoding="utf-8"))
+            record["repeat"] = 0
+            (d / "window.json").write_text(json.dumps(record), encoding="utf-8")
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("repeat 1 -> 0", str(cm.exception))
+            self.assertFalse(out.exists())
+
+    def test_a_repeat_without_a_recorded_window_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 0, {"succeeded": 20})
+            self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", 1, {"succeeded": 20})
+            (rerun / "w5_cron_fleet/airflow-k8s/repeat-00/window.json").unlink()
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("re-run repeat records no window.json", str(cm.exception))
+            self.assertIn("w5_cron_fleet/airflow-k8s/repeat-00", str(cm.exception))
+            self.assertFalse(out.exists())
+            (rerun / "w5_cron_fleet/airflow-k8s/repeat-00/window.json").write_text(
+                json.dumps({"workload": "w5_cron_fleet", "kind": "cron", "repeat": 0,
+                            "pipelines": ["p1", "p2"], "minutes": 2.0}), encoding="utf-8")
+            (base / self.W5 / "repeat-01/window.json").unlink()
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(base, rerun, out)
+            self.assertIn("round repeat records no window.json", str(cm.exception))
+            self.assertIn(f"{self.W5}/repeat-01", str(cm.exception))
+            self.assertFalse(out.exists())
+
+    def test_the_committed_round_kind_w5_rerun_copies_overlay_when_the_record_matches(self):
+        """RSI-018 positive control: unchanged copies of the 2026-12-21 kind w5
+        repeats in the node's layout pass the record check and overlay."""
+        round_dir = BENCH / "results" / "2026-12-21" / "63319a5"
+        cell = round_dir / self.W5
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rerun, out = td / "rerun", td / "merged"
+            for rep in (0, 1, 2):
+                shutil.copytree(cell / f"repeat-{rep:02d}",
+                                rerun / "w5_cron_fleet" / "airflow-k8s" / f"repeat-{rep:02d}")
+            manifest = round_overlay.overlay(round_dir, rerun, out)
+            self.assertEqual(manifest["replaced"], [f"{self.W5}/repeat-{r:02d}" for r in (0, 1, 2)])
+            r = criterion3_gate.evaluate(out)
+            self.assertEqual(r["criterion_3"]["met"], False)
+            self.assertEqual(len(r["failures"]), 3)
+            self.assertFalse((round_dir / "overlay.json").exists())
+            # The same copies with a 30-minute window on one repeat are refused.
+            record = json.loads((rerun / "w5_cron_fleet/airflow-k8s/repeat-00/window.json")
+                                .read_text(encoding="utf-8"))
+            record["minutes"] = 30.0
+            (rerun / "w5_cron_fleet/airflow-k8s/repeat-00/window.json").write_text(
+                json.dumps(record), encoding="utf-8")
+            out2 = td / "merged2"
+            with self.assertRaises(round_overlay.OverlayError) as cm:
+                round_overlay.overlay(round_dir, rerun, out2)
+            self.assertIn("minutes 2.0 -> 30.0", str(cm.exception))
+            self.assertFalse(out2.exists())
 
 class RerunPlanTests(unittest.TestCase):
     """RSI-017: the re-run command is read from the round's recorded parameters."""
