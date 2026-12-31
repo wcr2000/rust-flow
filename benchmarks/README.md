@@ -25,6 +25,7 @@ scripts/criterion3_gate.py     criterion 3 of PLAN.md scored from a round's summ
 scripts/round_overlay.py       folds a re-run of repeats into a copy of the round they replace
 scripts/rerun_plan.py          the run_suite.sh re-run command read from a round's recorded parameters
 scripts/fetch_airflow_chart.py the pinned Airflow Helm chart a kind round needs, digest-verified for the host
+scripts/node_preflight.py      read-only READY / NOT READY check of a benchmark host before a kind re-run
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
 scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
@@ -156,6 +157,16 @@ pre-fetched by `fetch_airflow_chart.py`) and the printed command starts with
 `AIRFLOW_CHART_TGZ=<path>`; a tarball whose file name is not the pinned `airflow-<version>.tgz` is
 refused by name, and without `--chart-tgz` the plan prints the pre-fetch step beside the command.
 The printed follow-up is `round_overlay.py <round> <rerun-dir> <out-dir> --check`.
+
+Before a kind re-run, `benchmarks/scripts/node_preflight.py --checkout <harness> --chart <host tarball>`
+answers read-only whether that host checkout can run the printed command (RSI-023): it checks that
+`driver.py`/`summarize.py` carry the RSI-011 drain fix and `post_window`, that `rerun_plan.py`,
+`criterion3_gate.py`, `round_overlay.py` and `fetch_airflow_chart.py` exist, that `run_suite.sh` and
+`env_manifest.sh` are executable, that `docker`, `kind`, `helm` and `kubectl` are on `PATH`, that the two
+images `rustflow-bench/rustflow:dev` and `rustflow-bench/airflow:3.1.7` exist (the printed command uses
+`--no-build`) and that the pinned Airflow chart tarball is staged for an `airflow-k8s`/`airflow-multi`
+cell. It prints `READY` (exit 0) or `NOT READY` with the fix for each gap (exit 1); `--json` prints the
+checks as a dict, and nothing on the host is changed.
 
 ## Rules
 

@@ -28,6 +28,7 @@ import criterion3_gate  # noqa: E402
 import driver  # noqa: E402
 import fetch_airflow_chart  # noqa: E402
 import idle_start  # noqa: E402
+import node_preflight  # noqa: E402
 import round_overlay  # noqa: E402
 import rerun_plan  # noqa: E402
 import summarize  # noqa: E402
@@ -1830,6 +1831,154 @@ class FetchAirflowChartTests(unittest.TestCase):
                                      "--version", "1.21.0")
         self.assertEqual(rc, 2)
         self.assertIn("cannot download file:///no/such/airflow-1.21.0.tgz", err)
+
+
+class NodePreflightTests(unittest.TestCase):
+    """RSI-023: read-only readiness check for a kind re-run host."""
+
+    SCRIPT = BENCH / "scripts" / "node_preflight.py"
+    PIN = 'AIRFLOW_CHART_VERSION="${AIRFLOW_CHART_VERSION:-1.22.0}"\n'
+
+    def make_checkout(self, root, *, driver="def close_cron_window(e, p, m, d):\n",
+                      summarize="def post_window():\n", skip=()):
+        root = Path(root)
+        for rel in node_preflight.REQUIRED_FILES:
+            if rel in skip:
+                continue
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(self.PIN if rel.endswith("run_suite.sh") else "#!/bin/sh\n", encoding="utf-8")
+        for rel, text in (("benchmarks/scripts/driver.py", driver),
+                          ("benchmarks/scripts/summarize.py", summarize)):
+            if rel in skip or text is None:
+                continue
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+        return root
+
+    def make_chart(self, root, name="airflow-1.22.0.tgz"):
+        chart = Path(root) / name
+        chart.write_bytes(b"chart")
+        return chart
+
+    def fake_probe(self, *, missing_tools=(), missing_images=(), not_exec=()):
+        def probe(argv):
+            if argv[0] == "which":
+                return (1, "") if argv[1] in missing_tools else (0, f"/usr/bin/{argv[1]}")
+            if argv[0] == "test":
+                return (1, "") if any(str(argv[2]).endswith(x) for x in not_exec) else (0, "")
+            if argv[0] == "docker":
+                return (1, "") if argv[-1] in missing_images else (0, "sha256:abc")
+            raise AssertionError(argv)
+        return probe
+
+    def ready(self, root, *, driver="def close_cron_window(e, p, m, d):\n",
+              summarize="def post_window():\n", skip=(), **probe_kw):
+        with tempfile.TemporaryDirectory() as chart_dir:
+            chart = self.make_chart(chart_dir)
+            checkout = self.make_checkout(root, driver=driver, summarize=summarize, skip=skip)
+            return node_preflight.check(checkout, chart=str(chart), probe_fn=self.fake_probe(**probe_kw))
+
+    def item(self, result, name):
+        return next(c for c in result["checks"] if c["name"] == name)
+
+    def test_a_checkout_with_the_fix_the_pinned_chart_and_the_tools_reads_ready(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.ready(td)
+            self.assertTrue(res["ready"], node_preflight.render(res))
+            self.assertEqual(res["failed"], [])
+            self.assertEqual(res["chart_version"], "1.22.0")
+            text = node_preflight.render(res)
+            self.assertTrue(text.startswith("READY: "))
+            self.assertIn("chart 1.22.0", text)
+            self.assertTrue(self.item(res, "harness:benchmarks/scripts/driver.py")["ok"])
+            self.assertTrue(self.item(res, "harness:benchmarks/scripts/summarize.py")["ok"])
+            self.assertTrue(self.item(res, "chart:tarball")["ok"])
+
+    def test_a_stale_driver_without_the_drain_fix_is_not_ready_naming_the_refresh(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.ready(td, driver="def drain_first():\n")
+            self.assertFalse(res["ready"])
+            self.assertIn("harness:benchmarks/scripts/driver.py", res["failed"])
+            entry = self.item(res, "harness:benchmarks/scripts/driver.py")
+            self.assertIn("close_cron_window", entry["detail"])
+            self.assertIn("git fetch https://github.com/wcr2000/rust-flow.git main", entry["fix"])
+            rendered = node_preflight.render(res)
+            self.assertTrue(rendered.startswith("NOT READY: "))
+            self.assertIn("fix: ", rendered)
+
+    def test_a_stale_summarizer_without_post_window_is_not_ready(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.ready(td, summarize="def scope():\n")
+            self.assertFalse(res["ready"])
+            self.assertIn("harness:benchmarks/scripts/summarize.py", res["failed"])
+            self.assertIn("post_window", self.item(res, "harness:benchmarks/scripts/summarize.py")["detail"])
+
+    def test_a_checkout_without_the_rerun_tooling_is_not_ready_naming_the_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.ready(td, skip=("benchmarks/scripts/rerun_plan.py",))
+            self.assertFalse(res["ready"])
+            self.assertIn("file:benchmarks/scripts/rerun_plan.py", res["failed"])
+            self.assertIn("git fetch", self.item(res, "file:benchmarks/scripts/rerun_plan.py")["fix"])
+
+    def test_the_chart_is_required_for_airflow_kind_cells_and_ignored_for_rustflow(self):
+        with tempfile.TemporaryDirectory() as td:
+            checkout = self.make_checkout(td)
+            res = node_preflight.check(checkout, chart=None, engine="airflow-k8s",
+                                       probe_fn=self.fake_probe())
+            self.assertFalse(res["ready"])
+            entry = self.item(res, "chart:tarball")
+            self.assertIn("airflow-1.22.0.tgz", entry["detail"])
+            self.assertIn("fetch_airflow_chart.py", entry["fix"])
+            res2 = node_preflight.check(checkout, chart=None, engine="rustflow-k8s",
+                                        probe_fn=self.fake_probe())
+            self.assertTrue(res2["ready"], node_preflight.render(res2))
+            self.assertIn("does not install", self.item(res2, "chart:tarball")["detail"])
+
+    def test_a_chart_tarball_of_another_version_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            checkout = self.make_checkout(td)
+            chart = self.make_chart(td, "airflow-1.20.0.tgz")
+            res = node_preflight.check(checkout, chart=str(chart), probe_fn=self.fake_probe())
+            self.assertFalse(res["ready"])
+            self.assertIn("chart:tarball", res["failed"])
+            self.assertIn("not the pinned chart airflow-1.22.0.tgz",
+                          self.item(res, "chart:tarball")["detail"])
+
+    def test_a_non_executable_env_manifest_is_not_ready_with_the_chmod_fix(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.ready(td, not_exec=("env_manifest.sh",))
+            self.assertFalse(res["ready"])
+            self.assertIn("exec:benchmarks/scripts/env_manifest.sh", res["failed"])
+            self.assertIn("chmod +x", self.item(res, "exec:benchmarks/scripts/env_manifest.sh")["fix"])
+
+    def test_a_missing_image_is_not_ready_naming_it_and_the_build(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.ready(td, missing_images=("rustflow-bench/airflow:3.1.7",))
+            self.assertFalse(res["ready"])
+            self.assertIn("image:rustflow-bench/airflow:3.1.7", res["failed"])
+            fix = self.item(res, "image:rustflow-bench/airflow:3.1.7")["fix"]
+            self.assertIn("docker build -f benchmarks/config/airflow/Dockerfile", fix)
+
+    def test_a_missing_kind_tool_is_not_ready(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.ready(td, missing_tools=("kind",))
+            self.assertFalse(res["ready"])
+            self.assertIn("tool:kind", res["failed"])
+            self.assertIn("install kind", self.item(res, "tool:kind")["fix"])
+
+    def test_the_cli_prints_json_and_exits_one_on_a_checkout_without_the_fix(self):
+        with tempfile.TemporaryDirectory() as td:
+            checkout = self.make_checkout(td, driver="def stale():\n", summarize="def stale():\n")
+            done = subprocess.run([sys.executable, str(self.SCRIPT), "--checkout", str(checkout),
+                                   "--json"], capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 1, done.stderr)
+            data = json.loads(done.stdout)
+            self.assertFalse(data["ready"])
+            self.assertIn("harness:benchmarks/scripts/driver.py", data["failed"])
+            self.assertIn("harness:benchmarks/scripts/summarize.py", data["failed"])
+            self.assertTrue(all({"name", "ok", "detail", "fix"} <= set(c) for c in data["checks"]))
 
 
 if __name__ == "__main__":
