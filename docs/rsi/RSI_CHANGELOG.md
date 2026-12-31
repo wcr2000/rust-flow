@@ -348,3 +348,33 @@ experiments keep their numbers.
   `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
   start: `rerun_plan.py` -> run on the node with a fresh `--results` dir -> copy it back ->
   `round_overlay.py <round> <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
+## RSI-019 — 2026-12-31 — V01 the overlaid copy records what the re-run replaced (bench tooling + docs)
+- Problem: after RSI-018 the B12 finish left the copy of the round describing the round as first
+  measured — the copy's `README.md` still read `the three w5_cron_fleet airflow-k8s repeats failed
+  to drain` / `kind 28/31 pass` even when the re-run repeats passed, and `overlay.json` held no
+  criterion 3 verdict; `benchmarks/README.md` admitted the README still had to be edited by hand.
+- Change: `benchmarks/scripts/round_overlay.py` — `README_MARK`, `readme_record()`,
+  `write_readme_record()`, `overlay()` scores the copy and writes `criterion_3` into `overlay.json`
+  plus the generated `## Re-run overlay` section into the copy's `README.md` (created when the
+  round has none, CRLF preserved, original round text above it); `RoundOverlayTests` +7 tests;
+  `benchmarks/README.md`.
+- Baseline metric: copy README byte-identical to the base, `overlay.json` keys `['base',
+  'overlay', 'replaced', 'sources']`; the 7 new tests fail against the pre-change script
+  (`Ran 85 tests ... FAILED (failures=2, errors=5, skipped=3)`); `benchmarks/tests` 165 tests.
+- Candidate metric: copy README gains the record (3 repeats with sources, `Criterion 3 at overlay
+  time: **NOT MET** — 3 repeat(s) failed the correctness gate`), `overlay.json` gains
+  `criterion_3`, base untouched; `benchmarks/tests` 172 tests (3 skipped, +7), `RoundOverlayTests`
+  21; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`,
+  `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 172 tests in 8.135s OK
+  (skipped=3)`; `-k RoundOverlayTests` -> `Ran 21 tests ... OK`; `cargo fmt --all -- --check` exit 0
+  locally; PR CI on the head commit is the authority on merge.
+- Decision: accepted (the copy carries its own record of what the re-run replaced and the verdict;
+  no product code, no release).
+- Lesson: a copy has to say what it replaced — score it at overlay time and write the verdict and
+  the replaced repeats into the copy's own README and `overlay.json`, keeping the round's original
+  text above it.
+- Next: RSI-020 — re-rank first; the remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
+  start: `rerun_plan.py` -> run on the node with a fresh `--results` dir -> copy the dir back ->
+  `round_overlay.py <round> <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.

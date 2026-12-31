@@ -519,3 +519,50 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   pre-change script. Expected metric: records of what the re-run replaced inside the copy 0 files
   -> 2 (`README.md` + `overlay.json`); `benchmarks/tests` 165 -> 171 tests; frozen metrics
   unchanged (no `.rs` file touched).
+## RSI-019 — 2026-12-31 — V01 the overlaid copy records what the re-run replaced (bench tooling + docs)
+- Problem: the B12 finish after RSI-018 (`rerun_plan.py` -> run on the node -> copy the directory
+  back -> `round_overlay.py --check`) left the copy of the round describing the round as first
+  measured: `round_overlay.py` copies the round verbatim, so the overlaid copy of 2026-12-21 still
+  read `the three w5_cron_fleet airflow-k8s repeats failed to drain` and `kind 28/31 pass` even
+  when the re-run repeats passed, and `overlay.json` held only `base`, `overlay`, `replaced`,
+  `sources` with no criterion 3 verdict — a reader of the copy could not tell it was a re-run
+  (`benchmarks/README.md` said the round's `README.md` still has to record what the re-run
+  replaced). Seeded backlog drained, parity empty, B12 blocked on the `RFBench` node -> validation
+  track (ladder step 3).
+- Change: `benchmarks/scripts/round_overlay.py` — `README_MARK`, `readme_record()` (a generated
+  `## Re-run overlay` section: base round, re-run directory, each replaced repeat with its source,
+  `overlay.json` path, criterion 3 verdict at overlay time with its reasons, and a line that the
+  round's own text above is as first measured), `write_readme_record()` (append to the copy's
+  `README.md` preserving its line endings, or create `# Re-run overlay copy` when the round has
+  none), `overlay()` scores the copy with `criterion3_gate.evaluate()` and records the verdict as
+  `criterion_3` in the manifest written to `overlay.json` before the README record;
+  `benchmarks/tests/test_bench.py` `RoundOverlayTests` +7 tests (README record content and the
+  base round untouched, README created when absent, NOT MET with its reason, `criterion_3` in the
+  manifest and `overlay.json`, host-layout source line, CRLF preserved, positive probe on the
+  committed 2026-12-21 round); `benchmarks/README.md` overlay paragraph. No `.rs` file touched.
+- Baseline metric: overlay of the committed 2026-12-21 round leaves the copy's `README.md`
+  byte-identical to the base (`cmp` exit 0) and `overlay.json` keys `['base', 'overlay',
+  'replaced', 'sources']` (no verdict); the 7 new tests fail against the pre-change script
+  (`Ran 85 tests ... FAILED (failures=2, errors=5, skipped=3)`).
+- Candidate metric: the copy's README gains a generated `## Re-run overlay` section (base round,
+  re-run directory, 3 replaced repeats with sources, `overlay.json`, `Criterion 3 at overlay time:
+  **NOT MET** — 3 repeat(s) failed the correctness gate`), the original 236 lines above it are
+  byte-identical and the base round's README is untouched; `overlay.json` gains
+  `criterion_3` = `{'met': False, 'reasons': ['3 repeat(s) failed the correctness gate']}`;
+  `benchmarks/tests` 172 tests (3 skipped, +7), `RoundOverlayTests` 21; frozen metrics unchanged
+  (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 172 tests in 8.135s OK
+  (skipped=3)`; `python3 -m unittest discover -s benchmarks/tests -p test_bench.py -k
+  RoundOverlayTests` -> `Ran 21 tests ... OK`; `cargo fmt --all -- --check` exit 0 locally; PR CI
+  is the authority on merge.
+- Decision: accepted (the overlaid copy records what the re-run replaced and the verdict it was
+  scored under, with tests for the record, the created README, CRLF and the refusal path; no
+  product code, no release).
+- Lesson: a copy has to say what it replaced — score it at overlay time and write the verdict and
+  the replaced repeats into the copy's own README (keeping the round's original text above it) and
+  into `overlay.json`, so a reader never trusts the round's pre-re-run tables for the copy.
+- Next: RSI-020 — re-rank first; the remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
+  start: `rerun_plan.py` -> run on the node with a fresh `--results` dir -> copy the dir back ->
+  `round_overlay.py <round> <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
+| E-019 | RSI-019 | V01 — `benchmarks/scripts/round_overlay.py` records the overlay in the copy: a generated `## Re-run overlay` section appended to the copy's `README.md` (created when the round has none) naming the base round, the re-run directory, each replaced repeat with its source, `overlay.json` and the criterion 3 verdict at overlay time, and the same `criterion_3` verdict in `overlay.json` | the overlaid copy of the committed 2026-12-21 round carries the record (original 236 README lines byte-identical above it, base untouched, `criterion 3 at overlay time: NOT MET — 3 repeat(s) failed the correctness gate`), `overlay.json` records `criterion_3`, a round with no README gets one, CRLF line endings are preserved, and the 7 new `RoundOverlayTests` fail against the pre-change script; frozen metrics unchanged (no `.rs` file touched) | probe on the committed 2026-12-21 round: the copy's `README.md` is byte-identical to the base (`cmp` exit 0) and `overlay.json` keys `['base', 'overlay', 'replaced', 'sources']` with no verdict; the 7 new tests error/fail against the pre-change script (`Ran 85 tests ... FAILED (failures=2, errors=5, skipped=3)`); `benchmarks/tests` 165 tests (3 skipped) | `readme_record()` / `write_readme_record()` + `overlay()` recording the verdict: the copy's README gains the `## Re-run overlay` record (3 replaced repeats with sources, `**NOT MET** — 3 repeat(s) failed the correctness gate`), `overlay.json` gains `criterion_3` = `{'met': False, 'reasons': ['3 repeat(s) failed the correctness gate']}`, base README untouched; `benchmarks/tests` 172 tests (3 skipped, +7), `RoundOverlayTests` 21 | accepted | `python3 -m unittest discover -s benchmarks/tests` -> `Ran 172 tests in 8.135s OK (skipped=3)`; `-k RoundOverlayTests` -> `Ran 21 tests ... OK`; `cargo fmt --all -- --check` exit 0 locally; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`); PR CI on the head commit recorded in `RSI_CHANGELOG.md` |
