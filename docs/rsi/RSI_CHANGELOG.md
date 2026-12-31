@@ -396,7 +396,9 @@ experiments keep their numbers.
   (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`).
 - Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 181 tests in 7.895s OK
   (skipped=3)`; `-k FetchAirflowChartTests` -> `Ran 9 tests in 0.071s OK`; `cargo fmt --all --
-  --check` exit 0 locally; PR CI on the head commit is the authority on merge.
+  --check` exit 0 locally; PR #63 CI on `29eec94` (fmt, clippy, test; test on PostgreSQL;
+  cargo-deny; tooling unit tests; Airflow 3.1.7 imports the benchmark DAGs; single-host smoke):
+  all six `success`.
 - Decision: accepted (the chart pre-flight of the kind round is one checked command, version read
   from the repo's own pin and digest verified before use; no product code, no release).
 - Lesson: an infrastructure step the next round cannot run without belongs in the repo as a checked
