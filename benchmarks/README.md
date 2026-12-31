@@ -24,6 +24,7 @@ scripts/summarize.py           metrics, correctness gate, one row in the protoco
 scripts/criterion3_gate.py     criterion 3 of PLAN.md scored from a round's summary.json files
 scripts/round_overlay.py       folds a re-run of repeats into a copy of the round they replace
 scripts/rerun_plan.py          the run_suite.sh re-run command read from a round's recorded parameters
+scripts/fetch_airflow_chart.py the pinned Airflow Helm chart a kind round needs, digest-verified for the host
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
 scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
@@ -65,6 +66,19 @@ benchmarks/scripts/idle_start.py --profile kind \
 
 `idle_start.py` reports percentiles with its own rounding (`round(q * (n - 1))`), not the nearest-rank
 percentile `summarize.py` uses; with 600 idle samples or 10 starts the difference is at most one sample.
+
+The kind profile needs the Airflow Helm chart `run_suite.sh` pins (`AIRFLOW_CHART_VERSION`, default
+`1.22.0`), and the benchmark host's own fetch from archive.apache.org resets or times out before the
+first measurement (RSI-020). Pre-fetch it where the host can reach archive.apache.org and copy it to
+the benchmark host:
+`python3 benchmarks/scripts/fetch_airflow_chart.py --out-dir <dir>` reads the pinned version from
+`run_suite.sh`, takes that version's `urls` entry and `digest` from the Helm repo index
+(`https://airflow.apache.org/index.yaml`, or `--index-file` for an index on disk), downloads the
+tarball, verifies its sha256 equals the recorded digest (an already-verified tarball is reused, a
+version the index does not hold or a file that does not match the digest is refused by name) and
+prints the `AIRFLOW_CHART_TGZ=<path>` line to pass on the host, e.g.
+`AIRFLOW_CHART_TGZ=/mnt/d/rfbench/charts/airflow-1.22.0.tgz benchmarks/scripts/run_suite.sh --profile
+kind ...`. `--check` writes nothing and exits 1 until the verified tarball is in `--out-dir`.
 
 Each repeat folder keeps `window.json`, `runs.jsonl`, `attempts.csv`, `effects.jsonl`,
 `samples.csv`, `summary.json` and the driver log. `results.csv` beside the repeats uses the protocol's
