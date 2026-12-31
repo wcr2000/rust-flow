@@ -165,3 +165,4 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   verified tarball, refuses a tampered existing file / unknown version / unreadable index by name and
   prints the `AIRFLOW_CHART_TGZ=` line (`--check` exits 1 until present). Evidence: RSI-020,
   `FetchAirflowChartTests`.
+- **A printed command is only a hand-off when it carries every input the host cannot fetch itself.** `rerun_plan.py` printed a kind Airflow-chart re-run without `AIRFLOW_CHART_TGZ=`, so the node would make `helm` fetch the pinned chart from archive.apache.org — the stall `fetch_airflow_chart.py` pre-fetches around. When an earlier unit makes an input pre-fetched, the command another unit prints must name that input (`--chart-tgz <host path>`), prefix the env var, read the pinned version from the repo's own pin and refuse a wrong-version input by name. Evidence: RSI-021, `--chart-tgz` in `benchmarks/scripts/rerun_plan.py`, `RerunPlanTests`.
