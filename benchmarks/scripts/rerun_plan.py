@@ -25,6 +25,14 @@ repeat without ``window.json``, repeats not numbered from 0 (``run_suite.sh``
 numbers repeats from 0..N-1), repeats disagreeing on a recorded parameter, or a
 serial cell whose ``--runs`` cannot be read from the record — is refused by
 name with nothing printed.  The round is never modified.
+
+A kind cell that installs the Airflow chart (``airflow-k8s``, ``airflow-multi``)
+needs the chart tarball ``run_suite.sh`` pins (``AIRFLOW_CHART_VERSION``) on the
+host, because the host cannot fetch it from archive.apache.org (RSI-020).  With
+``--chart-tgz <host path>`` the printed command carries the
+``AIRFLOW_CHART_TGZ=<path>`` prefix, a tarball whose file name is not the pinned
+chart is refused by name, and without ``--chart-tgz`` the plan prints the
+pre-fetch step that supplies the chart beside the command.
 """
 
 from __future__ import annotations
@@ -35,12 +43,34 @@ import sys
 from pathlib import Path
 
 import criterion3_gate
+import fetch_airflow_chart
 
 PLACEHOLDER = "<rerun-dir>"
+# kind engines `run_suite.sh` installs the Airflow Helm chart for (`kind_up`).
+CHART_ENGINES = ("airflow-k8s", "airflow-multi")
 
 
 class PlanError(Exception):
     """The re-run command cannot be derived from the round as recorded."""
+
+
+def needs_chart(profile: str, engine: str) -> bool:
+    """Whether a cell's engine installs the Airflow Helm chart in a kind round."""
+    return profile == "kind" and engine in CHART_ENGINES
+
+
+def chart_pin(run_suite: Path | None = None) -> str:
+    """The Airflow chart version ``run_suite.sh`` pins (``AIRFLOW_CHART_VERSION``)."""
+    path = run_suite or Path(__file__).with_name("run_suite.sh")
+    try:
+        return fetch_airflow_chart.pinned_version(path)
+    except fetch_airflow_chart.ChartError as exc:
+        raise PlanError(str(exc)) from exc
+
+
+def chart_tarball(version: str) -> str:
+    """The pinned chart's tarball file name (the Helm index entry's own name)."""
+    return f"{fetch_airflow_chart.CHART_NAME}-{version}.tgz"
 
 
 def select(round_dir: Path, selectors: list[str]) -> list[dict]:
@@ -67,7 +97,8 @@ def _num(value):
     return int(value) if float(value).is_integer() else value
 
 
-def _cell(round_dir: Path, profile: str, workload: str, engine: str, rows: list[dict]) -> dict:
+def _cell(round_dir: Path, profile: str, workload: str, engine: str, rows: list[dict],
+          chart_tgz: str | None = None, run_suite: Path | None = None) -> dict:
     numbers = sorted(r["repeat"] for r in rows)
     if numbers != list(range(len(numbers))):
         raise PlanError(
@@ -108,7 +139,17 @@ def _cell(round_dir: Path, profile: str, workload: str, engine: str, rows: list[
         "repeats": len(numbers), "minutes": recorded["minutes"], "rate": recorded["rate"],
         "runs": recorded["runs"], "pipelines": recorded["pipelines"],
         "replaces": [Path(r["path"]).parent.as_posix() for r in rows],
+        "chart_version": None, "chart_tgz": None,
     }
+    if needs_chart(profile, engine):
+        version = chart_pin(run_suite)
+        expected = chart_tarball(version)
+        if chart_tgz is not None and Path(chart_tgz).name != expected:
+            raise PlanError(
+                f"{profile}/{workload}/{engine}: chart tarball {Path(chart_tgz).name} is not the "
+                f"pinned chart {expected} (run_suite.sh AIRFLOW_CHART_VERSION {version})")
+        entry["chart_version"] = version
+        entry["chart_tgz"] = chart_tgz
     entry["command"] = command(entry)
     return entry
 
@@ -127,17 +168,22 @@ def command(entry: dict) -> str:
     if entry["runs"] is not None:
         parts += ["--runs", str(entry["runs"])]
     parts += ["--results", PLACEHOLDER]
-    return " ".join(parts)
+    line = " ".join(parts)
+    if entry.get("chart_tgz"):
+        line = f"AIRFLOW_CHART_TGZ={entry['chart_tgz']} {line}"
+    return line
 
 
-def plan(round_dir: Path, selectors: list[str]) -> list[dict]:
+def plan(round_dir: Path, selectors: list[str], chart_tgz: str | None = None,
+         run_suite: Path | None = None) -> list[dict]:
     """One entry per ``(profile, workload, engine)`` cell the selectors name."""
     if not round_dir.is_dir():
         raise PlanError(f"not a directory: {round_dir}")
     cells: dict[tuple[str, str, str], list[dict]] = {}
     for r in select(round_dir, selectors):
         cells.setdefault((r["profile"], r["workload"], r["engine"]), []).append(r)
-    return [_cell(round_dir, p, w, e, rows) for (p, w, e), rows in sorted(cells.items())]
+    return [_cell(round_dir, p, w, e, rows, chart_tgz, run_suite)
+            for (p, w, e), rows in sorted(cells.items())]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -146,9 +192,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("selectors", nargs="+",
                     help="round repeat directory or cell prefix to re-run")
     ap.add_argument("--json", action="store_true", help="print the plan as JSON")
+    ap.add_argument("--chart-tgz",
+                    help="the pre-fetched Airflow chart tarball as the benchmark host sees it "
+                         "(kind airflow-k8s/airflow-multi cells); the command carries it as "
+                         "AIRFLOW_CHART_TGZ=")
+    ap.add_argument("--run-suite", default=str(Path(__file__).with_name("run_suite.sh")),
+                    help="run_suite.sh whose AIRFLOW_CHART_VERSION pins the chart "
+                         "(default: the one beside this script)")
     a = ap.parse_args(argv)
     try:
-        entries = plan(Path(a.round), a.selectors)
+        entries = plan(Path(a.round), a.selectors, a.chart_tgz, Path(a.run_suite))
     except PlanError as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
@@ -159,6 +212,11 @@ def main(argv: list[str] | None = None) -> int:
         replaced = e["replaces"]
         span = replaced[0] if len(replaced) == 1 else f"{replaced[0]} .. {replaced[-1]}"
         print(f"# {e['profile']} / {e['workload']} / {e['engine']} replaces {span}")
+        if e["chart_version"] and not e["chart_tgz"]:
+            print(f"# chart: this cell installs Airflow chart {e['chart_version']} "
+                  f"({chart_tarball(e['chart_version'])}) and the host cannot fetch it — pre-fetch with "
+                  "python3 benchmarks/scripts/fetch_airflow_chart.py --out-dir <dir>, copy the tarball "
+                  "to the host and pass --chart-tgz <host path> to carry AIRFLOW_CHART_TGZ=")
         print(e["command"])
         print(f"# then: python3 benchmarks/scripts/round_overlay.py {a.round} {PLACEHOLDER} "
               "<out-dir> --check")

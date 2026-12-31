@@ -149,8 +149,13 @@ workload spec (`observe_minutes` 30 for w5, while the 2026-12-21 kind w5 repeats
 `--results` is printed as the literal placeholder `<rerun-dir>`, and a cell is refused by name when
 its repeats are not numbered from 0 (run_suite.sh numbers repeats 0..N-1), when its repeats disagree
 on a recorded parameter, when a repeat has no `window.json`, or when a serial cell's `--runs` cannot
-be read from the record (`--json` prints the plan as JSON). The printed follow-up is
-`round_overlay.py <round> <rerun-dir> <out-dir> --check`.
+be read from the record (`--json` prints the plan as JSON). A kind cell that installs the Airflow
+chart (`airflow-k8s`, `airflow-multi`) needs the chart tarball `run_suite.sh` pins on the host
+(RSI-021): pass `--chart-tgz <host path>` (e.g. `/mnt/d/rfbench/charts/airflow-1.22.0.tgz`,
+pre-fetched by `fetch_airflow_chart.py`) and the printed command starts with
+`AIRFLOW_CHART_TGZ=<path>`; a tarball whose file name is not the pinned `airflow-<version>.tgz` is
+refused by name, and without `--chart-tgz` the plan prints the pre-fetch step beside the command.
+The printed follow-up is `round_overlay.py <round> <rerun-dir> <out-dir> --check`.
 
 ## Rules
 

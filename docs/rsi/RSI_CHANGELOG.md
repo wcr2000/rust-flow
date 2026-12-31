@@ -407,3 +407,39 @@ experiments keep their numbers.
   `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
   start: `fetch_airflow_chart.py` -> `rerun_plan.py` -> run on the node -> copy back ->
   `round_overlay.py --check`. B01 stays blocked behind criterion 3.
+## RSI-021 — 2026-12-31 — V01 the kind re-run command carries the pre-fetched Airflow chart (bench tooling + docs)
+- Problem: the re-run command `rerun_plan.py` (RSI-017) prints for a kind cell that installs the Airflow
+  chart (`airflow-k8s`, `airflow-multi`) carried no `AIRFLOW_CHART_TGZ=`, so a node running it as printed
+  made `helm upgrade --install airflow apache-airflow/airflow --version 1.22.0` fetch the chart from
+  archive.apache.org at run time — the under-5-minute stall RSI-020 pre-fetches around — and the plan
+  never named the chart step (probe: plan output `grep -c chart` 0, `--json` keys without any chart key).
+- Change: `benchmarks/scripts/rerun_plan.py` — `needs_chart()` (kind `airflow-k8s`/`airflow-multi`),
+  `chart_pin()` (reads `run_suite.sh` `AIRFLOW_CHART_VERSION` through `fetch_airflow_chart.pinned_version`),
+  `chart_tarball()`, `--chart-tgz <host path>` and `--run-suite` flags, `chart_version`/`chart_tgz` in the
+  plan entry, `AIRFLOW_CHART_TGZ=<path>` prefix on the command, refusal by name of a tarball that is not
+  the pinned `airflow-<version>.tgz`, and a `# chart:` pre-fetch hint line when no chart is given;
+  `RerunPlanTests` +5 tests (11); `benchmarks/README.md` rerun_plan paragraph. No `.rs` file touched.
+- Baseline metric: 0 of the printed commands carried `AIRFLOW_CHART_TGZ=`; plan JSON keys
+  `['command','engine','minutes','pipelines','profile','rate','repeats','replaces','runs','workload']`;
+  `benchmarks/tests` 181 tests.
+- Candidate metric: kind w5 `airflow-k8s` plan with `--chart-tgz /mnt/d/rfbench/charts/airflow-1.22.0.tgz`
+  prints `AIRFLOW_CHART_TGZ=/mnt/d/rfbench/charts/airflow-1.22.0.tgz bash benchmarks/scripts/run_suite.sh
+  --no-build --profile kind ...`, JSON `chart_version` `1.22.0` and `chart_tgz`; without `--chart-tgz` the
+  hint names `fetch_airflow_chart.py` and `--chart-tgz`; `airflow-1.20.0.tgz` refused rc 2; a kind
+  `rustflow-k8s` and a single-host cell never carry the prefix; `benchmarks/tests` 186 tests (3 skipped, +5),
+  `RerunPlanTests` 11; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`,
+  `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 186 tests in 8.227s OK (skipped=3)`;
+  `-k RerunPlanTests` -> `Ran 11 tests in 0.329s OK`; `cargo fmt --all -- --check` exit 0 locally (no `.rs`
+  change); PR #64 CI on `01960e5`: 6/6 `success` (fmt, clippy, test; test on PostgreSQL; cargo-deny; tooling unit tests; Airflow 3.1.7 imports the benchmark DAGs; single-host smoke).
+- Decision: accepted (the printed plan is the whole command the node runs, chart included, with the
+  chart version read from the repo's own pin and a wrong-version tarball refused; no product code, no release).
+- Lesson: a printed command is only a hand-off when it carries every input the host cannot fetch itself —
+  when an earlier unit makes an input pre-fetched (`fetch_airflow_chart.py`), the command another unit
+  prints has to name that input, prefix it and refuse the wrong version instead of letting the host retry
+  the fetch it cannot do. Evidence: RSI-021, `--chart-tgz` in `benchmarks/scripts/rerun_plan.py`,
+  `RerunPlanTests`.
+- Next: RSI-022 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not start:
+  `fetch_airflow_chart.py` -> `rerun_plan.py --chart-tgz /mnt/d/rfbench/charts/airflow-1.22.0.tgz` -> run on
+  the node -> copy back -> `round_overlay.py --check`. B01 stays blocked behind criterion 3.
