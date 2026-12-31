@@ -431,7 +431,7 @@ experiments keep their numbers.
   `benchmark_result_sets 5`).
 - Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 186 tests in 8.227s OK (skipped=3)`;
   `-k RerunPlanTests` -> `Ran 11 tests in 0.329s OK`; `cargo fmt --all -- --check` exit 0 locally (no `.rs`
-  change); PR #PRNUM CI on `PRSHA`: PRCITEXT.
+  change); PR #64 CI on `01960e5`: 6/6 `success` (fmt, clippy, test; test on PostgreSQL; cargo-deny; tooling unit tests; Airflow 3.1.7 imports the benchmark DAGs; single-host smoke).
 - Decision: accepted (the printed plan is the whole command the node runs, chart included, with the
   chart version read from the repo's own pin and a wrong-version tarball refused; no product code, no release).
 - Lesson: a printed command is only a hand-off when it carries every input the host cannot fetch itself —
