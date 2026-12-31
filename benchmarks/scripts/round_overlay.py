@@ -25,8 +25,10 @@ different window — or no ``window.json`` at all, on either side — is refused
 name with nothing written (``rerun_plan.py`` derives the command from the same
 record).  The base round is never modified.  ``<out-dir>/overlay.json`` records
 the base round, the re-run directory, the repeat paths replaced, ``sources``
-(the re-run path each replaced repeat came from) and the copy's criterion 3
-verdict (``criterion_3``).  The copy is scored with the criterion 3 gate and the
+(the re-run path each replaced repeat came from), ``rerun_manifests`` (the
+re-run's own ``manifest-<profile>.json`` records, kept out of the copy so the
+round's manifest stays the manifest of the repeats it measured) and the copy's
+criterion 3 verdict (``criterion_3``).  The copy is scored with the criterion 3 gate and the
 verdict printed (``--check`` exits 1 when not met).  The copy's ``README.md``
 gains a generated ``## Re-run overlay`` record of the same facts (created when
 the round has no README), because the round's own tables describe it as first
@@ -164,6 +166,36 @@ def check_record(rerun: Path, source: Path, base: Path, target: Path) -> None:
             f"{source.as_posix()} -> {target.as_posix()}: " + "; ".join(differences))
 
 
+# the manifest fields a publication summary prints (round_summary.py)
+MANIFEST_KEEP = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version")
+
+
+def rerun_manifests(rerun: Path) -> dict:
+    """The re-run directory's own ``manifest-<profile>.json`` records, by profile.
+
+    ``run_suite.sh`` writes one manifest per profile at the results root of a
+    run.  The overlay copies the repeated directories only, so without this
+    record the copy (and the summary built from it) would attribute the re-run's
+    repeats to the round's original manifest.  A missing or unreadable manifest
+    is left out; the overlay stays possible and the summary says it is missing.
+    """
+    out: dict = {}
+    for path in sorted(rerun.glob("manifest-*.json")):
+        profile = path.stem[len("manifest-"):]
+        if not profile:
+            continue
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        record = {k: raw.get(k) for k in MANIFEST_KEEP if k in raw}
+        record["path"] = path.name
+        out[profile] = record
+    return out
+
+
 def readme_record(manifest: dict, result: dict) -> str:
     """The generated record appended to the copy's ``README.md`` (RSI-019).
 
@@ -183,8 +215,15 @@ def readme_record(manifest: dict, result: dict) -> str:
         "",
         f"- Base round: `{manifest['base']}`",
         f"- Re-run directory: `{manifest['overlay']}`",
-        f"- Replaced repeats ({len(manifest['replaced'])}):",
     ]
+    rerun_m = manifest.get("rerun_manifests") or {}
+    if rerun_m:
+        for profile, record in sorted(rerun_m.items()):
+            lines.append(f"- Re-run manifest ({profile}): `{record['path']}` (collected "
+                         f"{record.get('collected_utc', 'unknown')})")
+    else:
+        lines.append("- Re-run manifest: not recorded in the re-run directory")
+    lines.append(f"- Replaced repeats ({len(manifest['replaced'])}):")
     for target in manifest["replaced"]:
         lines.append(f"  - `{target}` <- `{manifest['sources'][target]}`")
     lines += [
@@ -232,7 +271,8 @@ def overlay(base: Path, rerun: Path, out: Path) -> dict:
         replaced.append(target.as_posix())
         sources[target.as_posix()] = source.as_posix()
     manifest = {"base": base.as_posix(), "overlay": rerun.as_posix(),
-                "replaced": replaced, "sources": sources}
+                "replaced": replaced, "sources": sources,
+                "rerun_manifests": rerun_manifests(rerun)}
     result = criterion3_gate.evaluate(out)
     manifest["criterion_3"] = result["criterion_3"]
     write_readme_record(out, manifest, result)

@@ -26,6 +26,12 @@ did not measure is ``null`` and prints ``unmeasured``, never 0.  Caveats the
 round README records in prose (host, reduced scope) are passed with
 ``--caveat``.
 
+When the round directory is an overlaid copy (``overlay.json`` written by
+``round_overlay.py``), the summary states the re-run: how many repeats were
+replaced and from which directory, and — per profile — the re-run's own
+``manifest-<profile>.json`` record (RSI-025), because the re-run repeats were
+measured on the host and toolchain the re-run recorded, not on the round's.
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -78,6 +84,44 @@ def cell_metrics(summaries: list[dict]) -> dict:
     names += sorted(n for n in present if n not in METRICS)
     return {name: metric_record([(s.get("metrics_ms") or {}).get(name) for s in summaries])
             for name in names}
+
+
+OVERLAY_MANIFEST = "overlay.json"
+# the manifest fields a publication summary prints, and the overlay records
+MANIFEST_KEEP = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version")
+
+
+def overlay_record(root: Path) -> dict | None:
+    """The re-run overlay the round directory records, or None when it has none.
+
+    An overlaid copy holds repeats measured by a re-run: which ones, from
+    which directory, and under which manifest.  A missing or unreadable
+    ``overlay.json`` is reported as such, never as "no overlay".
+    """
+    path = root / OVERLAY_MANIFEST
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        raw = None
+    if not isinstance(raw, dict):
+        return {"path": OVERLAY_MANIFEST, "readable": False, "base": None, "rerun": None,
+                "replaced": [], "profiles": {}, "rerun_manifests": {}}
+    replaced = [str(rel) for rel in (raw.get("replaced") or [])]
+    profiles: dict = {}
+    for rel in replaced:
+        profile = rel.split("/")[0]
+        profiles[profile] = profiles.get(profile, 0) + 1
+    manifests = {}
+    for profile, rec in sorted((raw.get("rerun_manifests") or {}).items()):
+        if isinstance(rec, dict):
+            kept = {k: rec.get(k) for k in MANIFEST_KEEP if k in rec}
+            kept["path"] = rec.get("path")
+            manifests[profile] = kept
+    return {"path": OVERLAY_MANIFEST, "readable": True,
+            "base": raw.get("base"), "rerun": raw.get("overlay"),
+            "replaced": replaced, "profiles": profiles, "rerun_manifests": manifests}
 
 
 def manifest(root: Path, profile: str) -> dict | None:
@@ -136,6 +180,7 @@ def build(root: Path, caveats: list[str] | None = None) -> dict:
             "coverage": gate["coverage"],
         },
         "versions": {p: manifest(root, p) for p in profiles},
+        "overlay": overlay_record(root),
         "cells": cells,
         "correctness": {"failures": gate["failures"],
                         "lost_or_duplicated": gate["lost_or_duplicated"], "w3": gate["w3"]},
@@ -157,14 +202,11 @@ def _one_line(value) -> str:
     return " ".join(str(value or "").split())
 
 
-def _versions_lines(profile: str, record: dict | None) -> list[str]:
-    lines = [f"### {profile}"]
-    if not record:
-        lines.append("- manifest: not recorded")
-        return lines
+def _manifest_lines(record: dict) -> list[str]:
+    """One manifest's recorded facts (repo, host, tools, images, chart)."""
+    lines = []
     host = record.get("host") or {}
     repo = record.get("repo") or {}
-    lines.append(f"- manifest: {record['path']} (collected {record.get('collected_utc', 'unknown')})")
     if repo:
         lines.append(f"- repo: commit {str(repo.get('commit') or 'unknown')[:12]}, "
                      f"dirty {repo.get('dirty')}, Cargo.lock sha256 {_sha(repo.get('cargo_lock_sha256'))}, "
@@ -184,6 +226,27 @@ def _versions_lines(profile: str, record: dict | None) -> list[str]:
     return lines
 
 
+def _versions_lines(profile: str, record: dict | None, overlay: dict | None = None) -> list[str]:
+    lines = [f"### {profile}"]
+    if not record:
+        lines.append("- manifest: not recorded")
+    else:
+        lines.append(f"- manifest: {record['path']} "
+                     f"(collected {record.get('collected_utc', 'unknown')})")
+        lines += _manifest_lines(record)
+    count = ((overlay or {}).get("profiles") or {}).get(profile, 0)
+    if count:
+        rerun = ((overlay or {}).get("rerun_manifests") or {}).get(profile)
+        if rerun:
+            lines.append(f"- re-run manifest ({count} overlaid repeat(s)): `{rerun.get('path')}` "
+                         f"(collected {rerun.get('collected_utc', 'unknown')})")
+            lines += ["- re-run " + ln[2:] for ln in _manifest_lines(rerun)]
+        else:
+            lines.append(f"- re-run manifest ({count} overlaid repeat(s)): not recorded — the "
+                         "manifest above is not the environment of the overlaid repeats")
+    return lines
+
+
 def render(result: dict) -> str:
     """The protocol's Publication template as markdown for a publishable round."""
     lines = [f"# RustFlow benchmark round {result['round']} — publication summary", ""]
@@ -194,10 +257,19 @@ def render(result: dict) -> str:
     lines.append(f"Scope: {len(sc['profiles'])} profile(s) ({', '.join(sc['profiles'])}), "
                  f"{len(sc['workloads'])} workload(s), {sc['cells']} cell(s), "
                  f"{sc['repeats']} repeat(s); coverage {cover}")
+    overlay = result.get("overlay")
+    if overlay:
+        if overlay.get("readable"):
+            where = ", ".join(f"{p} {n}" for p, n in sorted(overlay["profiles"].items())) or "none"
+            lines.append(f"Overlay: {len(overlay['replaced'])} repeat(s) re-run from "
+                         f"`{overlay.get('rerun')}` ({where}) — `{overlay['path']}`")
+        else:
+            lines.append(f"Overlay: `{overlay['path']}` is present but unreadable — the repeats "
+                         "it replaced and their manifest are not known")
     lines.append("")
     lines.append("## Versions and hardware")
     for profile in sc["profiles"]:
-        lines += _versions_lines(profile, result["versions"].get(profile))
+        lines += _versions_lines(profile, result["versions"].get(profile), overlay)
     lines.append("")
     lines.append("## Measured values (ms; median [IQR] across repeats of the per-repeat "
                  "p50/p95/p99, pooled n)")

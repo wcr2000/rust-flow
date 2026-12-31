@@ -1504,6 +1504,60 @@ class RoundOverlayTests(unittest.TestCase):
                              criterion3_gate.evaluate(out)["criterion_3"])
             self.assertEqual((round_dir / "README.md").read_bytes(), base_readme)
 
+    def write_rerun_manifest(self, root, profile, *, cpu="Dedicated Node CPU", cpus=8,
+                             collected="2027-01-01T03:00:00Z"):
+        """The ``manifest-<profile>.json`` run_suite.sh writes at a re-run's results root."""
+        raw = {"profile": profile, "collected_utc": collected,
+               "host": {"os": "Ubuntu 24.04 LTS", "kernel": "6.6.87", "cpu_model": cpu,
+                        "cpus_online": cpus, "mem_total": "16777216 kB"},
+               "tools": {"docker": "29.1.3"}, "repo": {"commit": "63319a5e8f6a", "dirty": False},
+               "images": {"rustflow": "sha256:3a6d"}, "airflow_chart_version": "1.22.0"}
+        path = root / f"manifest-{profile}.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        return path
+
+    def test_the_overlay_records_the_rerun_manifest_and_the_copy_readme_names_it(self):
+        """RSI-025: the copy keeps the round's manifest as the round's, records the re-run's."""
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.rerun_fixture(rerun)
+            base_manifest = base / "kind" / "raw" / "measured" / "manifest-kind.json"
+            base_manifest.parent.mkdir(parents=True, exist_ok=True)
+            base_manifest.write_text(json.dumps({"profile": "kind",
+                                                 "host": {"cpu_model": "Round CPU"}}),
+                                     encoding="utf-8")
+            self.write_rerun_manifest(rerun, "kind")
+            manifest = round_overlay.overlay(base, rerun, out)
+            recorded = manifest["rerun_manifests"]["kind"]
+            self.assertEqual(recorded["path"], "manifest-kind.json")
+            self.assertEqual(recorded["collected_utc"], "2027-01-01T03:00:00Z")
+            self.assertEqual(recorded["host"]["cpu_model"], "Dedicated Node CPU")
+            self.assertEqual(recorded["host"]["cpus_online"], 8)
+            # the copy holds the round's manifest only, unchanged
+            self.assertEqual([p.name for p in base_manifest.parent.glob("manifest-*.json")],
+                             ["manifest-kind.json"])
+            self.assertEqual(json.loads((out / "kind" / "raw" / "measured" / "manifest-kind.json")
+                                        .read_text(encoding="utf-8"))["host"]["cpu_model"], "Round CPU")
+            self.assertEqual(json.loads((out / "overlay.json").read_text(encoding="utf-8"))
+                             ["rerun_manifests"]["kind"]["path"], "manifest-kind.json")
+            self.assertIn("- Re-run manifest (kind): `manifest-kind.json` "
+                          "(collected 2027-01-01T03:00:00Z)",
+                          (out / "README.md").read_text(encoding="utf-8"))
+
+    def test_an_overlay_of_a_rerun_without_a_manifest_records_none_and_says_so(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.rerun_fixture(rerun)
+            manifest = round_overlay.overlay(base, rerun, out)
+            self.assertEqual(manifest["rerun_manifests"], {})
+            self.assertIn("- Re-run manifest: not recorded in the re-run directory",
+                          (out / "README.md").read_text(encoding="utf-8"))
+
+
 class RerunPlanTests(unittest.TestCase):
     """RSI-017: the re-run command is read from the round's recorded parameters."""
 
@@ -2183,6 +2237,77 @@ class RoundSummaryTests(unittest.TestCase):
             res = self.run_main(str(Path(td) / "missing"))
             self.assertEqual(res.returncode, 2)
             self.assertIn("not a directory", res.stderr)
+
+
+    def write_overlay(self, root, replaced, rerun_manifests=None,
+                      rerun="/mnt/d/rfbench/results/b12-kind-w5"):
+        (root / "overlay.json").write_text(json.dumps({
+            "base": "benchmarks/results/2026-12-21/63319a5", "overlay": rerun,
+            "replaced": list(replaced), "sources": {r: r for r in replaced},
+            "rerun_manifests": rerun_manifests or {}}), encoding="utf-8")
+
+    def test_an_overlaid_round_states_the_rerun_and_its_manifest(self):
+        """RSI-025: a re-run's repeats are not published under the round's manifest."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "merged"
+            self.met_round(root)
+            self.write_manifest(root, "kind")
+            self.write_manifest(root, "single-host")
+            replaced = [f"kind/raw/measured/w1_sequential/airflow-k8s/repeat-{i:02d}"
+                        for i in range(3)]
+            self.write_overlay(root, replaced, {"kind": {
+                "path": "manifest-kind.json", "collected_utc": "2027-01-01T03:00:00Z",
+                "host": {"os": "Ubuntu 24.04 LTS", "kernel": "6.6.87",
+                         "cpu_model": "Dedicated Node CPU", "cpus_online": 8,
+                         "mem_total": "16777216 kB"},
+                "tools": {"docker": "29.1.3"}}})
+            result = round_summary.build(root)
+            self.assertTrue(result["publishable"])
+            self.assertEqual(result["overlay"]["profiles"], {"kind": 3})
+            self.assertEqual(result["overlay"]["rerun"], "/mnt/d/rfbench/results/b12-kind-w5")
+            self.assertEqual(result["overlay"]["rerun_manifests"]["kind"]["path"],
+                             "manifest-kind.json")
+            text = round_summary.render(result)
+            self.assertIn("Overlay: 3 repeat(s) re-run from `/mnt/d/rfbench/results/b12-kind-w5` "
+                          "(kind 3) — `overlay.json`", text)
+            self.assertIn("- host: Ubuntu 24.04 LTS, kernel 6.6.87, Test CPU (16 CPUs)", text)
+            kind = text.split("### kind", 1)[1].split("### single-host", 1)[0]
+            self.assertIn("- re-run manifest (3 overlaid repeat(s)): `manifest-kind.json` "
+                          "(collected 2027-01-01T03:00:00Z)", kind)
+            self.assertIn("- re-run host: Ubuntu 24.04 LTS, kernel 6.6.87, "
+                          "Dedicated Node CPU (8 CPUs)", kind)
+            self.assertIn("- re-run tools: docker 29.1.3", kind)
+            single = text.split("### single-host", 1)[1].split("## Measured", 1)[0]
+            self.assertNotIn("re-run", single)
+
+    def test_an_overlaid_round_without_a_rerun_manifest_says_it_is_not_recorded(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "merged"
+            self.met_round(root)
+            self.write_manifest(root, "kind")
+            self.write_overlay(root, ["kind/raw/measured/w1_sequential/airflow-k8s/repeat-00"])
+            text = round_summary.render(round_summary.build(root))
+            kind = text.split("### kind", 1)[1].split("### single-host", 1)[0]
+            self.assertIn("- re-run manifest (1 overlaid repeat(s)): not recorded — the manifest "
+                          "above is not the environment of the overlaid repeats", kind)
+
+    def test_a_round_without_overlay_json_reports_no_overlay(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertIsNone(result["overlay"])
+            self.assertNotIn("Overlay:", round_summary.render(result))
+
+    def test_an_unreadable_overlay_json_is_reported_not_ignored(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            (root / "overlay.json").write_text("{", encoding="utf-8")
+            result = round_summary.build(root)
+            self.assertFalse(result["overlay"]["readable"])
+            self.assertIn("Overlay: `overlay.json` is present but unreadable",
+                          round_summary.render(result))
 
 
 if __name__ == "__main__":

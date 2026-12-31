@@ -180,6 +180,18 @@ with `--check`) when criterion 3 of PLAN.md is not met, writing nothing. `--json
 in prose. The committed 2026-12-21 round reads `criterion 3 is NOT MET: 3 repeat(s) failed the
 correctness gate`; the round directory is never modified.
 
+An overlaid copy carries the re-run's own environment with it (RSI-025). `round_overlay.py`
+copies the repeat directories only, so the re-run's `manifest-<profile>.json` records (written by
+`run_suite.sh` at its results root) are recorded in `overlay.json` under `rerun_manifests` and
+named in the copy's generated README record, while the copy keeps the round's own manifest for the
+repeats the round measured. `round_summary.py` reads `overlay.json` when present and states the
+overlay in the summary (`Overlay: N repeat(s) re-run from <dir> (<profile> n) — overlay.json`),
+printing per profile the re-run manifest's collected time, repo, host, tools, images and chart
+beside the round's (`- re-run manifest (N overlaid repeat(s)): ...`, `- re-run host: ...`). A
+re-run that holds no manifest is recorded as `not recorded` — the round's manifest is never
+presented as the environment of the overlaid repeats — and an unreadable `overlay.json` is
+reported as such, never ignored.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
