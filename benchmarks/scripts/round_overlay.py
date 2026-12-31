@@ -24,9 +24,13 @@ set, repeat) must equal the round repeat's; a re-run repeat recording a
 different window — or no ``window.json`` at all, on either side — is refused by
 name with nothing written (``rerun_plan.py`` derives the command from the same
 record).  The base round is never modified.  ``<out-dir>/overlay.json`` records
-the base round, the re-run directory, the repeat paths replaced and ``sources``
-(the re-run path each replaced repeat came from).  The copy is scored with the
-criterion 3 gate and the verdict printed (``--check`` exits 1 when not met).
+the base round, the re-run directory, the repeat paths replaced, ``sources``
+(the re-run path each replaced repeat came from) and the copy's criterion 3
+verdict (``criterion_3``).  The copy is scored with the criterion 3 gate and the
+verdict printed (``--check`` exits 1 when not met).  The copy's ``README.md``
+gains a generated ``## Re-run overlay`` record of the same facts (created when
+the round has no README), because the round's own tables describe it as first
+measured (RSI-019).
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from pathlib import Path
 import criterion3_gate
 
 OVERLAY_MANIFEST = "overlay.json"
+README_MARK = "<!-- round_overlay: re-run overlay record (generated) -->"
 
 
 class OverlayError(Exception):
@@ -159,6 +164,52 @@ def check_record(rerun: Path, source: Path, base: Path, target: Path) -> None:
             f"{source.as_posix()} -> {target.as_posix()}: " + "; ".join(differences))
 
 
+def readme_record(manifest: dict, result: dict) -> str:
+    """The generated record appended to the copy's ``README.md`` (RSI-019).
+
+    A copy has to say what the re-run replaced and what criterion 3 read at
+    overlay time; the round's own tables describe it as first measured.
+    """
+    verdict = "MET" if result["criterion_3"]["met"] else "NOT MET"
+    reasons = result["criterion_3"]["reasons"]
+    lines = [
+        README_MARK,
+        "",
+        "## Re-run overlay",
+        "",
+        "This directory is an overlaid copy made by `benchmarks/scripts/round_overlay.py`.",
+        "The round's own text above describes it as first measured; the repeats below were",
+        "replaced by the re-run directory and the verdict here was read on the copy at overlay time.",
+        "",
+        f"- Base round: `{manifest['base']}`",
+        f"- Re-run directory: `{manifest['overlay']}`",
+        f"- Replaced repeats ({len(manifest['replaced'])}):",
+    ]
+    for target in manifest["replaced"]:
+        lines.append(f"  - `{target}` <- `{manifest['sources'][target]}`")
+    lines += [
+        f"- Overlay manifest: `{OVERLAY_MANIFEST}`",
+        f"- Criterion 3 at overlay time: **{verdict}**"
+        + ((" — " + "; ".join(reasons)) if reasons else ""),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_readme_record(out: Path, manifest: dict, result: dict) -> None:
+    """Append the re-run record to the copy's README.md, or create one (RSI-019)."""
+    path = out / "README.md"
+    record = readme_record(manifest, result)
+    if path.is_file():
+        text = path.read_bytes().decode("utf-8")
+        newline = "\r\n" if "\r\n" in text else "\n"
+        if not text.endswith(newline):
+            text += newline
+        path.write_bytes((text + newline + record.replace("\n", newline)).encode("utf-8"))
+    else:
+        path.write_bytes(("# Re-run overlay copy\n\n" + record).encode("utf-8"))
+
+
 def overlay(base: Path, rerun: Path, out: Path) -> dict:
     """Copy ``base`` to ``out`` and replace the repeats ``rerun`` holds."""
     if not base.is_dir():
@@ -182,6 +233,9 @@ def overlay(base: Path, rerun: Path, out: Path) -> dict:
         sources[target.as_posix()] = source.as_posix()
     manifest = {"base": base.as_posix(), "overlay": rerun.as_posix(),
                 "replaced": replaced, "sources": sources}
+    result = criterion3_gate.evaluate(out)
+    manifest["criterion_3"] = result["criterion_3"]
+    write_readme_record(out, manifest, result)
     (out / OVERLAY_MANIFEST).write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     return manifest
 

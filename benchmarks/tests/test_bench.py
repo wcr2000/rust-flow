@@ -1383,6 +1383,124 @@ class RoundOverlayTests(unittest.TestCase):
             self.assertIn("minutes 2.0 -> 30.0", str(cm.exception))
             self.assertFalse(out2.exists())
 
+    def test_the_copy_readme_records_the_rerun_and_keeps_the_round_text(self):
+        """RSI-019: the copy's README says what the re-run replaced and the verdict."""
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            (base / "README.md").write_text("# Round\n\nThe kind w5 repeats failed.\n",
+                                            encoding="utf-8")
+            self.rerun_fixture(rerun)
+            manifest = round_overlay.overlay(base, rerun, out)
+            kept = (base / "README.md").read_text(encoding="utf-8")
+            text = (out / "README.md").read_text(encoding="utf-8")
+            self.assertTrue(text.startswith(kept))
+            self.assertIn(round_overlay.README_MARK, text)
+            self.assertIn("## Re-run overlay", text)
+            self.assertIn(f"- Base round: `{base.as_posix()}`", text)
+            self.assertIn(f"- Re-run directory: `{rerun.as_posix()}`", text)
+            self.assertIn("- Replaced repeats (2):", text)
+            for rel in manifest["replaced"]:
+                self.assertIn(f"  - `{rel}` <- `{rel}`", text)
+            self.assertIn("- Overlay manifest: `overlay.json`", text)
+            self.assertIn("- Criterion 3 at overlay time: **MET**", text)
+            self.assertEqual((base / "README.md").read_text(encoding="utf-8"), kept)
+            self.assertFalse((base / "overlay.json").exists())
+
+    def test_a_round_without_a_readme_gets_one_holding_the_record(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.rerun_fixture(rerun)
+            self.assertFalse((base / "README.md").exists())
+            round_overlay.overlay(base, rerun, out)
+            text = (out / "README.md").read_text(encoding="utf-8")
+            self.assertTrue(text.startswith("# Re-run overlay copy\n"))
+            self.assertIn("## Re-run overlay", text)
+            self.assertIn("Criterion 3 at overlay time: **MET**", text)
+
+    def test_a_copy_that_still_fails_records_not_met_with_the_reason(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            for rep in (0, 1):
+                self.write_repeat(rerun, "kind", "w5_cron_fleet", "airflow-k8s", rep,
+                                  {"running": 3}, passed=False)
+            round_overlay.overlay(base, rerun, out)
+            r = criterion3_gate.evaluate(out)
+            text = (out / "README.md").read_text(encoding="utf-8")
+            self.assertIn("Criterion 3 at overlay time: **NOT MET** — ", text)
+            for reason in r["criterion_3"]["reasons"]:
+                self.assertIn(reason, text)
+
+    def test_the_overlay_manifest_records_the_criterion3_verdict(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            self.rerun_fixture(rerun)
+            manifest = round_overlay.overlay(base, rerun, out)
+            r = criterion3_gate.evaluate(out)
+            self.assertEqual(r["criterion_3"], {"met": True, "reasons": []})
+            self.assertEqual(manifest["criterion_3"], r["criterion_3"])
+            self.assertEqual(json.loads((out / "overlay.json").read_text(encoding="utf-8")),
+                             manifest)
+            self.assertEqual(manifest["criterion_3"], {"met": True, "reasons": []})
+
+    def test_the_record_lists_the_host_layout_source_of_each_replaced_repeat(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            for rep in (0, 1):
+                self.write_host_repeat(rerun, "w5_cron_fleet", "airflow-k8s", rep, {"succeeded": 20})
+            round_overlay.overlay(base, rerun, out)
+            text = (out / "README.md").read_text(encoding="utf-8")
+            for rep in (0, 1):
+                self.assertIn(f"  - `{self.W5}/repeat-{rep:02d}` <- "
+                              f"`w5_cron_fleet/airflow-k8s/repeat-{rep:02d}`", text)
+
+    def test_the_record_keeps_the_crlf_line_endings_of_the_round_readme(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            base, rerun, out = td / "round", td / "rerun", td / "merged"
+            self.round_fixture(base)
+            (base / "README.md").write_bytes(b"# Round\r\n\r\nOriginal text.\r\n")
+            self.rerun_fixture(rerun)
+            round_overlay.overlay(base, rerun, out)
+            data = (out / "README.md").read_bytes()
+            self.assertTrue(data.startswith(b"# Round\r\n\r\nOriginal text.\r\n"))
+            self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+            self.assertIn("## Re-run overlay\r\n".encode("utf-8"), data)
+
+    def test_the_committed_round_copy_records_the_overlay(self):
+        """RSI-019 probe on the committed 2026-12-21 round."""
+        round_dir = BENCH / "results" / "2026-12-21" / "63319a5"
+        cell = round_dir / self.W5
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rerun, out = td / "rerun", td / "merged"
+            for rep in (0, 1, 2):
+                shutil.copytree(cell / f"repeat-{rep:02d}",
+                                rerun / "w5_cron_fleet" / "airflow-k8s" / f"repeat-{rep:02d}")
+            manifest = round_overlay.overlay(round_dir, rerun, out)
+            base_readme = (round_dir / "README.md").read_bytes()
+            copy_readme = (out / "README.md").read_bytes()
+            self.assertTrue(copy_readme.startswith(base_readme))
+            text = copy_readme.decode("utf-8")
+            self.assertIn("## Re-run overlay", text)
+            self.assertIn(f"- Base round: `{round_dir.as_posix()}`", text)
+            self.assertIn("- Replaced repeats (3):", text)
+            self.assertEqual(len(manifest["replaced"]), 3)
+            self.assertEqual(text.count(round_overlay.README_MARK), 1)
+            self.assertIn("Criterion 3 at overlay time: **NOT MET** — 3 repeat(s) failed", text)
+            self.assertEqual(manifest["criterion_3"],
+                             criterion3_gate.evaluate(out)["criterion_3"])
+            self.assertEqual((round_dir / "README.md").read_bytes(), base_readme)
+
 class RerunPlanTests(unittest.TestCase):
     """RSI-017: the re-run command is read from the round's recorded parameters."""
 

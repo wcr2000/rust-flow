@@ -111,8 +111,11 @@ the copy (`--json`, `--check`). A repeat may be given in the round layout
 (`<profile>/raw/measured*/<workload>/<engine>/repeat-NN`) or directly in the layout `run_suite.sh`
 writes on the host (`<workload>/<engine>/repeat-NN`, RSI-016): the latter is mapped onto the round
 repeat with the same workload, engine and repeat number, and refused by name when the round has no
-such repeat or more than one. The base round is never modified; the round's `README.md` still has to
-record what the re-run replaced.
+such repeat or more than one. The base round is never modified; the copy's `README.md` gains a generated
+`## Re-run overlay` record (created when the round has no README) naming the base round, the
+re-run directory, each replaced repeat with its source, `overlay.json` and the criterion 3
+verdict read on the copy at overlay time, because the round's own tables describe it as first
+measured (RSI-019); the copy's `overlay.json` carries the same `criterion_3` verdict.
 
 A re-run repeat is folded in only when it records the cell it replaces (RSI-018): the overlay
 compares the re-run repeat's `window.json` with the round repeat's — workload, kind, `minutes`,

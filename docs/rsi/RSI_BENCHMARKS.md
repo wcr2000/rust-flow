@@ -221,6 +221,25 @@ python3 -m unittest discover -s benchmarks/tests -p test_bench.py -k RoundOverla
 
 The frozen metrics are unchanged by RSI-015: `python3 scripts/rsi_metrics.py` prints `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`, `specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`, `benchmark_result_sets 5`; `benchmarks/tests` runs 150 tests (3 skipped).
 
+## RSI-019 note (2026-12-31)
+
+No frozen metric moved (no `.rs` file is touched); the unit makes the overlaid copy record itself:
+
+```sh
+python3 benchmarks/scripts/round_overlay.py benchmarks/results/2026-12-21/63319a5 <rerun-dir> <out-dir>
+#   copy's README.md gains a generated ## Re-run overlay section; overlay.json gains criterion_3
+python3 -c "import json; print(json.load(open('<out-dir>/overlay.json'))['criterion_3'])"
+#   {'met': False, 'reasons': ['3 repeat(s) failed the correctness gate']}   (unchanged copies)
+python3 -m unittest discover -s benchmarks/tests -p test_bench.py -k RoundOverlayTests  # 21 tests
+```
+
+The copy of the 2026-12-21 round reads `Criterion 3 at overlay time: **NOT MET** — 3 repeat(s)
+failed the correctness gate`; the round's original README text above it is byte-identical and the
+base round untouched. The frozen metrics are unchanged by RSI-019: `python3 scripts/rsi_metrics.py`
+prints `rust_loc 60806`, `test_fns 835`, `test_files 104`, `specs_total 32`, `specs_part 1`,
+`specs_open_boxes 0`, `adrs 40`, `provenance_records 33`, `provenance_pending 0`,
+`benchmark_result_sets 5`; `benchmarks/tests` runs 172 tests (3 skipped).
+
 ## Performance numbers
 Engine and kind-profile benchmarks follow `docs/sop/BENCHMARK_PROTOCOL.md`;
 raw results stay in `benchmarks/results/` and `benchmarks_publications` counts
