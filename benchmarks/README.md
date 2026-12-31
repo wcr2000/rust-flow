@@ -26,6 +26,7 @@ scripts/round_overlay.py       folds a re-run of repeats into a copy of the roun
 scripts/rerun_plan.py          the run_suite.sh re-run command read from a round's recorded parameters
 scripts/fetch_airflow_chart.py the pinned Airflow Helm chart a kind round needs, digest-verified for the host
 scripts/node_preflight.py      read-only READY / NOT READY check of a benchmark host before a kind re-run
+scripts/round_summary.py       publication summary of a round from its recorded files, gated on criterion 3
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
 scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
@@ -167,6 +168,17 @@ images `rustflow-bench/rustflow:dev` and `rustflow-bench/airflow:3.1.7` exist (t
 `--no-build`) and that the pinned Airflow chart tarball is staged for an `airflow-k8s`/`airflow-multi`
 cell. It prints `READY` (exit 0) or `NOT READY` with the fix for each gap (exit 1); `--json` prints the
 checks as a dict, and nothing on the host is changed.
+
+The publication summary a round feeds is generated from its own records (RSI-024):
+`benchmarks/scripts/round_summary.py <round>` renders the `BENCHMARK_PROTOCOL.md` publication template
+— per-profile versions, hardware and images from `manifest-*.json`, a measured-values line per cell
+(`profile / workload / engine`: median and IQR across repeats of the per-repeat p50/p95/p99 with the
+pooled `n`, inclusive linear quartiles; a metric the repeats did not measure prints `unmeasured`,
+never 0), the correctness result and the criterion 3 gate verdict — and refuses with exit 2 (exit 1
+with `--check`) when criterion 3 of PLAN.md is not met, writing nothing. `--json` prints the dict,
+`--out FILE` writes it, and `--caveat TEXT` (repeatable) carries the caveats the round README records
+in prose. The committed 2026-12-21 round reads `criterion 3 is NOT MET: 3 repeat(s) failed the
+correctness gate`; the round directory is never modified.
 
 ## Rules
 
