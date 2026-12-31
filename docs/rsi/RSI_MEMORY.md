@@ -154,3 +154,4 @@ rule per bullet: the rule, then why / evidence. Add only what was verified.
   output path as a literal placeholder, and refuse a cell the record cannot reproduce (not numbered
   from 0, repeats disagreeing, no `window.json`, unreadable `--runs`). Evidence: RSI-017,
   `RerunPlanTests`.
+- **A re-run is only a replacement when its recorded window equals the round's.** The overlay folds repeats in on path alone, so a re-run recorded under another window (the handoff command's 30-minute default vs the round's 2.0, a smaller pipeline set, another cell kind) would replace the round repeat silently and the copy would read as a cell-for-cell comparison it is not. Compare the recorded `window.json` fields before copying and refuse the mismatch or a missing record by name. Evidence: RSI-018, `check_record()` in `benchmarks/scripts/round_overlay.py`, `RoundOverlayTests`.

@@ -310,3 +310,41 @@ experiments keep their numbers.
 - Next: RSI-018 — re-rank first; the remaining validation slice is the B12 kind w5 repeats on the
   `RFBench` node (main-session job): `rerun_plan.py` -> run on the node -> `round_overlay.py
   <round> <rerun-dir> <out-dir> --check`.
+
+## RSI-018 — 2026-12-31 — V01 a re-run repeat is folded in only when its recorded window equals the round's (bench tooling + docs)
+- Problem: after RSI-017 the B12 flow is `rerun_plan.py` -> run on the node -> `round_overlay.py
+  --check`, but the overlay accepts a re-run repeat on path alone: on the committed 2026-12-21 round
+  a copy of the three kind w5 repeats with `repeat-00/window.json` edited to `minutes: 30.0` and 5
+  pipelines overlaid with `replaced: …/repeat-00, …/repeat-01, …/repeat-02` and wrote `overlay.json`,
+  so the copy would read as a cell-for-cell replacement it is not. Seeded backlog drained, parity
+  empty, B12 blocked on the `RFBench` node -> validation track.
+- Change: `benchmarks/scripts/round_overlay.py` — `RECORD_FIELDS`, `recorded_window()`,
+  `_recorded_value()`, `check_record()` (compares the re-run repeat's `window.json` with the round
+  repeat's: workload, kind, minutes, rate_per_minute, pipeline set, repeat; refuses a differing field
+  by name with both values, and a missing `window.json` on either side, before `copytree` so nothing
+  is written); `benchmarks/tests/test_bench.py` `RoundOverlayTests` — fixture repeats record a
+  derived `window.json` (`write_repeat_dir(..., window=...)`), 6 new tests (30-minute window + CLI rc
+  2, smaller pipeline set, poisson kind with rate, repeat number mismatch, missing `window.json` on
+  the re-run and on the round side, positive control on the committed round); `benchmarks/README.md`.
+- Baseline metric: mutated rerun accepted (`replaced` 3 repeats, `overlay.json` written, rc 1 only
+  because the other two repeats fail); the 6 new tests fail against the pre-change script
+  (`Ran 14 tests ... FAILED (failures=6)`); `benchmarks/tests` 159 tests (3 skipped), `test_bench.py` 72.
+- Candidate metric: mutated rerun refused `re-run repeat does not reproduce the round repeat it
+  replaces: w5_cron_fleet/airflow-k8s/repeat-00 -> kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00:
+  minutes 2.0 -> 30.0; pipelines …`, rc 2, no output directory; unchanged copies of the three
+  2026-12-21 kind w5 repeats overlay in one command (3 replaced, copy NOT MET with the same 3
+  failures); `benchmarks/tests` 165 tests (3 skipped, +6), `test_bench.py` 78; frozen metrics
+  unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 165 tests in 6.445s OK
+  (skipped=3)`; `cargo fmt --all -- --check` exit 0 locally; PR #61 CI on `41709c3` — all six checks
+  `success` (`fmt, clippy, test`, `test on PostgreSQL`, `cargo-deny`, `tooling unit tests`, `Airflow
+  3.1.7 imports the benchmark DAGs`, `single-host smoke (RustFlow, Airflow Local and Celery)`).
+- Decision: accepted (a re-run recorded under a different window can no longer replace a round
+  repeat; refusals and the positive control tested; no product code, no release).
+- Lesson: a re-run is a replacement only when its recorded window equals the round's — compare the
+  record before copying and refuse the mismatch or a missing record by name rather than trusting the
+  path.
+- Next: RSI-019 — re-rank first; the remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
+  start: `rerun_plan.py` -> run on the node with a fresh `--results` dir -> copy it back ->
+  `round_overlay.py <round> <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
