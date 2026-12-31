@@ -30,6 +30,7 @@ import fetch_airflow_chart  # noqa: E402
 import idle_start  # noqa: E402
 import node_preflight  # noqa: E402
 import round_overlay  # noqa: E402
+import round_summary  # noqa: E402
 import rerun_plan  # noqa: E402
 import summarize  # noqa: E402
 
@@ -1979,6 +1980,209 @@ class NodePreflightTests(unittest.TestCase):
             self.assertIn("harness:benchmarks/scripts/driver.py", data["failed"])
             self.assertIn("harness:benchmarks/scripts/summarize.py", data["failed"])
             self.assertTrue(all({"name", "ok", "detail", "fix"} <= set(c) for c in data["checks"]))
+
+
+class RoundSummaryTests(unittest.TestCase):
+    """RSI-024: the publication summary of a round is built from its recorded
+    files only when criterion 3 of benchmarks/PLAN.md is met."""
+
+    SCRIPT = BENCH / "scripts" / "round_summary.py"
+
+    def write_repeat(self, root, profile, workload, engine, repeat, *, states=None,
+                     passed=True, metrics=None, expected_by_design=False):
+        d = root / profile / "raw" / "measured" / workload / engine / f"repeat-{repeat:02d}"
+        d.mkdir(parents=True, exist_ok=True)
+        summary = {
+            "run_states": states or {"succeeded": 4},
+            "correctness": {"pass": passed, "bad_hash": 0, "successful_attempts_without_effect": 0,
+                            "duplicate_effects": 0, "runs_not_finished": 0,
+                            "runs_missing_in_engine": 0, "failed_attempts": 0,
+                            "tasks_not_started": 0,
+                            "failures_expected_by_design": expected_by_design},
+        }
+        if metrics is not None:
+            summary["metrics_ms"] = metrics
+        (d / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+        return d
+
+    def write_manifest(self, root, profile):
+        raw = {"profile": profile, "collected_utc": "2026-12-21T10:02:52Z",
+               "host": {"os": "Ubuntu 24.04 LTS", "kernel": "6.6.87", "cpu_model": "Test CPU",
+                        "cpus_online": 16, "mem_total": "24608956 kB"},
+               "tools": {"docker": "29.1.3",
+                         "kubectl": "Client Version: v1.34.1\nKustomize: v5.7.1"},
+               "repo": {"commit": "63319a5e8f6afe582ee2f946800325c137569e2d", "dirty": False,
+                        "cargo_lock_sha256": "c7675978  /x/Cargo.lock",
+                        "workloads_sha256": "5119c69e  /x/workloads.json"},
+               "images": {"rustflow": "sha256:3a6d", "airflow": "sha256:aba1"},
+               "airflow_chart_version": "1.22.0"}
+        d = root / profile / "raw" / "measured"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"manifest-{profile}.json").write_text(json.dumps(raw), encoding="utf-8")
+
+    def series(self, i):
+        """Repeat i's metrics: three repeats make an even 100/110/120 ladder."""
+        return {"first_user_ms": {"n": 10, "p50": 100.0 + 10 * i, "p95": 200.0 + 10 * i,
+                                  "p99": 300.0 + 10 * i, "min": 1.0, "max": 400.0},
+                "dispatch_ms": {"n": 0, "p50": None, "p95": None, "p99": None,
+                                "min": None, "max": None}}
+
+    def met_round(self, root):
+        """A complete round (both profiles, six setups, w3) that passes criterion 3."""
+        for profile, engines in criterion3_gate.PLAN_SETUPS.items():
+            for e in engines:
+                self.write_repeat(root, profile, "w3_retry_timeout", e, 0, states={"failed": 1},
+                                  expected_by_design=True)
+                for rep in range(3):
+                    metrics = (self.series(rep) if (profile, e) == ("single-host", "rustflow")
+                               else None)
+                    self.write_repeat(root, profile, "w1_sequential", e, rep, metrics=metrics)
+
+    def run_main(self, *args):
+        return subprocess.run([sys.executable, str(self.SCRIPT), *args],
+                              capture_output=True, text=True, timeout=60)
+
+    def cell(self, result, profile, workload, engine):
+        return next(c for c in result["cells"]
+                    if (c["profile"], c["workload"], c["engine"]) == (profile, workload, engine))
+
+    def test_a_met_round_summarises_versions_correctness_and_across_repeat_stats(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_manifest(root, "single-host")
+            self.write_manifest(root, "kind")
+            result = round_summary.build(root)
+            self.assertTrue(result["publishable"])
+            self.assertEqual(result["scope"]["repeats"], 24)
+            self.assertEqual(result["scope"]["cells"], 12)
+            self.assertEqual(result["scope"]["profiles"], ["kind", "single-host"])
+            self.assertTrue(result["scope"]["coverage"]["complete"])
+            cell = self.cell(result, "single-host", "w1_sequential", "rustflow")
+            self.assertEqual((cell["repeats"], cell["passed"]), (3, 3))
+            self.assertEqual(cell["raw"], [f"single-host/raw/measured/w1_sequential/rustflow/"
+                                           f"repeat-{i:02d}" for i in range(3)])
+            first = cell["metrics"]["first_user_ms"]
+            self.assertEqual((first["repeats"], first["n"]), (3, 30))
+            self.assertEqual(first["p50"], {"median": 110.0, "iqr": 10.0, "q1": 105.0,
+                                            "q3": 115.0, "min": 100.0, "max": 120.0})
+            self.assertEqual(first["p95"]["median"], 210.0)
+            self.assertEqual(first["p99"]["median"], 310.0)
+            dispatch = cell["metrics"]["dispatch_ms"]
+            self.assertEqual((dispatch["repeats"], dispatch["n"], dispatch["p50"]), (0, 0, None))
+            text = round_summary.render(result)
+            self.assertNotIn("None", text)
+            self.assertEqual(text.splitlines()[0],
+                             "# RustFlow benchmark round round — publication summary")
+            self.assertIn("Criterion 3 of benchmarks/PLAN.md: MET", text)
+            self.assertIn("coverage complete — every profile and setup of PLAN.md", text)
+            self.assertIn("- host: Ubuntu 24.04 LTS, kernel 6.6.87, Test CPU (16 CPUs)", text)
+            self.assertIn("- tools: docker 29.1.3, kubectl Client Version: v1.34.1 Kustomize: v5.7.1",
+                          text)
+            self.assertIn("- images: airflow sha256:aba1, rustflow sha256:3a6d", text)
+            self.assertIn("### single-host / w1_sequential / rustflow — 3/3 repeats pass", text)
+            self.assertIn("- first_user_ms (repeats 3, pooled n 30): p50 110.00 [10.00], "
+                          "p95 210.00 [10.00], p99 310.00 [10.00]", text)
+            self.assertIn("- dispatch_ms: unmeasured", text)
+            self.assertIn("repeats passing the correctness gate: 24/24", text)
+            self.assertIn("failed repeats: 0", text)
+            self.assertIn("lost or duplicated runs: 0", text)
+            self.assertIn("w3_retry_timeout outcomes, single-host:", text)
+            self.assertIn("unmeasured metrics: single-host/w1_sequential/rustflow: dispatch_ms", text)
+
+    def test_the_committed_round_is_refused_and_nothing_is_written(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "summary.md"
+            committed = BENCH / "results" / "2026-12-21" / "63319a5"
+            res = self.run_main(str(committed), "--out", str(out))
+            self.assertEqual(res.returncode, 2)
+            self.assertEqual(res.stdout, "")
+            self.assertIn("criterion 3 is NOT MET", res.stderr)
+            self.assertIn("repeat(s) failed the correctness gate", res.stderr)
+            self.assertFalse(out.exists())
+            checked = self.run_main(str(committed), "--check", "--out", str(out))
+            self.assertEqual(checked.returncode, 1)
+            self.assertFalse(out.exists())
+            result = round_summary.build(committed)
+            self.assertFalse(result["publishable"])
+            self.assertEqual(result["blockers"], ["3 repeat(s) failed the correctness gate"])
+
+    def test_check_exits_zero_on_a_met_round(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            res = self.run_main(str(root), "--check")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(res.stdout.startswith(
+                "# RustFlow benchmark round r — publication summary"))
+
+    def test_json_and_out_write_only_for_a_publishable_round(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            root = td / "r"
+            self.met_round(root)
+            out = td / "summary.json"
+            res = self.run_main(str(root), "--json", "--out", str(out))
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), f"wrote {out}")
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertTrue(data["publishable"])
+            self.assertEqual(data["scope"]["repeats"], 24)
+            self.assertEqual(self.cell(data, "single-host", "w1_sequential", "rustflow")
+                             ["metrics"]["first_user_ms"]["p50"]["median"], 110.0)
+
+    def test_caveats_are_carried_into_the_summary(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            res = self.run_main(str(root), "--caveat", "shared WSL2 host",
+                                "--caveat", "reduced scope, below protocol repeats")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("## Caveats\n- shared WSL2 host\n"
+                          "- reduced scope, below protocol repeats", res.stdout)
+            self.assertEqual(round_summary.build(root, caveats=["x"])["caveats"], ["x"])
+
+    def test_a_missing_manifest_is_reported_not_invented(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertEqual(result["versions"], {"kind": None, "single-host": None})
+            text = round_summary.render(result)
+            self.assertEqual(text.count("- manifest: not recorded"), 2)
+
+    def test_a_repeat_without_metrics_ms_renders_none_recorded(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            result = round_summary.build(root)
+            cell = self.cell(result, "single-host", "w1_sequential", "airflow-local")
+            self.assertEqual(cell["metrics"], {})
+            text = round_summary.render(result)
+            self.assertIn("### single-host / w1_sequential / airflow-local — 3/3 repeats pass\n"
+                          "- raw: single-host/raw/measured/w1_sequential/airflow-local/repeat-00",
+                          text)
+            self.assertIn("airflow-local/repeat-02\n- metrics: none recorded", text)
+
+    def test_a_repeat_that_measured_nothing_adds_no_n_and_stays_null(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            empty = {"first_user_ms": {"n": 0, "p50": None, "p95": None, "p99": None,
+                                       "min": None, "max": None}}
+            self.write_repeat(root, "single-host", "w1_sequential", "rustflow", 2,
+                              metrics=empty)
+            result = round_summary.build(root)
+            first = self.cell(result, "single-host", "w1_sequential", "rustflow")["metrics"]["first_user_ms"]
+            self.assertEqual((first["repeats"], first["n"]), (2, 20))
+            self.assertEqual(first["p50"]["median"], 105.0)
+            self.assertEqual(first["p50"]["iqr"], 5.0)
+
+    def test_a_missing_round_directory_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            res = self.run_main(str(Path(td) / "missing"))
+            self.assertEqual(res.returncode, 2)
+            self.assertIn("not a directory", res.stderr)
 
 
 if __name__ == "__main__":
