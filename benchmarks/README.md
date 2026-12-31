@@ -114,6 +114,13 @@ repeat with the same workload, engine and repeat number, and refused by name whe
 such repeat or more than one. The base round is never modified; the round's `README.md` still has to
 record what the re-run replaced.
 
+A re-run repeat is folded in only when it records the cell it replaces (RSI-018): the overlay
+compares the re-run repeat's `window.json` with the round repeat's — workload, kind, `minutes`,
+`rate_per_minute`, pipeline set and repeat number — and refuses by name, with nothing written, a
+re-run that records a different window (e.g. `minutes` 30.0 where the round recorded 2.0), a
+different pipeline set or cell kind, a repeat under another repeat number, or no `window.json`
+on either side.
+
 The re-run command itself is read from the round it replaces (RSI-017):
 `benchmarks/scripts/rerun_plan.py <round> <selector> [<selector> ...]` takes round repeat
 directories or a cell prefix (`kind/raw/measured/w5_cron_fleet/airflow-k8s`) and prints one
