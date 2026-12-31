@@ -26,6 +26,7 @@ import bench_spec  # noqa: E402
 import collect  # noqa: E402
 import criterion3_gate  # noqa: E402
 import driver  # noqa: E402
+import fetch_airflow_chart  # noqa: E402
 import idle_start  # noqa: E402
 import round_overlay  # noqa: E402
 import rerun_plan  # noqa: E402
@@ -1612,6 +1613,152 @@ class RerunPlanTests(unittest.TestCase):
             with self.assertRaises(rerun_plan.PlanError) as cm:
                 rerun_plan.plan(td, ["kind/raw/measured/w1_sequential/airflow-k8s"])
             self.assertIn("no recorded window.json", str(cm.exception))
+
+
+class FetchAirflowChartTests(unittest.TestCase):
+    """RSI-020: the pinned Airflow chart a kind round needs is pre-fetched and
+    digest-verified in one command, so the benchmark host never fetches it."""
+
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.td = Path(td.name)
+        self.src = self.td / "src" / "airflow-1.22.0.tgz"
+        self.src.parent.mkdir()
+        self.src.write_bytes(b"fake helm chart tarball\n")
+        self.digest = fetch_airflow_chart.sha256_file(self.src)
+        self.out = self.td / "charts"
+
+    def index_text(self, url=None, digest=None, version="1.22.0"):
+        url = url or self.src.as_uri()
+        digest = digest if digest is not None else self.digest
+        return "\n".join([
+            "apiVersion: v1",
+            "entries:",
+            "  airflow:",
+            "  - annotations:",
+            "      artifacthub.io/changes: |",
+            "        - description: a dash line inside the annotations block",
+            "          is not a chart entry",
+            "    apiVersion: v2",
+            "    appVersion: 3.2.2",
+            "    digest: sha256:" + digest,
+            "    name: airflow",
+            "    urls:",
+            "    - " + url,
+            f"    version: {version}",
+            "  - apiVersion: v2",
+            "    digest: " + "0" * 64,
+            "    name: airflow",
+            "    urls:",
+            "    - file:///no/such/airflow-1.21.0.tgz",
+            "    version: 1.21.0",
+            "  other:",
+            "  - apiVersion: v2",
+            "    digest: " + "1" * 64,
+            "    name: other",
+            "    urls:",
+            "    - https://example.invalid/other-1.0.0.tgz",
+            "    version: 1.0.0",
+            "generated: 2026-12-31T00:00:00Z",
+            "",
+        ])
+
+    def write_index(self, text=None):
+        path = self.td / "index.yaml"
+        path.write_text(text if text is not None else self.index_text(), encoding="utf-8")
+        return path
+
+    def run_main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = fetch_airflow_chart.main([str(a) for a in args])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_the_pinned_version_is_read_from_run_suite(self):
+        self.assertEqual(
+            fetch_airflow_chart.pinned_version(BENCH / "scripts" / "run_suite.sh"), "1.22.0")
+
+    def test_the_entry_is_picked_out_of_a_helm_index_with_other_charts_and_annotations(self):
+        found = fetch_airflow_chart.entries(self.index_text())
+        self.assertEqual([e["version"] for e in found], ["1.22.0", "1.21.0"])
+        chart = fetch_airflow_chart.pick(found, "1.22.0")
+        self.assertEqual(chart["digest"], self.digest)  # the sha256: prefix is stripped
+        self.assertEqual(chart["urls"], [self.src.as_uri()])
+
+    def test_an_unknown_version_is_refused_naming_the_newest_versions(self):
+        with self.assertRaises(fetch_airflow_chart.ChartError) as cm:
+            fetch_airflow_chart.pick(fetch_airflow_chart.entries(self.index_text()), "9.9.9")
+        self.assertIn("airflow 9.9.9 is not in the index", str(cm.exception))
+        self.assertIn("newest versions held: 1.22.0, 1.21.0", str(cm.exception))
+
+    def test_the_download_is_verified_and_prints_the_env_line(self):
+        idx = self.write_index()
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out)
+        self.assertEqual(rc, 0, err)
+        dest = self.out / "airflow-1.22.0.tgz"
+        self.assertEqual(dest.read_bytes(), self.src.read_bytes())
+        self.assertIn("chart: airflow 1.22.0 (downloaded)", out)
+        self.assertIn(f"sha256: verified ({self.digest})", out)
+        self.assertIn(f"AIRFLOW_CHART_TGZ={dest.as_posix()}", out)
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["airflow-1.22.0.tgz"])
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out, "--json")
+        self.assertEqual(rc, 0, err)
+        result = json.loads(out)
+        self.assertEqual((result["version"], result["status"], result["digest"]),
+                         ("1.22.0", "present", self.digest))
+
+    def test_a_download_whose_sha256_differs_from_the_digest_is_refused_and_leaves_nothing(self):
+        idx = self.write_index(self.index_text(digest="2" * 64))
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out)
+        self.assertEqual(rc, 2)
+        self.assertIn("does not match the index digest", err)
+        self.assertEqual(list(self.out.iterdir()), [])  # neither the tarball nor a .part file
+
+    def test_an_already_verified_tarball_is_reused_without_downloading(self):
+        self.out.mkdir()
+        (self.out / "airflow-1.22.0.tgz").write_bytes(self.src.read_bytes())
+        idx = self.write_index(self.index_text(url="file:///no/such/airflow-1.22.0.tgz"))
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("(present)", out)
+        self.assertIn(f"AIRFLOW_CHART_TGZ={(self.out / 'airflow-1.22.0.tgz').as_posix()}", out)
+
+    def test_an_existing_file_that_does_not_match_the_digest_is_refused_naming_both(self):
+        self.out.mkdir()
+        tampered = self.out / "airflow-1.22.0.tgz"
+        tampered.write_bytes(b"not the chart\n")
+        rc, out, err = self.run_main("--index-file", self.write_index(), "--out-dir", self.out)
+        self.assertEqual(rc, 2)
+        self.assertIn("existing file does not match the index digest", err)
+        self.assertIn(fetch_airflow_chart.sha256_file(tampered), err)
+        self.assertIn(self.digest, err)
+        self.assertEqual(tampered.read_bytes(), b"not the chart\n")
+
+    def test_check_writes_nothing_and_exits_one_until_the_tarball_is_verified(self):
+        idx = self.write_index()
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out, "--check")
+        self.assertEqual(rc, 1)
+        self.assertIn("not present:", out)
+        self.assertFalse(self.out.exists())
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out)
+        self.assertEqual(rc, 0, err)
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out, "--check")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("(present)", out)
+
+    def test_a_missing_index_and_an_index_without_the_chart_are_refused(self):
+        rc, out, err = self.run_main("--index-file", self.td / "nope.yaml", "--out-dir", self.out)
+        self.assertEqual(rc, 2)
+        self.assertIn("index file not found", err)
+        idx = self.write_index("apiVersion: v1\nentries:\n  other:\n  - version: 1.0.0\n")
+        rc, out, err = self.run_main("--index-file", idx, "--out-dir", self.out)
+        self.assertEqual(rc, 2)
+        self.assertIn("airflow 1.22.0 is not in the index", err)
+        rc, out, err = self.run_main("--index-file", self.write_index(), "--out-dir", self.out,
+                                     "--version", "1.21.0")
+        self.assertEqual(rc, 2)
+        self.assertIn("cannot download file:///no/such/airflow-1.21.0.tgz", err)
 
 
 if __name__ == "__main__":

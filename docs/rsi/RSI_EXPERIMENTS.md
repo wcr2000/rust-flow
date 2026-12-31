@@ -566,3 +566,76 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   start: `rerun_plan.py` -> run on the node with a fresh `--results` dir -> copy the dir back ->
   `round_overlay.py <round> <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
 | E-019 | RSI-019 | V01 — `benchmarks/scripts/round_overlay.py` records the overlay in the copy: a generated `## Re-run overlay` section appended to the copy's `README.md` (created when the round has none) naming the base round, the re-run directory, each replaced repeat with its source, `overlay.json` and the criterion 3 verdict at overlay time, and the same `criterion_3` verdict in `overlay.json` | the overlaid copy of the committed 2026-12-21 round carries the record (original 236 README lines byte-identical above it, base untouched, `criterion 3 at overlay time: NOT MET — 3 repeat(s) failed the correctness gate`), `overlay.json` records `criterion_3`, a round with no README gets one, CRLF line endings are preserved, and the 7 new `RoundOverlayTests` fail against the pre-change script; frozen metrics unchanged (no `.rs` file touched) | probe on the committed 2026-12-21 round: the copy's `README.md` is byte-identical to the base (`cmp` exit 0) and `overlay.json` keys `['base', 'overlay', 'replaced', 'sources']` with no verdict; the 7 new tests error/fail against the pre-change script (`Ran 85 tests ... FAILED (failures=2, errors=5, skipped=3)`); `benchmarks/tests` 165 tests (3 skipped) | `readme_record()` / `write_readme_record()` + `overlay()` recording the verdict: the copy's README gains the `## Re-run overlay` record (3 replaced repeats with sources, `**NOT MET** — 3 repeat(s) failed the correctness gate`), `overlay.json` gains `criterion_3` = `{'met': False, 'reasons': ['3 repeat(s) failed the correctness gate']}`, base README untouched; `benchmarks/tests` 172 tests (3 skipped, +7), `RoundOverlayTests` 21 | accepted | `python3 -m unittest discover -s benchmarks/tests` -> `Ran 172 tests in 8.135s OK (skipped=3)`; `-k RoundOverlayTests` -> `Ran 21 tests ... OK`; `cargo fmt --all -- --check` exit 0 locally; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`); PR CI on the head commit recorded in `RSI_CHANGELOG.md` |
+
+## RSI-020 re-rank (2026-12-31, before any code)
+- Re-ranked before coding — the seeded backlog is drained (B02..B20 done, B01 blocked on the
+  dedicated-host round), parity is empty (31 specs `implemented`, 1 `part implemented`, 0 unticked
+  boxes) and B12 is blocked on the `RFBench` node, so the ladder stays on the validation track.
+  Walking the B12 command the round hands to the operator (`rerun_plan.py` -> run on the node): the
+  three kind repeats need the Airflow Helm chart the round pins in `benchmarks/scripts/run_suite.sh`
+  (`AIRFLOW_CHART_VERSION`, default `1.22.0`), and the node's own fetch of that chart from
+  archive.apache.org resets or times out in under 5 minutes, before any measurement — so the chart
+  has to be pre-fetched on the workstation, copied to the node and passed as `AIRFLOW_CHART_TGZ=`.
+  That pre-flight is a hand procedure today: find the `urls:` entry of `airflow` 1.22.0 inside the
+  157,063-byte `https://airflow.apache.org/index.yaml`, download the tarball, compute its sha256,
+  compare it with the entry's `digest`, then copy it to the node. New row **B21** is that gap and
+  ships as RSI-020: `benchmarks/scripts/fetch_airflow_chart.py` reads the pinned version from
+  `run_suite.sh`, resolves its `urls`/`digest` in the Helm repo index, downloads and verifies the
+  tarball and prints the `AIRFLOW_CHART_TGZ=` line. Re-rank again at the start of RSI-021.
+- Hypothesis (E-020): after the change `python3 benchmarks/scripts/fetch_airflow_chart.py --out-dir
+  <dir>` takes the chart version from `run_suite.sh`'s `AIRFLOW_CHART_VERSION` (1.22.0), reads the
+  `urls` entry and `digest` of that version out of the Helm repo index (fetched, or `--index-file`),
+  downloads the tarball, verifies its sha256 equals the recorded digest and prints
+  `AIRFLOW_CHART_TGZ=<path>`; a version the index does not hold, a tarball whose sha256 differs
+  from the digest (leaving nothing on disk) and an unreadable index are refused by name; an
+  already-verified tarball is reused without a download and an existing file that does not match
+  the digest is refused with both digests named; `--check` exits 1 when the verified tarball is not
+  in place and 0 when it is; the new `FetchAirflowChartTests` fail against the pre-change tree.
+  Expected metric: manual steps for the kind round's chart pre-flight 4 -> 1 command;
+  `benchmarks/tests` 172 -> 183 tests; frozen metrics unchanged (no `.rs` file touched).
+
+## RSI-020 — 2026-12-31 — V01 the kind round's pinned Airflow chart is pre-fetched and digest-verified (bench tooling + docs)
+- Problem: the B12 command the round hands to the operator (`rerun_plan.py` -> run on the node) needs
+  the Airflow Helm chart `run_suite.sh` pins (`AIRFLOW_CHART_VERSION`, default `1.22.0`), and the
+  benchmark host's own fetch of that chart from archive.apache.org resets or times out in under 5
+  minutes before any measurement, so the chart has to be pre-fetched on the workstation and copied to
+  the node. That pre-flight was a hand procedure — find the `urls` entry of `airflow` 1.22.0 in the
+  157,063-byte `https://airflow.apache.org/index.yaml`, download it, compute its sha256, compare it
+  with the entry's `digest`, copy it to the node — and no script did it. Seeded backlog drained,
+  parity empty, B12 blocked on the `RFBench` node -> validation track (ladder step 3).
+- Change: `benchmarks/scripts/fetch_airflow_chart.py` — `pinned_version()` (reads the
+  `AIRFLOW_CHART_VERSION` default out of `run_suite.sh`), `read_index()` (`--index-file` or the index
+  URL), `entries()` (stdlib read of the Helm repo index's `version`/`digest`/`urls` for chart
+  `airflow`, skipping deeper annotation blocks and other charts), `pick()` (exact version, else
+  refused naming the newest 8 the index holds), `download()` (writes a temp file, keeps it only when
+  its sha256 equals the index digest, otherwise refused with nothing left behind), `chart_file()`,
+  `resolve()`, `main()` (`--out-dir`, `--version`, `--index-file`, `--index-url`, `--run-suite`,
+  `--check`, `--json`); `benchmarks/tests/test_bench.py` `FetchAirflowChartTests` +9 tests;
+  `benchmarks/README.md` script line + kind pre-fetch paragraph. No `.rs` file touched.
+- Baseline metric: no helper in the tree (`benchmarks/scripts/` has no chart fetcher), the pre-flight
+  is 4 hand steps, `benchmarks/tests` 172 tests.
+- Candidate metric: one command — on this host against the live index: `fetch_airflow_chart.py
+  --out-dir <dir>` printed `chart: airflow 1.22.0 (downloaded)`, url
+  `https://archive.apache.org/dist/airflow/helm-chart/1.22.0/airflow-1.22.0.tgz`, `sha256: verified
+  (1f7d1dfe3d58e2c54899950aba907a43625a18c8b6fb3c54760c21592129a5b6)` and the `AIRFLOW_CHART_TGZ=<path>`
+  line (tarball 291,304 bytes); a second run read `(present)`, rc 0, without downloading; `--check`
+  rc 0 with the verified tarball; `--version 9.9.9` refused rc 2 (`newest versions held: …`);
+  `benchmarks/tests` 181 tests (3 skipped, +9), `FetchAirflowChartTests` 9; frozen metrics unchanged
+  (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 181 tests in 7.895s OK
+  (skipped=3)`; `-k FetchAirflowChartTests` -> `Ran 9 tests in 0.071s OK`; `cargo fmt --all --
+  --check` exit 0 locally (no `.rs` change); PR CI is the authority on merge.
+- Decision: accepted (the pinned chart is resolved from the repo's own pin and the Helm index,
+  digest-verified, and one command prints the host variable; tests cover the download, the digest
+  mismatch, the reuse, the tampered existing file, `--check` and the refusals; no product code, no
+  release).
+- Lesson: an infrastructure step the next round cannot run without (the host cannot fetch the chart)
+  belongs in the repo as a checked command — resolve the version from the pin `run_suite.sh` already
+  carries, take the digest from the index, verify before the file is used, and leave nothing on disk
+  when a claim fails. Evidence: RSI-020, `FetchAirflowChartTests`.
+- Next: RSI-021 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
+  start: `fetch_airflow_chart.py --out-dir <dir>` (copy the chart to the node, `AIRFLOW_CHART_TGZ=`),
+  `rerun_plan.py` -> run on the node with a fresh `--results` dir -> copy the dir back ->
+  `round_overlay.py <round> <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
+| E-020 | RSI-020 | V01 — `benchmarks/scripts/fetch_airflow_chart.py` resolves the Airflow Helm chart version `run_suite.sh` pins in the Helm repo index, downloads the tarball, verifies its sha256 against the index `digest` and prints the `AIRFLOW_CHART_TGZ=<path>` line (`--check` writes nothing and exits 1 until the verified tarball is in `<out-dir>`) | live probe from this host: index 157,063 bytes (HTTP 200), tarball 291,304 bytes, sha256 `1f7d1dfe3d58e2c54899950aba907a43625a18c8b6fb3c54760c21592129a5b6` equals the index digest, second run `(present)` rc 0, `--check` rc 0, `--version 9.9.9` refused rc 2; the new `FetchAirflowChartTests` error against the pre-change tree (`ModuleNotFoundError: No module named 'fetch_airflow_chart'`), `benchmarks/tests` 172 tests before | before: no helper in `benchmarks/scripts/`, pre-flight 4 hand steps; after: one command prints `AIRFLOW_CHART_TGZ=<path>` (`--check` rc 0 present / rc 1 absent), a digest mismatch is refused rc 2 with nothing on disk, an existing tampered tarball is refused naming both digests, an unreadable index or a version the index lacks is refused by name; `benchmarks/tests` 181 tests (3 skipped, +9), `FetchAirflowChartTests` 9 | accepted | `python3 -m unittest discover -s benchmarks/tests` -> `Ran 181 tests in 7.895s OK (skipped=3)`; `-k FetchAirflowChartTests` -> `Ran 9 tests in 0.071s OK`; no `.rs` change (`cargo fmt --all -- --check` exit 0); frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`); PR CI on the head commit recorded in `RSI_CHANGELOG.md` |

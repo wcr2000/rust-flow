@@ -378,3 +378,32 @@ experiments keep their numbers.
   `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
   start: `rerun_plan.py` -> run on the node with a fresh `--results` dir -> copy the dir back ->
   `round_overlay.py <round> <rerun-dir> <out-dir> --check`. B01 stays blocked behind criterion 3.
+
+## RSI-020 — 2026-12-31 — V01 the kind round's pinned Airflow chart is pre-fetched and digest-verified (bench tooling + docs)
+- Problem: the B12 command needs the Airflow Helm chart `run_suite.sh` pins (`AIRFLOW_CHART_VERSION`,
+  default 1.22.0) and the benchmark host's fetch of it from archive.apache.org resets/times out in
+  under 5 minutes; the chart was pre-fetched by hand (find the `urls` entry in the 157,063-byte
+  `index.yaml`, download, sha256 vs `digest`, copy to the node).
+- Change: `benchmarks/scripts/fetch_airflow_chart.py` — `pinned_version()`, `read_index()`,
+  `entries()`, `pick()`, `download()`, `chart_file()`, `resolve()`, `main()` (`--out-dir`,
+  `--version`, `--index-file`, `--index-url`, `--run-suite`, `--check`, `--json`);
+  `FetchAirflowChartTests` +9 tests; `benchmarks/README.md` script line + kind pre-fetch paragraph.
+- Baseline metric: no helper in the tree, pre-flight 4 hand steps, `benchmarks/tests` 172 tests.
+- Candidate metric: one command prints `chart: airflow 1.22.0 (downloaded)`, `sha256: verified
+  (1f7d1dfe…)` and `AIRFLOW_CHART_TGZ=<path>` (live index 157,063 bytes, tarball 291,304 bytes);
+  second run `(present)` rc 0, `--check` rc 0 present / rc 1 absent, `--version 9.9.9` rc 2;
+  `benchmarks/tests` 181 tests (3 skipped, +9), `FetchAirflowChartTests` 9; frozen metrics unchanged
+  (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`).
+- Gates: `python3 -m unittest discover -s benchmarks/tests` -> `Ran 181 tests in 7.895s OK
+  (skipped=3)`; `-k FetchAirflowChartTests` -> `Ran 9 tests in 0.071s OK`; `cargo fmt --all --
+  --check` exit 0 locally; PR #63 CI on `29eec94` (fmt, clippy, test; test on PostgreSQL;
+  cargo-deny; tooling unit tests; Airflow 3.1.7 imports the benchmark DAGs; single-host smoke):
+  all six `success`.
+- Decision: accepted (the chart pre-flight of the kind round is one checked command, version read
+  from the repo's own pin and digest verified before use; no product code, no release).
+- Lesson: an infrastructure step the next round cannot run without belongs in the repo as a checked
+  command — pin-derived version, index digest, verify before use, leave nothing on disk on refusal.
+- Next: RSI-021 — re-rank first; the only remaining validation slice is the three `w5_cron_fleet`
+  `airflow-k8s` kind repeats on the `RFBench` node (B12), a main-session job this loop must not
+  start: `fetch_airflow_chart.py` -> `rerun_plan.py` -> run on the node -> copy back ->
+  `round_overlay.py --check`. B01 stays blocked behind criterion 3.
