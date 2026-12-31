@@ -497,3 +497,25 @@ measurement. Columns: metric is the one from `RSI_BENCHMARKS.md`; result is
   node with a fresh `--results` dir, copy the directory back, then `round_overlay.py` + `--check`.
   B01 stays blocked behind criterion 3.
 | E-018 | RSI-018 | V01 — `benchmarks/scripts/round_overlay.py` compares the `window.json` record of each re-run repeat with the round repeat it replaces (workload, kind, minutes, rate_per_minute, pipelines, repeat) and refuses, before anything is written, a re-run that does not reproduce the cell it replaces or records no `window.json` | the B12 flow's own faithful re-run (the three 2026-12-21 kind `w5_cron_fleet`/`airflow-k8s` repeats copied unchanged into a `run_suite.sh` layout directory) still overlays in one command (3 repeats replaced, `sources` recorded, copy reads NOT MET with the same 3 failures), while a re-run repeat recording `minutes` 30.0 and 5 pipelines — the handoff command's driver default the round does not record — is refused by name with nothing written; frozen metrics unchanged (no `.rs` file touched) | probe on the committed 2026-12-21 round: a re-run directory whose `repeat-00/window.json` records `minutes: 30.0` and 5 pipelines is accepted — `replaced: …/repeat-00, …/repeat-01, …/repeat-02`, `overlay.json` written, rc 1 only because the other two repeats still fail; `benchmarks/tests` 159 tests (3 skipped) | `check_record()` refuses a repeat whose recorded `window.json` differs from the round's or is missing, before `copytree`: the mutated probe reads `refused: re-run repeat does not reproduce the round repeat it replaces: w5_cron_fleet/airflow-k8s/repeat-00 -> kind/raw/measured/w5_cron_fleet/airflow-k8s/repeat-00: minutes 2.0 -> 30.0; pipelines …`, rc 2, no output directory; the unchanged copies of the three 2026-12-21 kind w5 repeats overlay in one command (3 replaced, copy NOT MET with the same 3 failures); `benchmarks/tests` 165 tests (3 skipped, +6) | accepted | the 6 new `RoundOverlayTests` fail against the pre-change `round_overlay.py` (`Ran 14 tests ... FAILED (failures=6)`); `python3 -m unittest discover -s benchmarks/tests` -> `Ran 165 tests in 6.445s OK (skipped=3)`; `cargo fmt --all -- --check` exit 0 locally; frozen metrics unchanged (`rust_loc 60806`, `test_fns 835`, `adrs 40`, `benchmark_result_sets 5`); PR #61 CI on `41709c3` see the PR checks (all six `success` recorded in `RSI_STATE.md` via `RSI_CHANGELOG.md`) |
+## RSI-019 re-rank (2026-12-31, before any code)
+- Re-ranked before coding — the seeded backlog is drained (B02..B19 done, B01 blocked on the
+  dedicated-host round), parity is empty (31 specs `implemented`, 1 `part implemented`, 0 unticked
+  boxes) and B12 is blocked on the `RFBench` node, so the ladder stays on the validation track.
+  Walking the B12 finish after RSI-018 (`rerun_plan.py` -> run on the node -> copy the directory
+  back -> `round_overlay.py --check`): the overlay copies the round verbatim, so the copy's
+  `README.md` still describes the round as first measured — the copy of 2026-12-21 reads `the three
+  w5_cron_fleet airflow-k8s repeats failed to drain` and `kind 28/31 pass` even when the re-run
+  repeats pass — and the copy records no criterion 3 verdict at overlay time beyond stdout
+  (`overlay.json` holds `base`, `overlay`, `replaced`, `sources` and no verdict; the README itself
+  says the round's `README.md` still has to record what the re-run replaced). New row **B20** is
+  that gap and ships as RSI-019: `round_overlay.py` writes a generated re-run record into the
+  copy's `README.md` and the verdict into `overlay.json`. Re-rank again at the start of RSI-020.
+- Hypothesis (E-019): after the change the overlaid copy of the committed 2026-12-21 round carries
+  a generated `## Re-run overlay` section in its `README.md` naming the base round, the re-run
+  directory, the replaced repeats with their sources, `overlay.json` and the criterion 3 verdict at
+  overlay time, with the original README text above it unchanged and the base round's README
+  untouched; the copy's `overlay.json` records the same `criterion_3` verdict; a round with no
+  `README.md` gets one holding the section; the 6 new `RoundOverlayTests` fail against the
+  pre-change script. Expected metric: records of what the re-run replaced inside the copy 0 files
+  -> 2 (`README.md` + `overlay.json`); `benchmarks/tests` 165 -> 171 tests; frozen metrics
+  unchanged (no `.rs` file touched).
