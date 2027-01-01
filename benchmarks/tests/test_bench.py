@@ -2406,6 +2406,65 @@ class RoundSummaryTests(unittest.TestCase):
             self.assertIn("Overlay: `overlay.json` is present but unreadable",
                           round_summary.render(result))
 
+    def write_window(self, root, profile, workload, engine, *, minutes=2.0, pipelines=None):
+        for d in (root / profile / "raw" / "measured" / workload / engine).glob("repeat-*"):
+            (d / "window.json").write_text(json.dumps({
+                "workload": workload, "kind": "window", "minutes": minutes,
+                "rate_per_minute": None, "pipelines": pipelines or ["w1_seq_d100ms",
+                                                                     "w1_seq_d1s"]}),
+                encoding="utf-8")
+
+    def test_reproduction_section_derives_each_cells_recorded_command(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertEqual(len(result["reproduction"]), 12)
+            self.assertTrue(all(r["command"] is None and "no recorded window.json" in r["error"]
+                                for r in result["reproduction"]))
+            text = round_summary.render(result)
+            self.assertIn("## Reproduction and reviewer\n", text)
+            self.assertIn("- single-host/w1_sequential/rustflow: not derived — no recorded "
+                          "window.json", text)
+            self.write_window(root, "single-host", "w1_sequential", "rustflow")
+            self.write_window(root, "kind", "w1_sequential", "airflow-k8s")
+            result = round_summary.build(root)
+            rustflow = next(r for r in result["reproduction"]
+                            if (r["profile"], r["workload"], r["engine"]) ==
+                            ("single-host", "w1_sequential", "rustflow"))
+            self.assertEqual(rustflow["command"],
+                             "bash benchmarks/scripts/run_suite.sh --no-build --profile "
+                             "single-host --engines rustflow --workload w1_sequential "
+                             "--pipelines w1_seq_d100ms,w1_seq_d1s --repeats 3 --minutes 2 "
+                             "--results <rerun-dir>")
+            airflow = next(r for r in result["reproduction"]
+                           if (r["profile"], r["workload"], r["engine"]) ==
+                           ("kind", "w1_sequential", "airflow-k8s"))
+            self.assertEqual(airflow["chart_version"], "1.22.0")
+            text = round_summary.render(result)
+            self.assertIn("- kind/w1_sequential/airflow-k8s: `bash benchmarks/scripts/"
+                          "run_suite.sh --no-build --profile kind --engines airflow-k8s "
+                          "--workload w1_sequential --pipelines w1_seq_d100ms,w1_seq_d1s "
+                          "--repeats 3 --minutes 2 --results <rerun-dir>` — installs Airflow "
+                          "chart 1.22.0", text)
+            self.assertIn("AIRFLOW_CHART_TGZ= only from rerun_plan.py --chart-tgz", text)
+
+    def test_reviewer_is_not_recorded_until_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertIsNone(result["reviewer"])
+            self.assertIn("- reviewer: not recorded — name the maintainer who reviewed the "
+                          "round before publication (`--reviewer NAME`)",
+                          round_summary.render(result))
+            named = self.run_main(str(root), "--reviewer", "wcr2000 (maintainer)")
+            self.assertEqual(named.returncode, 0, named.stderr)
+            self.assertIn("- reviewer: wcr2000 (maintainer)\n", named.stdout)
+            self.assertNotIn("not recorded — name the maintainer", named.stdout)
+            data = self.run_main(str(root), "--reviewer", "wcr2000 (maintainer)", "--json")
+            self.assertEqual(json.loads(data.stdout)["reviewer"], "wcr2000 (maintainer)")
+
 
 if __name__ == "__main__":
     unittest.main()

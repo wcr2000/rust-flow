@@ -205,6 +205,14 @@ the generated lines reproduce them. A cell whose repeats recorded no sample (the
 `rustflow-k8s` cells) reads `- resources: unmeasured`, never 0, and is named in the caveats;
 the raw-data line also names the repeat logs (`driver.log`, `summary.log`).
 
+The summary closes the protocol template's fifth bullet ("Reproduction commands and reviewer",
+RSI-027): its `## Reproduction and reviewer` section prints, per cell, the `run_suite.sh`
+command `rerun_plan.py` derives from the cell's recorded `window.json`/`summary.json` (a cell the
+record cannot reproduce is named with the reason, never given a guessed command), notes for a
+kind chart cell that `AIRFLOW_CHART_TGZ=` comes only from `rerun_plan.py --chart-tgz <host path>`,
+and prints a reviewer line — `not recorded` until `round_summary.py <round> --reviewer NAME`
+names the maintainer who reviewed the round.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
