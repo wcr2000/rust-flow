@@ -192,6 +192,19 @@ re-run that holds no manifest is recorded as `not recorded` — the round's mani
 presented as the environment of the overlaid repeats — and an unreadable `overlay.json` is
 reported as such, never ignored.
 
+The summary also carries the resource evidence the protocol template asks for (RSI-026):
+`round_summary.py` reads each repeat's `summary.json` `resources` and prints per cell
+`- resources (repeats N): peak MiB ..., core mem MiB p50 ..., total mem MiB p50 ..., CPU-s ...`
+— the across-repeat median [min-max] of the per-repeat whole-deployment peak (`total_peak_mib`),
+the core deployment's memory (`total_mem_mib.p50` less the per-task `task-pods` component the
+kind profile sums per-task pods into), the sampled total memory p50 and the window CPU seconds
+(`total_cpu_seconds`); the 2026-12-21 README table's own definitions (`peak` = median of
+per-repeat whole-deployment peak MiB [min-max], `CPU-s` = median of per-repeat window
+CPU-seconds) read 15.0 [8.2-15.7] and 0.78 for single-host `w1_sequential` / `rustflow` and
+the generated lines reproduce them. A cell whose repeats recorded no sample (the three kind
+`rustflow-k8s` cells) reads `- resources: unmeasured`, never 0, and is named in the caveats;
+the raw-data line also names the repeat logs (`driver.log`, `summary.log`).
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.

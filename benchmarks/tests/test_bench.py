@@ -2238,6 +2238,103 @@ class RoundSummaryTests(unittest.TestCase):
             self.assertEqual(res.returncode, 2)
             self.assertIn("not a directory", res.stderr)
 
+    def write_resources(self, root, profile, workload, engine, repeat, *,
+                        peak=None, cpu=None, total_p50=None, components=None):
+        p = (root / profile / "raw" / "measured" / workload / engine
+             / f"repeat-{repeat:02d}" / "summary.json")
+        summary = json.loads(p.read_text(encoding="utf-8"))
+        summary["resources"] = {
+            "components": components or {},
+            "total_mem_mib": {"n": 10 if total_p50 is not None else 0, "p50": total_p50,
+                              "p95": total_p50, "p99": total_p50, "min": total_p50,
+                              "max": total_p50},
+            "total_peak_mib": peak, "total_cpu_seconds": cpu}
+        p.write_text(json.dumps(summary), encoding="utf-8")
+
+    def test_resources_are_reported_per_cell_across_repeats(self):
+        """RSI-026: the summary carries the memory and CPU the repeats recorded."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            for i in range(3):
+                self.write_resources(root, "single-host", "w1_sequential", "rustflow", i,
+                                     peak=100.0 + 10 * i, cpu=1.0 + i, total_p50=50.0 + 5 * i,
+                                     components={"rustflow": {"mem_mib": {"p50": 50.0 + 5 * i}}})
+            result = round_summary.build(root)
+            res = self.cell(result, "single-host", "w1_sequential", "rustflow")["resources"]
+            self.assertEqual(res["repeats"], 3)
+            self.assertEqual(res["peak_mib"], {"median": 110.0, "min": 100.0, "max": 120.0,
+                                               "repeats": 3})
+            self.assertEqual(res["cpu_seconds"]["median"], 2.0)
+            self.assertEqual(res["total_mem_p50_mib"]["median"], 55.0)
+            self.assertEqual(res["core_mem_p50_mib"]["median"], 55.0)
+            text = round_summary.render(result)
+            self.assertIn("- resources (repeats 3): peak MiB 110.00 [100.00-120.00], "
+                          "core mem MiB p50 55.00 [50.00-60.00], total mem MiB p50 55.00 "
+                          "[50.00-60.00], CPU-s 2.00 [1.00-3.00]", text)
+            # the cells whose repeats recorded no resources read unmeasured, never 0
+            self.assertEqual(self.cell(result, "kind", "w1_sequential", "rustflow-k8s")
+                             ["resources"]["repeats"], 0)
+            self.assertEqual(text.count("- resources: unmeasured"), 11)
+            self.assertIn("unmeasured resources (no repeat recorded a sample): "
+                          "kind/w1_sequential/airflow-k8s", text)
+            self.assertIn("(summary.json, window.json, attempts.csv, effects.jsonl, samples.csv, "
+                          "driver.log, summary.log)", text)
+
+    def test_core_memory_excludes_per_task_pods(self):
+        """RSI-026: core memory is the sampled total less the coarse task-pods component."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            self.write_resources(root, "kind", "w1_sequential", "airflow-k8s", 0,
+                                 peak=4622.0, cpu=1912.85, total_p50=3017.0,
+                                 components={"api-server": {"mem_mib": {"p50": 327.0}},
+                                             "task-pods": {"mem_mib": {"p50": 1626.0}}})
+            result = round_summary.build(root)
+            res = self.cell(result, "kind", "w1_sequential", "airflow-k8s")["resources"]
+            self.assertEqual((res["repeats"], res["core_mem_p50_mib"]["median"],
+                              res["total_mem_p50_mib"]["median"]), (1, 1391.0, 3017.0))
+            text = round_summary.render(result)
+            self.assertIn("- resources (repeats 1): peak MiB 4622.00 [4622.00-4622.00], "
+                          "core mem MiB p50 1391.00 [1391.00-1391.00], total mem MiB p50 "
+                          "3017.00 [3017.00-3017.00], CPU-s 1912.85 [1912.85-1912.85]", text)
+
+    def test_a_repeat_without_resource_samples_stays_unmeasured(self):
+        """The kind rustflow-k8s shape records ``components {}`` and nulls, never zeros."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "r"
+            self.met_round(root)
+            for i in range(3):
+                self.write_resources(root, "kind", "w1_sequential", "rustflow-k8s", i)
+            result = round_summary.build(root)
+            res = self.cell(result, "kind", "w1_sequential", "rustflow-k8s")["resources"]
+            self.assertEqual(res["repeats"], 0)
+            self.assertEqual((res["peak_mib"], res["core_mem_p50_mib"], res["total_mem_p50_mib"],
+                              res["cpu_seconds"]), (None, None, None, None))
+            text = round_summary.render(result)
+            block = text.split("### kind / w1_sequential / rustflow-k8s")[1].split("###")[0]
+            self.assertEqual(block.strip().splitlines()[-1], "- resources: unmeasured")
+
+    def test_committed_round_resources_match_the_recorded_readme_numbers(self):
+        """The aggregate reproduces the committed 2026-12-21 README's peak and CPU-s row."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        d = base / "single-host" / "raw" / "measured" / "w1_sequential" / "rustflow"
+        summaries = [json.loads((d / f"repeat-{i:02d}" / "summary.json").read_text(encoding="utf-8"))
+                     for i in range(5)]
+        res = round_summary.cell_resources(summaries)
+        self.assertEqual(res["repeats"], 5)
+        self.assertEqual(round(res["peak_mib"]["median"], 1), 15.0)
+        self.assertEqual((round(res["peak_mib"]["min"], 1), round(res["peak_mib"]["max"], 1)),
+                         (8.2, 15.7))
+        self.assertEqual(round(res["cpu_seconds"]["median"], 2), 0.78)
+        kind = base / "kind" / "raw" / "measured" / "w4_short_tasks_load" / "airflow-k8s"
+        summaries = [json.loads((kind / f"repeat-{i:02d}" / "summary.json").read_text(encoding="utf-8"))
+                     for i in range(3)]
+        res = round_summary.cell_resources(summaries)
+        self.assertEqual(round(res["peak_mib"]["median"]), 4584)
+        self.assertEqual(round(res["core_mem_p50_mib"]["median"]), 1158)
+        self.assertEqual(round(res["total_mem_p50_mib"]["median"]), 3017)
+
 
     def write_overlay(self, root, replaced, rerun_manifests=None,
                       rerun="/mnt/d/rfbench/results/b12-kind-w5"):
