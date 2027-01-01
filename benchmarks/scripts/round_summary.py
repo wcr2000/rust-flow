@@ -26,6 +26,12 @@ did not measure is ``null`` and prints ``unmeasured``, never 0.  Caveats the
 round README records in prose (host, reduced scope) are passed with
 ``--caveat``.
 
+Each cell also reports the resources its repeats recorded (``summary.json``
+``resources``, RSI-026): the across-repeat median [min-max] of the
+whole-deployment peak MiB, the core deployment's memory (sampled total less
+the per-task ``task-pods`` component), the sampled total memory p50 and the
+window CPU seconds; a cell with no sample reads ``unmeasured``, never 0.
+
 When the round directory is an overlaid copy (``overlay.json`` written by
 ``round_overlay.py``), the summary states the re-run: how many repeats were
 replaced and from which directory, and — per profile — the re-run's own
@@ -51,6 +57,9 @@ import criterion3_gate
 METRICS = ("first_user_ms", "handoff_user_ms", "first_task_ms", "overhead_ms",
            "dispatch_ms", "handoff_ms", "retry_gap_ms", "timeout_ms")
 PERCENTILES = ("p50", "p95", "p99")
+# resources of a cell: the per-repeat fields round_summary reads from summary.json
+TASK_PODS = "task-pods"
+RESOURCE_FIELDS = ("peak_mib", "core_mem_p50_mib", "total_mem_p50_mib", "cpu_seconds")
 
 
 def _quartiles(values: list[float]) -> dict | None:
@@ -84,6 +93,50 @@ def cell_metrics(summaries: list[dict]) -> dict:
     names += sorted(n for n in present if n not in METRICS)
     return {name: metric_record([(s.get("metrics_ms") or {}).get(name) for s in summaries])
             for name in names}
+
+
+def _spread(values: list[float]) -> dict | None:
+    """Median and [min, max] of the per-repeat values; None for an empty list."""
+    if not values:
+        return None
+    return {"median": statistics.median(values), "min": min(values), "max": max(values),
+            "repeats": len(values)}
+
+
+def repeat_resources(summary: dict) -> dict:
+    """One repeat's recorded resources (``summary.json`` ``resources``).
+
+    ``peak_mib`` is the repeat's whole-deployment peak (``total_peak_mib``),
+    ``cpu_seconds`` its window CPU seconds (``total_cpu_seconds``),
+    ``total_mem_p50_mib`` the median of its sampled total memory
+    (``total_mem_mib.p50``) and ``core_mem_p50_mib`` that total less the
+    per-task ``task-pods`` component (the kind profile sums per-task pods into
+    one coarse component), i.e. the core deployment's memory.  A repeat that
+    recorded no sample yields None, never 0.
+    """
+    res = summary.get("resources")
+    if not isinstance(res, dict):
+        res = {}
+    total = res.get("total_mem_mib")
+    total_p50 = total.get("p50") if isinstance(total, dict) else None
+    core = None
+    if total_p50 is not None:
+        components = res.get("components")
+        pods = components.get(TASK_PODS) if isinstance(components, dict) else None
+        pod_mem = (pods.get("mem_mib") or {}) if isinstance(pods, dict) else {}
+        core = float(total_p50) - float(pod_mem.get("p50") or 0.0)
+    return {"peak_mib": res.get("total_peak_mib"), "cpu_seconds": res.get("total_cpu_seconds"),
+            "total_mem_p50_mib": total_p50, "core_mem_p50_mib": core}
+
+
+def cell_resources(summaries: list[dict]) -> dict:
+    """Across-repeat resources of one cell: median [min-max] of each per-repeat record."""
+    recs = [repeat_resources(s) for s in summaries]
+    record = {field: _spread([float(r[field]) for r in recs if r[field] is not None])
+              for field in RESOURCE_FIELDS}
+    record["repeats"] = sum(1 for r in recs
+                            if any(r[field] is not None for field in RESOURCE_FIELDS))
+    return record
 
 
 OVERLAY_MANIFEST = "overlay.json"
@@ -161,6 +214,7 @@ def build(root: Path, caveats: list[str] | None = None) -> dict:
             "passed": sum(1 for r, _ in items if (r["correctness"] or {}).get("pass")),
             "raw": sorted({Path(r["path"]).parent.as_posix() for r, _ in items}),
             "metrics": cell_metrics(summaries),
+            "resources": cell_resources(summaries),
         })
     profiles = sorted({c["profile"] for c in cells})
     unmeasured = []
@@ -168,6 +222,8 @@ def build(root: Path, caveats: list[str] | None = None) -> dict:
         missing = [name for name, rec in c["metrics"].items() if rec["repeats"] == 0]
         if missing:
             unmeasured.append(f"{c['profile']}/{c['workload']}/{c['engine']}: " + ", ".join(missing))
+    unmeasured_resources = [f"{c['profile']}/{c['workload']}/{c['engine']}"
+                            for c in cells if c["resources"]["repeats"] == 0]
     return {
         "round": root.name,
         "publishable": True,
@@ -186,6 +242,7 @@ def build(root: Path, caveats: list[str] | None = None) -> dict:
                         "lost_or_duplicated": gate["lost_or_duplicated"], "w3": gate["w3"]},
         "caveats": list(caveats or []),
         "unmeasured": unmeasured,
+        "unmeasured_resources": unmeasured_resources,
     }
 
 
@@ -247,6 +304,26 @@ def _versions_lines(profile: str, record: dict | None, overlay: dict | None = No
     return lines
 
 
+def _resources_line(cell: dict) -> str:
+    """One cell's recorded memory and CPU: median [min-max] across its repeats."""
+    rec = cell.get("resources") or {}
+    if not rec.get("repeats"):
+        return "- resources: unmeasured"
+    parts = []
+
+    def add(field: str, label: str) -> None:
+        spread = rec.get(field)
+        if spread:
+            parts.append(f"{label} {_fmt(spread['median'])} "
+                         f"[{_fmt(spread['min'])}-{_fmt(spread['max'])}]")
+
+    add("peak_mib", "peak MiB")
+    add("core_mem_p50_mib", "core mem MiB p50")
+    add("total_mem_p50_mib", "total mem MiB p50")
+    add("cpu_seconds", "CPU-s")
+    return f"- resources (repeats {rec['repeats']}): " + ", ".join(parts)
+
+
 def render(result: dict) -> str:
     """The protocol's Publication template as markdown for a publishable round."""
     lines = [f"# RustFlow benchmark round {result['round']} — publication summary", ""]
@@ -273,23 +350,30 @@ def render(result: dict) -> str:
     lines.append("")
     lines.append("## Measured values (ms; median [IQR] across repeats of the per-repeat "
                  "p50/p95/p99, pooled n)")
+    lines.append("Resources per cell: median [min-max] across repeats of the per-repeat "
+                 "whole-deployment peak MiB, core deployment memory MiB p50 (sampled total "
+                 "less the per-task task-pods component), sampled total memory MiB p50 and "
+                 "window CPU-seconds, from each repeat's summary.json resources; unmeasured "
+                 "means no repeat of the cell recorded a sample.")
     for c in result["cells"]:
         lines.append(f"### {c['profile']} / {c['workload']} / {c['engine']} — "
                      f"{c['passed']}/{c['repeats']} repeats pass")
         lines.append("- raw: " + ", ".join(c["raw"]))
         if not c["metrics"]:
             lines.append("- metrics: none recorded")
-            continue
-        for name, rec in c["metrics"].items():
-            if rec["repeats"] == 0:
-                lines.append(f"- {name}: unmeasured")
-                continue
-            parts = []
-            for p in PERCENTILES:
-                q = rec[p]
-                parts.append(f"{p} unmeasured" if q is None
-                             else f"{p} {_fmt(q['median'])} [{_fmt(q['iqr'])}]")
-            lines.append(f"- {name} (repeats {rec['repeats']}, pooled n {rec['n']}): " + ", ".join(parts))
+        else:
+            for name, rec in c["metrics"].items():
+                if rec["repeats"] == 0:
+                    lines.append(f"- {name}: unmeasured")
+                    continue
+                parts = []
+                for p in PERCENTILES:
+                    q = rec[p]
+                    parts.append(f"{p} unmeasured" if q is None
+                                 else f"{p} {_fmt(q['median'])} [{_fmt(q['iqr'])}]")
+                lines.append(f"- {name} (repeats {rec['repeats']}, pooled n {rec['n']}): "
+                             + ", ".join(parts))
+        lines.append(_resources_line(c))
     lines.append("")
     lines.append("## Correctness")
     corr = result["correctness"]
@@ -304,17 +388,21 @@ def render(result: dict) -> str:
         lines.append(f"- {criterion3_gate.W3_WORKLOAD} outcomes, {profile}: {engines} — {w['verdict']}")
     lines.append("")
     lines.append("## Caveats")
-    if not result["caveats"] and not result["unmeasured"]:
+    if not result["caveats"] and not result["unmeasured"] and not result.get("unmeasured_resources"):
         lines.append("- none recorded")
     for caveat in result["caveats"]:
         lines.append(f"- {caveat}")
     for item in result["unmeasured"]:
         lines.append(f"- unmeasured metrics: {item}")
+    if result.get("unmeasured_resources"):
+        lines.append("- unmeasured resources (no repeat recorded a sample): "
+                     + ", ".join(result["unmeasured_resources"]))
     lines.append("")
     lines.append("## Raw data")
     lines.append("- every repeat directory is listed per cell above (summary.json, window.json, "
-                 "attempts.csv, effects.jsonl, samples.csv); the round README and overlay.json, "
-                 "when present, record the round's scope and any re-run overlay")
+                 "attempts.csv, effects.jsonl, samples.csv, driver.log, summary.log); the round "
+                 "README and overlay.json, when present, record the round's scope and any re-run "
+                 "overlay")
     return "\n".join(lines)
 
 
