@@ -38,6 +38,12 @@ replaced and from which directory, and — per profile — the re-run's own
 ``manifest-<profile>.json`` record (RSI-025), because the re-run repeats were
 measured on the host and toolchain the re-run recorded, not on the round's.
 
+The protocol's fifth bullet ("Reproduction commands and reviewer") is rendered
+too (RSI-027): per cell the ``run_suite.sh`` re-run command ``rerun_plan.py``
+derives from the round's recorded window (a cell the record cannot reproduce is
+named with the reason, never given a guessed command) and a reviewer line from
+``--reviewer NAME`` (``not recorded`` until a maintainer is named).
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -52,6 +58,7 @@ import sys
 from pathlib import Path
 
 import criterion3_gate
+import rerun_plan
 
 # Metric order of summarize.py's ``metrics_ms``; any other key is appended sorted.
 METRICS = ("first_user_ms", "handoff_user_ms", "first_task_ms", "overhead_ms",
@@ -192,7 +199,26 @@ def manifest(root: Path, profile: str) -> dict | None:
     return out
 
 
-def build(root: Path, caveats: list[str] | None = None) -> dict:
+def cell_reproduction(root: Path, profile: str, workload: str, engine: str) -> dict:
+    """The recorded ``run_suite.sh`` command that re-runs one cell (RSI-027).
+
+    Derived from the round's ``window.json``/``summary.json`` by
+    ``rerun_plan.plan()``; a cell the record cannot reproduce carries the
+    reason instead of a command, never a guessed one.
+    """
+    selector = f"{profile}/raw/measured/{workload}/{engine}"
+    try:
+        entries = rerun_plan.plan(root, [selector])
+    except rerun_plan.PlanError as exc:
+        return {"profile": profile, "workload": workload, "engine": engine,
+                "command": None, "error": str(exc), "chart_version": None}
+    return {"profile": profile, "workload": workload, "engine": engine,
+            "command": entries[0]["command"], "error": None,
+            "chart_version": entries[0].get("chart_version")}
+
+
+def build(root: Path, caveats: list[str] | None = None,
+          reviewer: str | None = None) -> dict:
     """Build the summary dict; ``publishable`` is False with the gate blockers
     when criterion 3 of benchmarks/PLAN.md is not met."""
     gate = criterion3_gate.evaluate(root)
@@ -224,6 +250,8 @@ def build(root: Path, caveats: list[str] | None = None) -> dict:
             unmeasured.append(f"{c['profile']}/{c['workload']}/{c['engine']}: " + ", ".join(missing))
     unmeasured_resources = [f"{c['profile']}/{c['workload']}/{c['engine']}"
                             for c in cells if c["resources"]["repeats"] == 0]
+    reproduction = [cell_reproduction(root, c["profile"], c["workload"], c["engine"])
+                    for c in cells]
     return {
         "round": root.name,
         "publishable": True,
@@ -241,6 +269,8 @@ def build(root: Path, caveats: list[str] | None = None) -> dict:
         "correctness": {"failures": gate["failures"],
                         "lost_or_duplicated": gate["lost_or_duplicated"], "w3": gate["w3"]},
         "caveats": list(caveats or []),
+        "reviewer": reviewer or None,
+        "reproduction": reproduction,
         "unmeasured": unmeasured,
         "unmeasured_resources": unmeasured_resources,
     }
@@ -398,6 +428,25 @@ def render(result: dict) -> str:
         lines.append("- unmeasured resources (no repeat recorded a sample): "
                      + ", ".join(result["unmeasured_resources"]))
     lines.append("")
+    lines.append("## Reproduction and reviewer")
+    lines.append("- every cell's re-run command below is derived from its recorded window.json/"
+                 "summary.json by rerun_plan.py (`--results <rerun-dir>` writes outside the round); "
+                 "fold a re-run back with round_overlay.py <round> <rerun-dir> <out-dir> --check")
+    for r in result.get("reproduction") or []:
+        name = f"{r['profile']}/{r['workload']}/{r['engine']}"
+        if r["command"]:
+            chart = (f" — installs Airflow chart {r['chart_version']}: the command carries "
+                     "AIRFLOW_CHART_TGZ= only from rerun_plan.py --chart-tgz <host path>"
+                     if r.get("chart_version") else "")
+            lines.append(f"- {name}: `{r['command']}`{chart}")
+        else:
+            lines.append(f"- {name}: not derived — {r['error']}")
+    if result.get("reviewer"):
+        lines.append(f"- reviewer: {result['reviewer']}")
+    else:
+        lines.append("- reviewer: not recorded — name the maintainer who reviewed the round "
+                     "before publication (`--reviewer NAME`)")
+    lines.append("")
     lines.append("## Raw data")
     lines.append("- every repeat directory is listed per cell above (summary.json, window.json, "
                  "attempts.csv, effects.jsonl, samples.csv, driver.log, summary.log); the round "
@@ -414,12 +463,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="exit 1 when criterion 3 is not met")
     ap.add_argument("--caveat", action="append", default=[], metavar="TEXT",
                     help="caveat line to carry into the summary (repeatable)")
+    ap.add_argument("--reviewer", metavar="NAME",
+                    help="maintainer who reviewed the round (a reviewer is named before "
+                         "publication; without it the summary reads `not recorded`)")
     a = ap.parse_args(argv)
     root = Path(a.round)
     if not root.is_dir():
         print(f"not a directory: {root}", file=sys.stderr)
         return 2
-    result = build(root, caveats=a.caveat)
+    result = build(root, caveats=a.caveat, reviewer=a.reviewer)
     if not result["publishable"]:
         print(f"refused: {root} — criterion 3 is NOT MET: " + "; ".join(result["blockers"]),
               file=sys.stderr)
