@@ -232,6 +232,14 @@ correctness verdict. On the 2026-12-21 copy the six lines equal the round README
 10/10 `938.89`, stop `639.86`, start-to-ready `296.58` ms); a round with no B02 file reads
 `not recorded in this round — no <profile>/raw/B02/<engine>/summary.json` (never zeros).
 
+The template's third bullet's unsupported cases are the `na.txt` notes `run_suite.sh` writes where
+the driver refused a cell as not supported (RSI-030): `round_summary.py` reads every non-empty
+`<profile>/raw/measured*/<workload>/<engine>/repeat-NN/na.txt` and prints under `## Correctness`
+`- unsupported cases (N/A): N recorded` with one line per file equal to its recorded note (the
+2026-12-21 round: `kind/w2_fanout_mapped/rustflow-k8s/repeat-00` and
+`kind/w6_notify_branches/rustflow-k8s/repeat-00`; an empty file is not a record), and
+`- unsupported cases (N/A): none recorded` for a round with none.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
