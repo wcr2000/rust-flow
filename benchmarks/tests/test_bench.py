@@ -2827,6 +2827,128 @@ class RoundSummaryTests(unittest.TestCase):
         self.assertFalse(missing["recorded"])
         self.assertIn("- workload: not recorded — ", round_summary._workload_line(missing))
 
+    def test_each_cell_reports_its_recorded_task_runtime_effects(self):
+        """RSI-033: the template's task runtime effects are the counters a cell recorded."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_manifest(root, "single-host")
+            self.write_manifest(root, "kind")
+            result = round_summary.build(root)
+            cell = self.cell(result, "single-host", "w1_sequential", "rustflow")
+            self.assertFalse(cell["effects"]["recorded"])
+            text = round_summary.render(result)
+            self.assertEqual(text.count("not recorded — no repeat recorded attempts, effects, "
+                                        "runs or run states"), 12)
+            self.assertIn("  - single-host/w1_sequential/rustflow: not recorded — ", text)
+            self.assertNotIn("attempts 0,", text)
+
+            def stamp(profile, workload, engine, repeat, states=None, correctness=None,
+                      **counters):
+                d = (root / profile / "raw" / "measured" / workload / engine
+                     / f"repeat-{repeat:02d}" / "summary.json")
+                summary = json.loads(d.read_text(encoding="utf-8"))
+                summary.update(counters)
+                if states is not None:
+                    summary["run_states"] = states
+                summary["correctness"].update(correctness or {})
+                d.write_text(json.dumps(summary), encoding="utf-8")
+
+            for rep in range(3):
+                stamp("single-host", "w1_sequential", "airflow-local", rep, attempts=30,
+                      effects=30, runs_triggered=1, runs_seen=1, states={"success": 1})
+            stamp("single-host", "w1_sequential", "rustflow", 0, attempts=80, effects=80,
+                  runs_triggered=2, runs_seen=2, states={"succeeded": 2})
+            stamp("single-host", "w1_sequential", "rustflow", 1, attempts=80, effects=80,
+                  runs_triggered=2, runs_seen=2, states={"succeeded": 2},
+                  correctness={"failed_attempts": 4, "failures_expected_by_design": True})
+            stamp("kind", "w3_retry_timeout", "rustflow-k8s", 0, attempts=4, effects=2,
+                  runs_triggered=1, runs_seen=1, states={"failed": 1},
+                  correctness={"failed_attempts": 1})
+            result = round_summary.build(root)
+            full = self.cell(result, "single-host", "w1_sequential", "airflow-local")["effects"]
+            self.assertEqual((full["recorded"], full["repeats"], full["attempts"], full["effects"],
+                              full["failed_attempts"], full["expected_by_design"],
+                              full["runs_triggered"], full["runs_seen"], full["run_states"]),
+                             (3, 3, 90, 90, 0, 0, 3, 3, {"success": 3}))
+            part = self.cell(result, "single-host", "w1_sequential", "rustflow")["effects"]
+            self.assertEqual((part["recorded"], part["repeats"], part["attempts"],
+                              part["failed_attempts"], part["expected_by_design"],
+                              part["run_states"]),
+                             (2, 3, 160, 4, 1, {"succeeded": 4}))
+            text = round_summary.render(result)
+            self.assertIn("  - single-host/w1_sequential/airflow-local: attempts 90, effects 90, "
+                          "failed attempts 0; runs triggered 3, seen 3; run states success 3\n",
+                          text)
+            self.assertIn("  - single-host/w1_sequential/rustflow: attempts 160, effects 160, "
+                          "failed attempts 4 (expected by design in 1 of 2 repeats); runs "
+                          "triggered 4, seen 4; run states succeeded 4 "
+                          "(recorded in 2 of 3 repeats)\n", text)
+            self.assertIn("  - kind/w3_retry_timeout/rustflow-k8s: attempts 4, effects 2, "
+                          "failed attempts 1 (expected by design); runs triggered 1, seen 1; "
+                          "run states failed 1\n", text)
+            self.assertIn("- task runtime effects per cell", text)
+            self.assertLess(text.index("- task runtime effects per cell"),
+                            text.index("- unsupported cases (N/A)"))
+
+    def test_a_cell_without_recorded_effect_counters_says_not_recorded(self):
+        """A round whose repeats recorded no counters says so, never zeros (RSI-033)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            effects = [c["effects"] for c in result["cells"]]
+            self.assertEqual(len(effects), 12)
+            for rec in effects:
+                self.assertEqual((rec["recorded"], rec["attempts"], rec["effects"],
+                                  rec["failed_attempts"], rec["runs_triggered"], rec["runs_seen"],
+                                  rec["run_states"]), (0, 0, 0, 0, 0, 0, {}))
+            self.assertEqual(sorted(rec["repeats"] for rec in effects).count(3), 6)
+            text = round_summary.render(result)
+            self.assertEqual(text.count("  - "), 12)
+            self.assertEqual(text.count(": not recorded — no repeat recorded attempts, effects, "
+                                        "runs or run states in its summary.json"), 12)
+            self.assertNotIn("attempts 0", text)
+            self.assertNotIn("None", text)
+
+    def test_committed_round_task_runtime_effects_match_the_recorded_readme_table(self):
+        """The committed round's effect counters equal its README correctness tables (RSI-033)."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+
+        def effects(profile, workload, engine, repeats):
+            d = base / profile / "raw" / "measured" / workload / engine
+            summaries = [json.loads((d / f"repeat-{i:02d}" / "summary.json")
+                                    .read_text(encoding="utf-8")) for i in range(repeats)]
+            return round_summary.cell_effects(summaries, len(summaries))
+
+        w1 = effects("single-host", "w1_sequential", "rustflow", 5)
+        self.assertEqual((w1["attempts"], w1["effects"], w1["failed_attempts"],
+                          w1["runs_triggered"], w1["runs_seen"], w1["run_states"]),
+                         (400, 400, 0, 20, 20, {"succeeded": 20}))
+        self.assertEqual(round_summary._effects_line(
+            {"profile": "single-host", "workload": "w1_sequential", "engine": "rustflow",
+             "effects": w1}),
+            "  - single-host/w1_sequential/rustflow: attempts 400, effects 400, failed attempts "
+            "0; runs triggered 20, seen 20; run states succeeded 20")
+        w3 = effects("kind", "w3_retry_timeout", "rustflow-k8s", 1)
+        self.assertEqual((w3["attempts"], w3["effects"], w3["failed_attempts"],
+                          w3["expected_by_design"]), (4, 2, 1, 1))
+        self.assertEqual(round_summary._effects_line(
+            {"profile": "kind", "workload": "w3_retry_timeout", "engine": "rustflow-k8s",
+             "effects": w3}),
+            "  - kind/w3_retry_timeout/rustflow-k8s: attempts 4, effects 2, failed attempts 1 "
+            "(expected by design); runs triggered 1, seen 1; run states failed 1")
+        w5 = effects("kind", "w5_cron_fleet", "airflow-k8s", 3)
+        self.assertEqual((w5["attempts"], w5["effects"], w5["runs_triggered"], w5["runs_seen"],
+                          w5["run_states"]), (210, 210, 0, 120, {"running": 113, "success": 7}))
+        w6 = effects("single-host", "w6_notify_branches", "airflow-local", 3)
+        self.assertEqual(round_summary._effects_line(
+            {"profile": "single-host", "workload": "w6_notify_branches",
+             "engine": "airflow-local", "effects": w6}),
+            "  - single-host/w6_notify_branches/airflow-local: attempts 150, effects 117, "
+            "failed attempts 6 (expected by design); runs triggered 30, seen 30; run states "
+            "failed 3, success 27")
+
 
 if __name__ == "__main__":
     unittest.main()

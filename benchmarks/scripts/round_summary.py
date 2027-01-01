@@ -65,6 +65,14 @@ recorded in the cell's ``window.json``/``summary.json`` — the files
 ``rerun_plan.py`` derives a re-run command from.  A cell the record cannot
 describe reads ``not recorded`` with the reason, never a guessed scope.
 
+The template's task runtime effects are the counters each repeat recorded
+beside its latency (RSI-033): under ``## Correctness`` every cell gets one line
+summing its repeats' ``attempts``, ``effects``, failed attempts (with the
+recorded expected-by-design flag), the runs the driver triggered and saw, and
+the run states.  A cell whose repeats recorded none of those fields reads
+``not recorded`` — never zeros — and a partial record says how many repeats it
+covers.  ``--json`` carries ``effects`` per cell.
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -279,6 +287,41 @@ def b01_records(root: Path, pairs: list[tuple]) -> list[dict]:
     return [b01_cell(root, profile, engine) for profile, engine in pairs]
 
 
+# task runtime effects of a cell (RSI-033): the counters each repeat's
+# summary.json records beside its latency — attempts, effects, the runs the
+# driver triggered and saw, and the run states
+EFFECT_COUNTS = ("attempts", "effects", "runs_triggered", "runs_seen")
+
+
+def cell_effects(summaries: list[dict], repeats: int) -> dict:
+    """The recorded task runtime effects of a cell, summed over its repeats (RSI-033).
+
+    A repeat that does not record every counter is left out of the sums and
+    counted in ``recorded`` only, so a partial record says how many repeats it
+    covers instead of passing as the whole cell.
+    """
+    recorded = attempts = effects = failed = expected = triggered = seen = 0
+    states: dict[str, int] = {}
+    for summary in summaries:
+        run_states = summary.get("run_states")
+        if any(k not in summary for k in EFFECT_COUNTS) or not isinstance(run_states, dict):
+            continue
+        recorded += 1
+        attempts += int(summary.get("attempts") or 0)
+        effects += int(summary.get("effects") or 0)
+        triggered += int(summary.get("runs_triggered") or 0)
+        seen += int(summary.get("runs_seen") or 0)
+        correctness = summary.get("correctness") or {}
+        failed += int(correctness.get("failed_attempts") or 0)
+        if correctness.get("failures_expected_by_design"):
+            expected += 1
+        for state, count in run_states.items():
+            states[state] = states.get(state, 0) + int(count or 0)
+    return {"recorded": recorded, "repeats": repeats, "attempts": attempts,
+            "effects": effects, "failed_attempts": failed, "expected_by_design": expected,
+            "runs_triggered": triggered, "runs_seen": seen, "run_states": states}
+
+
 # unsupported cases: the na.txt note run_suite.sh leaves where the driver
 # refused a cell as not supported (RSI-030)
 UNSUPPORTED_FILE = "na.txt"
@@ -445,6 +488,7 @@ def build(root: Path, caveats: list[str] | None = None,
             "metrics": cell_metrics(summaries),
             "resources": cell_resources(summaries),
             "workload_scope": cell_workload(root, key[0], key[1], key[2]),
+            "effects": cell_effects(summaries, len(items)),
         })
     profiles = sorted({c["profile"] for c in cells})
     unmeasured = []
@@ -698,6 +742,43 @@ def _idle_lines(entries: list[dict] | None) -> list[str]:
     return lines
 
 
+def _failed_text(record: dict) -> str:
+    """A cell's failed attempts, with the recorded expected-by-design flag (RSI-033)."""
+    text = str(record["failed_attempts"])
+    expected, recorded = record.get("expected_by_design") or 0, record.get("recorded") or 0
+    if record["failed_attempts"] and expected:
+        if expected == recorded:
+            return text + " (expected by design)"
+        return text + f" (expected by design in {expected} of {recorded} repeats)"
+    return text
+
+
+def _effects_line(cell: dict) -> str:
+    """One cell's recorded task runtime effects (RSI-033)."""
+    name = f"{cell['profile']}/{cell['workload']}/{cell['engine']}"
+    record = cell.get("effects") or {}
+    if not record.get("recorded"):
+        return (f"  - {name}: not recorded — no repeat recorded attempts, effects, "
+                "runs or run states in its summary.json")
+    states = ", ".join(f"{s} {record['run_states'][s]}" for s in sorted(record["run_states"]))
+    text = (f"  - {name}: attempts {record['attempts']}, effects {record['effects']}, "
+            f"failed attempts {_failed_text(record)}; runs triggered "
+            f"{record['runs_triggered']}, seen {record['runs_seen']}; run states "
+            f"{states or 'none'}")
+    if record["recorded"] < (record.get("repeats") or 0):
+        text += f" (recorded in {record['recorded']} of {record['repeats']} repeats)"
+    return text
+
+
+def _effects_lines(cells: list[dict]) -> list[str]:
+    """Every cell's recorded task runtime effects, under Correctness (RSI-033)."""
+    lines = ["- task runtime effects per cell (summed over the cell's repeats, from each "
+             "repeat's summary.json: attempts, effects, failed attempts, the runs the driver "
+             "triggered and saw, and the run states):"]
+    lines += [_effects_line(c) for c in cells]
+    return lines
+
+
 def _unsupported_lines(entries: list[dict] | None) -> list[str]:
     """The protocol template's unsupported cases, as recorded (RSI-030)."""
     entries = entries or []
@@ -798,6 +879,7 @@ def render(result: dict) -> str:
             f"{e} " + " | ".join(criterion3_gate.states_text(sig) for sig in sigs)
             for e, sigs in w["engines"].items())
         lines.append(f"- {criterion3_gate.W3_WORKLOAD} outcomes, {profile}: {engines} — {w['verdict']}")
+    lines += _effects_lines(result["cells"])
     lines += _unsupported_lines(result.get("unsupported"))
     lines.append("")
     lines += _cold_warm_lines(result.get("cold_warm"))

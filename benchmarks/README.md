@@ -263,6 +263,18 @@ serial; pipelines w1_seq_d100ms, w1_seq_d1s; 2 runs per pipeline`; a cell the re
 describe reads `- workload: not recorded — <reason>` and `--json` carries `workload_scope` per
 cell.
 
+The template's task runtime effects are the counters each repeat recorded beside its latency
+(RSI-033): under `## Correctness` every cell gets one line summing its repeats' `summary.json`
+`attempts`, `effects`, `failed_attempts` (with the recorded `failures_expected_by_design` flag),
+the runs the driver triggered and saw, and the run states — on the 2026-12-21 copy
+`single-host/w1_sequential/rustflow: attempts 400, effects 400, failed attempts 0; runs triggered
+20, seen 20; run states succeeded 20` and `kind/w5_cron_fleet/airflow-k8s: attempts 210, effects
+210, failed attempts 0; runs triggered 0, seen 120; run states running 113, success 7`, equal to
+the round README's correctness tables. A cell whose repeats recorded none of those fields reads
+`not recorded — no repeat recorded attempts, effects, runs or run states in its summary.json`
+(never zeros), a cell covered by only some of its repeats says `(recorded in N of M repeats)`, and
+`--json` carries `effects` per cell.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
