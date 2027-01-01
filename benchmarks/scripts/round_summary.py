@@ -21,7 +21,9 @@ gate scores NOT MET:
 The measured-values section reports, for every metric of every cell
 (profile / workload / engine), the median and IQR **across repeats** of the
 per-repeat p50/p95/p99 ``summary.json`` records, with the pooled sample count
-n (inclusive linear quartiles, ``statistics.quantiles``).  A metric a repeat
+n (inclusive linear quartiles, ``statistics.quantiles``) and the min-max across
+repeats of each of those per-repeat percentiles (the protocol's run sequence asks
+for median, IQR and min/max across repeats; RSI-028).  A metric a repeat
 did not measure is ``null`` and prints ``unmeasured``, never 0.  Caveats the
 round README records in prose (host, reduced scope) are passed with
 ``--caveat``.
@@ -334,6 +336,28 @@ def _versions_lines(profile: str, record: dict | None, overlay: dict | None = No
     return lines
 
 
+def _metric_line(name: str, rec: dict) -> str:
+    """One metric's across-repeat record: median [IQR] and min-max per percentile.
+
+    The min-max is across repeats of the per-repeat percentile values, the
+    third statistic ``BENCHMARK_PROTOCOL.md`` Run sequence step 5 asks for
+    beside the median and IQR (RSI-028); a percentile a repeat did not measure
+    adds no bound, and a percentile with no measured repeat prints unmeasured.
+    """
+    parts = []
+    spread = []
+    for p in PERCENTILES:
+        q = rec[p]
+        parts.append(f"{p} unmeasured" if q is None
+                     else f"{p} {_fmt(q['median'])} [{_fmt(q['iqr'])}]")
+        if q is not None and q.get("min") is not None and q.get("max") is not None:
+            spread.append(f"{p} {_fmt(q['min'])}-{_fmt(q['max'])}")
+    line = f"- {name} (repeats {rec['repeats']}, pooled n {rec['n']}): " + ", ".join(parts)
+    if spread:
+        line += "; across-repeat min-max: " + ", ".join(spread)
+    return line
+
+
 def _resources_line(cell: dict) -> str:
     """One cell's recorded memory and CPU: median [min-max] across its repeats."""
     rec = cell.get("resources") or {}
@@ -379,7 +403,7 @@ def render(result: dict) -> str:
         lines += _versions_lines(profile, result["versions"].get(profile), overlay)
     lines.append("")
     lines.append("## Measured values (ms; median [IQR] across repeats of the per-repeat "
-                 "p50/p95/p99, pooled n)")
+                 "p50/p95/p99, pooled n; across-repeat min-max of each percentile)")
     lines.append("Resources per cell: median [min-max] across repeats of the per-repeat "
                  "whole-deployment peak MiB, core deployment memory MiB p50 (sampled total "
                  "less the per-task task-pods component), sampled total memory MiB p50 and "
@@ -396,13 +420,7 @@ def render(result: dict) -> str:
                 if rec["repeats"] == 0:
                     lines.append(f"- {name}: unmeasured")
                     continue
-                parts = []
-                for p in PERCENTILES:
-                    q = rec[p]
-                    parts.append(f"{p} unmeasured" if q is None
-                                 else f"{p} {_fmt(q['median'])} [{_fmt(q['iqr'])}]")
-                lines.append(f"- {name} (repeats {rec['repeats']}, pooled n {rec['n']}): "
-                             + ", ".join(parts))
+                lines.append(_metric_line(name, rec))
         lines.append(_resources_line(c))
     lines.append("")
     lines.append("## Correctness")
