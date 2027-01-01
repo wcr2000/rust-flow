@@ -213,6 +213,15 @@ kind chart cell that `AIRFLOW_CHART_TGZ=` comes only from `rerun_plan.py --chart
 and prints a reviewer line — `not recorded` until `round_summary.py <round> --reviewer NAME`
 names the maintainer who reviewed the round.
 
+The measured-values lines carry the protocol's third across-repeat statistic (RSI-028):
+`BENCHMARK_PROTOCOL.md` Run sequence step 5 asks to "Calculate median, IQR and min/max across
+repeats", so `_metric_line()` appends `; across-repeat min-max: p50 <min>-<max>, p95 ..., p99 ...`
+to every metric line whose record holds a min and max (the per-repeat percentile's own min and max,
+already in the `--json` record); a percentile no repeat measured adds no bound and a metric whose
+repeats measured nothing keeps `unmeasured`. On the 2026-12-21 copy 217 metric lines gain the
+min-max (e.g. single-host `w1_sequential` / `rustflow` `first_task_ms` p50 `22.00-101.00` beside
+median [IQR] `70.00 [47.00]`), every other rendered line unchanged.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.

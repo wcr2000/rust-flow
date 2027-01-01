@@ -2466,5 +2466,36 @@ class RoundSummaryTests(unittest.TestCase):
             self.assertEqual(json.loads(data.stdout)["reviewer"], "wcr2000 (maintainer)")
 
 
+    def test_each_metric_line_prints_the_across_repeat_min_max(self):
+        """RSI-028: the protocol's Run sequence step 5 asks for median, IQR and
+        min/max across repeats; the min-max is rendered beside the median [IQR]."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            text = round_summary.render(round_summary.build(root))
+            self.assertIn("- first_user_ms (repeats 3, pooled n 30): p50 110.00 [10.00], "
+                          "p95 210.00 [10.00], p99 310.00 [10.00]; across-repeat min-max: "
+                          "p50 100.00-120.00, p95 200.00-220.00, p99 300.00-320.00", text)
+            self.assertIn("## Measured values (ms; median [IQR] across repeats of the "
+                          "per-repeat p50/p95/p99, pooled n; across-repeat min-max of each "
+                          "percentile)", text)
+            self.assertIn("- dispatch_ms: unmeasured", text)
+            self.assertNotIn("unmeasured, pooled", text)
+
+    def test_committed_round_metric_min_max_matches_the_recorded_repeats(self):
+        """The min-max on a metric line is the min and max of the recorded per-repeat values."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        d = base / "single-host" / "raw" / "measured" / "w1_sequential" / "rustflow"
+        summaries = [json.loads((d / f"repeat-{i:02d}" / "summary.json").read_text(encoding="utf-8"))
+                     for i in range(5)]
+        rec = round_summary.cell_metrics(summaries)["first_task_ms"]
+        values = [float(s["metrics_ms"]["first_task_ms"]["p50"]) for s in summaries]
+        self.assertEqual((rec["p50"]["min"], rec["p50"]["max"]), (min(values), max(values)))
+        line = round_summary._metric_line("first_task_ms", rec)
+        self.assertIn("- first_task_ms (repeats 5, pooled n 20): p50 70.00 [47.00], "
+                      "p95 151.00 [7.00], p99 151.00 [7.00]; across-repeat min-max: "
+                      "p50 22.00-101.00, p95 105.00-204.00, p99 105.00-204.00", line)
+
+
 if __name__ == "__main__":
     unittest.main()
