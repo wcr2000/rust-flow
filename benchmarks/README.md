@@ -222,6 +222,16 @@ repeats measured nothing keeps `unmeasured`. On the 2026-12-21 copy 217 metric l
 min-max (e.g. single-host `w1_sequential` / `rustflow` `first_task_ms` p50 `22.00-101.00` beside
 median [IQR] `70.00 [47.00]`), every other rendered line unchanged.
 
+The summary carries the rest of the template's fourth bullet — cold vs warm start (RSI-029): its
+`## Cold and warm start (B02)` section reads each engine's recorded B02 sweep summary
+(`<profile>/raw/B02/<engine>/summary.json`) and prints one line per profile/engine pair: cold
+ok/rows and elapsed p50 [min-max] ms (n starts), warm ok/rows, state retained, elapsed, stop and
+start-to-ready p50 [min-max] ms (the last two only where the engine recorded them), and the B02
+correctness verdict. On the 2026-12-21 copy the six lines equal the round README's B02 table
+(single host `rustflow`: cold 10/10 ok `708.54` [683.49-737.64] ms, warm 10/10 ok state retained
+10/10 `938.89`, stop `639.86`, start-to-ready `296.58` ms); a round with no B02 file reads
+`not recorded in this round — no <profile>/raw/B02/<engine>/summary.json` (never zeros).
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
