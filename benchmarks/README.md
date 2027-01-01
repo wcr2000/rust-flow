@@ -251,6 +251,18 @@ p50 `6.19` [6.19-6.19] MiB, total `9.30` [9.04-9.77] MiB, health 10/10 ok); a ro
 B01 file reads `not recorded in this round — no <profile>/raw/B01/<engine>/summary.json`
 (never zeros).
 
+The first template bullet's workload is the cell's recorded measurement scope (RSI-032): every
+measured cell block opens with `- workload: <arrival kind>; pipelines <ids>; window N min; rate
+R/min; runs N per pipeline` — the kind, pipelines, window minutes and arrival rate (where the
+window was timed) and the runs per pipeline (where it was run-counted) recorded in the cell's
+`window.json`/`summary.json`, read through `rerun_plan.plan()` (the same derivation the re-run
+command uses). A pipeline set of more than 4 reads `pipelines 20 (w4_p01_d3s … w4_p20_d3s)`, so
+on the 2026-12-21 copy kind `w1_sequential`/`airflow-k8s` reads `- workload: serial; pipelines
+w1_seq_d100ms; 1 run per pipeline` while single-host `w1_sequential`/`rustflow` reads `- workload:
+serial; pipelines w1_seq_d100ms, w1_seq_d1s; 2 runs per pipeline`; a cell the record cannot
+describe reads `- workload: not recorded — <reason>` and `--json` carries `workload_scope` per
+cell.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.

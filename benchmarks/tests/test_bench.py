@@ -2215,6 +2215,9 @@ class RoundSummaryTests(unittest.TestCase):
             self.assertEqual(cell["metrics"], {})
             text = round_summary.render(result)
             self.assertIn("### single-host / w1_sequential / airflow-local — 3/3 repeats pass\n"
+                          "- workload: not recorded — no recorded window.json in "
+                          "single-host/raw/measured/w1_sequential/airflow-local/repeat-00; "
+                          "the re-run parameters are not recorded\n"
                           "- raw: single-host/raw/measured/w1_sequential/airflow-local/repeat-00",
                           text)
             self.assertIn("airflow-local/repeat-02\n- metrics: none recorded", text)
@@ -2731,6 +2734,98 @@ class RoundSummaryTests(unittest.TestCase):
                                    "RF-111 (#23), RF-112 (#24)")
         self.assertEqual(lines[2], "  - kind/w6_notify_branches/rustflow-k8s/repeat-00: N/A: "
                                    "w6_notify_branches is not_supported_until RF-112 (#24)")
+
+    def test_each_cell_names_its_recorded_workload_scope(self):
+        """RSI-032: the protocol template's workload is the cell's recorded window."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            cell = self.cell(result, "single-host", "w1_sequential", "rustflow")
+            self.assertFalse(cell["workload_scope"]["recorded"])
+            self.assertIn("no recorded window.json", cell["workload_scope"]["error"])
+            text = round_summary.render(result)
+            self.assertIn("- workload: not recorded — no recorded window.json in "
+                          "single-host/raw/measured/w1_sequential/rustflow/repeat-00",
+                          text)
+            for d in (root / "single-host" / "raw" / "measured" / "w1_sequential"
+                      / "rustflow").glob("repeat-*"):
+                (d / "window.json").write_text(json.dumps({
+                    "workload": "w1_sequential", "kind": "serial", "minutes": 2.0,
+                    "rate_per_minute": 30.0,
+                    "pipelines": ["w1_seq_d100ms", "w1_seq_d1s"]}), encoding="utf-8")
+            for d in (root / "kind" / "raw" / "measured" / "w1_sequential"
+                      / "airflow-k8s").glob("repeat-*"):
+                (d / "window.json").write_text(json.dumps({
+                    "workload": "w1_sequential", "kind": "serial",
+                    "pipelines": [f"p{i}" for i in range(1, 7)]}), encoding="utf-8")
+                summary = json.loads((d / "summary.json").read_text(encoding="utf-8"))
+                summary["runs_triggered"] = 6
+                (d / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            result = round_summary.build(root)
+            scope = self.cell(result, "single-host", "w1_sequential",
+                              "rustflow")["workload_scope"]
+            self.assertTrue(scope["recorded"])
+            self.assertEqual((scope["kind"], scope["pipelines"], scope["minutes"],
+                              scope["rate"], scope["runs"]),
+                             ("serial", ["w1_seq_d100ms", "w1_seq_d1s"], 2.0, 30.0, None))
+            text = round_summary.render(result)
+            self.assertIn("- workload: serial; pipelines w1_seq_d100ms, w1_seq_d1s; "
+                          "window 2 min; rate 30/min\n", text)
+            long = self.cell(result, "kind", "w1_sequential", "airflow-k8s")["workload_scope"]
+            self.assertEqual((len(long["pipelines"]), long["runs"]), (6, 1))
+            self.assertIn("- workload: serial; pipelines 6 (p1 … p6); 1 run per pipeline\n", text)
+            self.assertIn("- workload: serial; pipelines w1_seq_d100ms, w1_seq_d1s; "
+                          "window 2 min; rate 30/min\n- raw: ", text)
+
+    def test_a_cell_without_a_recorded_window_says_workload_not_recorded(self):
+        """A round whose cells have no window.json says so, never a guessed scope."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            scopes = [c["workload_scope"] for c in result["cells"]]
+            self.assertEqual(len(scopes), 12)
+            self.assertTrue(all(s["recorded"] is False and s["pipelines"] is None
+                                and s["minutes"] is None and s["rate"] is None
+                                and s["runs"] is None and s["error"] for s in scopes))
+            text = round_summary.render(result)
+            self.assertEqual(text.count("- workload: not recorded — "), 12)
+            self.assertIn("- workload: not recorded — no recorded window.json in "
+                          "kind/raw/measured/w1_sequential/airflow-k8s/repeat-00", text)
+            self.assertNotIn("None", text)
+
+    def test_committed_round_workload_scope_matches_the_recorded_window(self):
+        """The committed round's scope lines equal its recorded window.json files."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        kind = round_summary.cell_workload(base, "kind", "w1_sequential", "airflow-k8s")
+        self.assertTrue(kind["recorded"])
+        self.assertEqual((kind["kind"], kind["pipelines"], kind["minutes"], kind["rate"],
+                          kind["runs"]),
+                         ("serial", ["w1_seq_d100ms"], None, None, 1))
+        self.assertEqual(round_summary._workload_line(kind),
+                         "- workload: serial; pipelines w1_seq_d100ms; 1 run per pipeline")
+        single = round_summary.cell_workload(base, "single-host", "w1_sequential", "rustflow")
+        self.assertEqual((single["pipelines"], single["runs"]),
+                         (["w1_seq_d100ms", "w1_seq_d1s"], 2))
+        self.assertEqual(round_summary._workload_line(single),
+                         "- workload: serial; pipelines w1_seq_d100ms, w1_seq_d1s; "
+                         "2 runs per pipeline")
+        w4 = round_summary.cell_workload(base, "kind", "w4_short_tasks_load", "airflow-k8s")
+        self.assertEqual((w4["kind"], len(w4["pipelines"]), w4["minutes"], w4["rate"]),
+                         ("poisson", 20, 1.0, 30.0))
+        self.assertEqual(round_summary._workload_line(w4),
+                         "- workload: poisson; pipelines 20 (w4_p01_d3s … w4_p20_d3s); "
+                         "window 1 min; rate 30/min")
+        w5 = round_summary.cell_workload(base, "kind", "w5_cron_fleet", "rustflow-k8s")
+        self.assertEqual(round_summary._workload_line(w5),
+                         "- workload: cron; pipelines 20 (w5_m01 … w5_f10); window 2 min")
+        w6 = round_summary.cell_workload(base, "kind", "w6_notify_branches", "airflow-k8s")
+        self.assertEqual(round_summary._workload_line(w6),
+                         "- workload: serial; pipelines w6_notify; 10 runs per pipeline")
+        missing = round_summary.cell_workload(base, "kind", "w1_sequential", "no-such-engine")
+        self.assertFalse(missing["recorded"])
+        self.assertIn("- workload: not recorded — ", round_summary._workload_line(missing))
 
 
 if __name__ == "__main__":

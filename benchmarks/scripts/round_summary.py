@@ -58,6 +58,13 @@ under ``<profile>/raw/measured*/<workload>/<engine>/repeat-NN/`` is printed
 under Correctness as recorded; a round with none reads ``none recorded`` and
 an empty file is not a record.
 
+The first bullet's workload is rendered from what the cell actually measured
+(RSI-032): the arrival kind, the pipelines, the window length and arrival rate
+(where the window was timed) and the runs per pipeline (where it was run-counted)
+recorded in the cell's ``window.json``/``summary.json`` — the files
+``rerun_plan.py`` derives a re-run command from.  A cell the record cannot
+describe reads ``not recorded`` with the reason, never a guessed scope.
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -81,6 +88,8 @@ PERCENTILES = ("p50", "p95", "p99")
 # resources of a cell: the per-repeat fields round_summary reads from summary.json
 TASK_PODS = "task-pods"
 RESOURCE_FIELDS = ("peak_mib", "core_mem_p50_mib", "total_mem_p50_mib", "cpu_seconds")
+# recorded cell scope (RSI-032): a pipeline set longer than this reads "<N> (<first> … <last>)"
+MAX_LISTED_PIPELINES = 4
 
 
 def _quartiles(values: list[float]) -> dict | None:
@@ -378,6 +387,39 @@ def cell_reproduction(root: Path, profile: str, workload: str, engine: str) -> d
             "chart_version": entries[0].get("chart_version")}
 
 
+def cell_workload(root: Path, profile: str, workload: str, engine: str) -> dict:
+    """What the cell actually measured, from its recorded window files (RSI-032).
+
+    Reads the cell's ``window.json`` repeats and ``summary.json`` through the
+    same ``rerun_plan`` derivation a re-run command uses: the arrival ``kind``,
+    the ``pipelines``, the window ``minutes`` and arrival ``rate`` where the
+    window was timed, and the ``runs`` per pipeline where it was run-counted.
+    A cell whose record cannot describe it (no ``window.json``, repeats
+    disagreeing, an unrecorded run count) carries ``recorded`` False and the
+    reason, never a guessed scope and never zeros.
+    """
+    selector = f"{profile}/raw/measured/{workload}/{engine}"
+    record = {"profile": profile, "workload": workload, "engine": engine,
+              "recorded": False, "kind": None, "pipelines": None,
+              "minutes": None, "rate": None, "runs": None, "error": None}
+    try:
+        entry = rerun_plan.plan(root, [selector])[0]
+    except rerun_plan.PlanError as exc:
+        record["error"] = str(exc)
+        return record
+    kinds = set()
+    for row in rerun_plan.select(root, [selector]):
+        window = root / Path(row["path"]).parent / "window.json"
+        data = json.loads(window.read_text(encoding="utf-8"))
+        if data.get("kind"):
+            kinds.add(str(data["kind"]))
+    for key in ("pipelines", "minutes", "rate", "runs"):
+        record[key] = entry.get(key)
+    record["kind"] = ", ".join(sorted(kinds)) if kinds else None
+    record["recorded"] = True
+    return record
+
+
 def build(root: Path, caveats: list[str] | None = None,
           reviewer: str | None = None) -> dict:
     """Build the summary dict; ``publishable`` is False with the gate blockers
@@ -402,6 +444,7 @@ def build(root: Path, caveats: list[str] | None = None,
             "raw": sorted({Path(r["path"]).parent.as_posix() for r, _ in items}),
             "metrics": cell_metrics(summaries),
             "resources": cell_resources(summaries),
+            "workload_scope": cell_workload(root, key[0], key[1], key[2]),
         })
     profiles = sorted({c["profile"] for c in cells})
     unmeasured = []
@@ -668,6 +711,36 @@ def _unsupported_lines(entries: list[dict] | None) -> list[str]:
     return lines
 
 
+def _num_text(value) -> str:
+    """2.0 -> "2", 1.5 -> "1.5": the recorded JSON value as written (RSI-032)."""
+    number = float(value)
+    return str(int(number)) if number.is_integer() else str(number)
+
+
+def _workload_line(record: dict | None) -> str:
+    """One cell's recorded measurement scope (RSI-032)."""
+    record = record or {}
+    if not record.get("recorded"):
+        reason = record.get("error") or "no recorded window.json/summary.json"
+        return f"- workload: not recorded — {reason}"
+    parts = []
+    if record.get("kind"):
+        parts.append(str(record["kind"]))
+    pipes = [str(p) for p in (record.get("pipelines") or [])]
+    if len(pipes) <= MAX_LISTED_PIPELINES:
+        parts.append("pipelines " + (", ".join(pipes) if pipes else "none"))
+    else:
+        parts.append(f"pipelines {len(pipes)} ({pipes[0]} … {pipes[-1]})")
+    if record.get("minutes") is not None:
+        parts.append(f"window {_num_text(record['minutes'])} min")
+    if record.get("rate") is not None:
+        parts.append(f"rate {_num_text(record['rate'])}/min")
+    if record.get("runs") is not None:
+        number = int(record["runs"])
+        parts.append(f"{number} run{'s' if number != 1 else ''} per pipeline")
+    return "- workload: " + "; ".join(parts)
+
+
 def render(result: dict) -> str:
     """The protocol's Publication template as markdown for a publishable round."""
     lines = [f"# RustFlow benchmark round {result['round']} — publication summary", ""]
@@ -702,6 +775,7 @@ def render(result: dict) -> str:
     for c in result["cells"]:
         lines.append(f"### {c['profile']} / {c['workload']} / {c['engine']} — "
                      f"{c['passed']}/{c['repeats']} repeats pass")
+        lines.append(_workload_line(c.get("workload_scope")))
         lines.append("- raw: " + ", ".join(c["raw"]))
         if not c["metrics"]:
             lines.append("- metrics: none recorded")
