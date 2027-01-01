@@ -46,6 +46,12 @@ derives from the round's recorded window (a cell the record cannot reproduce is
 named with the reason, never given a guessed command) and a reviewer line from
 ``--reviewer NAME`` (``not recorded`` until a maintainer is named).
 
+The fourth bullet's cold vs warm start is rendered from the round's B02 sweep
+(RSI-029): ``<profile>/raw/B02/<engine>/summary.json`` records the cold
+(clean state) and warm (restart of the same deployment) start-to-ready
+distributions and the ok / state-retained counts; a pair the round has no B02
+file for reads ``not recorded``, never zero.
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -146,6 +152,66 @@ def cell_resources(summaries: list[dict]) -> dict:
     record["repeats"] = sum(1 for r in recs
                             if any(r[field] is not None for field in RESOURCE_FIELDS))
     return record
+
+
+# cold/warm start evidence: the round's <profile>/raw/B02/<engine>/summary.json (RSI-029)
+B02_DIR = ("raw", "B02")
+B02_FIELDS = ("n", "p50", "p95", "min", "max")
+
+
+def _dist(record) -> dict | None:
+    """A recorded distribution (n, p50, p95, min, max), None when unmeasured."""
+    if not isinstance(record, dict) or record.get("p50") is None:
+        return None
+    return {field: record.get(field) for field in B02_FIELDS}
+
+
+def b02_cell(root: Path, profile: str, engine: str) -> dict:
+    """One engine's recorded cold/warm starts (B02 sweep summary, RSI-029).
+
+    ``BENCHMARK_PROTOCOL.md`` publication template bullet 4 asks for cold vs
+    warm beside core/total memory.  The B02 sweep records, per profile and
+    engine, the cold (clean state) and warm (restart of the same deployment)
+    start-to-ready aggregate distributions (``cold_elapsed_ms``,
+    ``warm_elapsed_ms``, ``warm_stop_ms``, ``warm_start_to_ready_ms``), the ok
+    and state-retained row counts and the B02 correctness verdict.  Those are
+    read as recorded; a round without the file yields ``recorded`` False (the
+    summary prints ``not recorded``), never zeros.
+    """
+    path = root / profile / B02_DIR[0] / B02_DIR[1] / engine / "summary.json"
+    entry = {"profile": profile, "engine": engine, "recorded": False, "path": None,
+             "cold": None, "warm": None, "pass": None}
+    if not path.is_file():
+        return entry
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return entry
+    if not isinstance(data, dict):
+        return entry
+    cold_rows = data.get("cold_rows") if isinstance(data.get("cold_rows"), list) else []
+    warm_rows = data.get("warm_rows") if isinstance(data.get("warm_rows"), list) else []
+    correctness = data.get("correctness") if isinstance(data.get("correctness"), dict) else {}
+    entry.update({
+        "recorded": True,
+        "path": path.relative_to(root).as_posix(),
+        "cold": {"requested": data.get("cold_requested"), "rows": len(cold_rows),
+                 "ok": data.get("cold_ok"), "elapsed_ms": _dist(data.get("cold_elapsed_ms"))},
+        "warm": {"requested": data.get("warm_requested"), "rows": len(warm_rows),
+                 "ok": data.get("warm_ok"),
+                 "state_same": sum(1 for r in warm_rows
+                                   if isinstance(r, dict) and r.get("state_same")),
+                 "elapsed_ms": _dist(data.get("warm_elapsed_ms")),
+                 "stop_ms": _dist(data.get("warm_stop_ms")),
+                 "start_to_ready_ms": _dist(data.get("warm_start_to_ready_ms"))},
+        "pass": correctness.get("pass"),
+    })
+    return entry
+
+
+def b02_records(root: Path, pairs: list[tuple]) -> list[dict]:
+    """The round's B02 cold/warm start record for every (profile, engine) cell pair."""
+    return [b02_cell(root, profile, engine) for profile, engine in pairs]
 
 
 OVERLAY_MANIFEST = "overlay.json"
@@ -254,6 +320,7 @@ def build(root: Path, caveats: list[str] | None = None,
                             for c in cells if c["resources"]["repeats"] == 0]
     reproduction = [cell_reproduction(root, c["profile"], c["workload"], c["engine"])
                     for c in cells]
+    pairs = sorted({(c["profile"], c["engine"]) for c in cells})
     return {
         "round": root.name,
         "publishable": True,
@@ -270,6 +337,7 @@ def build(root: Path, caveats: list[str] | None = None,
         "cells": cells,
         "correctness": {"failures": gate["failures"],
                         "lost_or_duplicated": gate["lost_or_duplicated"], "w3": gate["w3"]},
+        "cold_warm": b02_records(root, pairs),
         "caveats": list(caveats or []),
         "reviewer": reviewer or None,
         "reproduction": reproduction,
@@ -378,6 +446,60 @@ def _resources_line(cell: dict) -> str:
     return f"- resources (repeats {rec['repeats']}): " + ", ".join(parts)
 
 
+def _dist_text(label: str, dist: dict | None) -> str | None:
+    """A recorded B02 distribution as ``<label> p50 X [min-max] ms (n N)``."""
+    if not dist or dist.get("min") is None or dist.get("max") is None:
+        return None
+    return (f"{label} p50 {_fmt(float(dist['p50']))} "
+            f"[{_fmt(float(dist['min']))}-{_fmt(float(dist['max']))}] ms (n {dist.get('n')})")
+
+
+def _cold_warm_line(entry: dict) -> str:
+    """One profile/engine pair's recorded cold and warm starts (RSI-029)."""
+    name = f"{entry['profile']}/{entry['engine']}"
+    if not entry.get("recorded"):
+        return f"- {name}: not recorded"
+    cold = entry.get("cold") or {}
+    warm = entry.get("warm") or {}
+    cold_bits = []
+    if cold.get("ok") is not None:
+        cold_bits.append(f"{cold['ok']}/{cold.get('rows', 0)} ok")
+    elapsed = _dist_text("elapsed", cold.get("elapsed_ms"))
+    if elapsed:
+        cold_bits.append(elapsed)
+    warm_bits = []
+    if warm.get("ok") is not None:
+        warm_bits.append(f"{warm['ok']}/{warm.get('rows', 0)} ok")
+    if warm.get("rows"):
+        warm_bits.append(f"state retained {warm.get('state_same', 0)}/{warm['rows']}")
+    for label, field in (("elapsed", "elapsed_ms"), ("stop", "stop_ms"),
+                         ("start-to-ready", "start_to_ready_ms")):
+        text = _dist_text(label, warm.get(field))
+        if text:
+            warm_bits.append(text)
+    parts = ["cold" + (" " + ", ".join(cold_bits) if cold_bits else ""),
+             "warm" + (" " + ", ".join(warm_bits) if warm_bits else "")]
+    if entry.get("pass") is not None:
+        parts.append("correctness " + ("pass" if entry["pass"] else "FAIL"))
+    return f"- {name}: " + "; ".join(parts)
+
+
+def _cold_warm_lines(entries: list[dict] | None) -> list[str]:
+    """The protocol template's cold vs warm start evidence, as recorded (RSI-029)."""
+    lines = ["## Cold and warm start (B02)"]
+    entries = entries or []
+    if not any(e.get("recorded") for e in entries):
+        lines.append("- not recorded in this round — no <profile>/raw/B02/<engine>/summary.json "
+                     "(BENCHMARK_PROTOCOL.md publication template: cold vs warm)")
+        return lines
+    lines.append("- B02 start-to-ready: cold starts from a clean state, warm restarts the same "
+                 "deployment; p50 [min-max] across starts, n starts, from each engine's "
+                 "<profile>/raw/B02/<engine>/summary.json")
+    for entry in entries:
+        lines.append(_cold_warm_line(entry))
+    return lines
+
+
 def render(result: dict) -> str:
     """The protocol's Publication template as markdown for a publishable round."""
     lines = [f"# RustFlow benchmark round {result['round']} — publication summary", ""]
@@ -434,6 +556,8 @@ def render(result: dict) -> str:
             f"{e} " + " | ".join(criterion3_gate.states_text(sig) for sig in sigs)
             for e, sigs in w["engines"].items())
         lines.append(f"- {criterion3_gate.W3_WORKLOAD} outcomes, {profile}: {engines} — {w['verdict']}")
+    lines.append("")
+    lines += _cold_warm_lines(result.get("cold_warm"))
     lines.append("")
     lines.append("## Caveats")
     if not result["caveats"] and not result["unmeasured"] and not result.get("unmeasured_resources"):

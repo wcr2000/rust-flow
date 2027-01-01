@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import sqlite3
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -2495,6 +2496,101 @@ class RoundSummaryTests(unittest.TestCase):
         self.assertIn("- first_task_ms (repeats 5, pooled n 20): p50 70.00 [47.00], "
                       "p95 151.00 [7.00], p99 151.00 [7.00]; across-repeat min-max: "
                       "p50 22.00-101.00, p95 105.00-204.00, p99 105.00-204.00", line)
+
+    def write_b02(self, root, profile, engine, *, cold=(700.0, 720.0),
+                  warm=((900.0, 600.0, 280.0), (940.0, 640.0, 300.0)), passed=True):
+        """A B02 sweep summary (cold/warm starts) in the round's recorded shape."""
+        d = root / profile / "raw" / "B02" / engine
+        d.mkdir(parents=True, exist_ok=True)
+
+        def dist(values):
+            if not values:
+                return {"n": 0, "p50": None, "p95": None, "min": None, "max": None}
+            return {"n": len(values), "p50": statistics.median(values), "p95": max(values),
+                    "min": min(values), "max": max(values)}
+
+        cold_rows = [{"repeat": i, "ok": True, "elapsed_ms": v} for i, v in enumerate(cold)]
+        warm_rows = [{"repeat": i, "ok": True, "ready": True, "state_same": True,
+                      "elapsed_ms": e, "stop_ms": s, "start_to_ready_ms": r}
+                     for i, (e, s, r) in enumerate(warm)]
+        data = {"engine": engine, "profile": profile,
+                "cold_requested": len(cold_rows), "warm_requested": len(warm_rows),
+                "cold_rows": cold_rows, "warm_rows": warm_rows,
+                "cold_ok": sum(1 for r in cold_rows if r["ok"]),
+                "warm_ok": sum(1 for r in warm_rows if r["ok"]),
+                "cold_elapsed_ms": dist([r["elapsed_ms"] for r in cold_rows]),
+                "warm_elapsed_ms": dist([r["elapsed_ms"] for r in warm_rows]),
+                "warm_stop_ms": dist([r["stop_ms"] for r in warm_rows]),
+                "warm_start_to_ready_ms": dist([r["start_to_ready_ms"] for r in warm_rows]),
+                "correctness": {"pass": passed}}
+        (d / "summary.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_cold_and_warm_start_is_reported_from_the_b02_records(self):
+        """RSI-029: the protocol template's cold vs warm start is read from B02."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_b02(root, "single-host", "rustflow")
+            result = round_summary.build(root)
+            entry = next(e for e in result["cold_warm"]
+                         if (e["profile"], e["engine"]) == ("single-host", "rustflow"))
+            self.assertTrue(entry["recorded"])
+            self.assertEqual(entry["path"], "single-host/raw/B02/rustflow/summary.json")
+            self.assertEqual(entry["cold"]["elapsed_ms"],
+                             {"n": 2, "p50": 710.0, "p95": 720.0, "min": 700.0, "max": 720.0})
+            self.assertEqual(entry["warm"]["state_same"], 2)
+            self.assertEqual(entry["warm"]["stop_ms"]["p50"], 620.0)
+            self.assertEqual(entry["warm"]["start_to_ready_ms"]["p50"], 290.0)
+            self.assertTrue(entry["pass"])
+            text = round_summary.render(result)
+            self.assertIn("## Cold and warm start (B02)\n", text)
+            self.assertIn("- single-host/rustflow: cold 2/2 ok, elapsed p50 710.00 "
+                          "[700.00-720.00] ms (n 2); warm 2/2 ok, state retained 2/2, "
+                          "elapsed p50 920.00 [900.00-940.00] ms (n 2), stop p50 620.00 "
+                          "[600.00-640.00] ms (n 2), start-to-ready p50 290.00 "
+                          "[280.00-300.00] ms (n 2); correctness pass", text)
+            self.assertIn("- kind/rustflow-k8s: not recorded", text)
+            self.assertNotIn("None", text)
+
+    def test_a_round_without_b02_records_says_cold_and_warm_is_not_recorded(self):
+        """A round with no B02 sweep prints one not-recorded line, never zeros."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertEqual(len(result["cold_warm"]), 6)
+            self.assertTrue(all(e["recorded"] is False for e in result["cold_warm"]))
+            text = round_summary.render(result)
+            self.assertIn("## Cold and warm start (B02)\n- not recorded in this round — no "
+                          "<profile>/raw/B02/<engine>/summary.json", text)
+            self.assertNotIn("- single-host/rustflow: not recorded", text)
+
+    def test_committed_round_cold_warm_matches_the_recorded_readme_table(self):
+        """The B02 line reproduces the committed round README's cold/warm table."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        entry = round_summary.b02_cell(base, "single-host", "rustflow")
+        self.assertTrue(entry["recorded"])
+        self.assertEqual((entry["cold"]["ok"], entry["warm"]["ok"]), (10, 10))
+        self.assertEqual(entry["cold"]["elapsed_ms"]["p50"], 708.54)
+        self.assertEqual(entry["warm"]["elapsed_ms"]["p50"], 938.89)
+        self.assertEqual(entry["warm"]["stop_ms"]["p50"], 639.86)
+        self.assertEqual(entry["warm"]["start_to_ready_ms"]["p50"], 296.58)
+        self.assertEqual(entry["warm"]["state_same"], 10)
+        self.assertIn("- single-host/rustflow: cold 10/10 ok, elapsed p50 708.54 "
+                      "[683.49-737.64] ms (n 10); warm 10/10 ok, state retained 10/10, "
+                      "elapsed p50 938.89 [829.83-1013.32] ms (n 10), stop p50 639.86 "
+                      "[551.74-711.25] ms (n 10), start-to-ready p50 296.58 "
+                      "[278.09-323.41] ms (n 10); correctness pass",
+                      round_summary._cold_warm_line(entry))
+        kind = round_summary.b02_cell(base, "kind", "airflow-k8s")
+        self.assertEqual((kind["cold"]["elapsed_ms"]["p50"], kind["warm"]["elapsed_ms"]["p50"]),
+                         (76554.46, 51559.69))
+        self.assertIsNone(kind["warm"]["stop_ms"])
+        self.assertNotIn("stop p50", round_summary._cold_warm_line(kind))
+        missing = round_summary.b02_cell(base, "kind", "no-such-engine")
+        self.assertFalse(missing["recorded"])
+        self.assertEqual(round_summary._cold_warm_line(missing),
+                         "- kind/no-such-engine: not recorded")
 
 
 if __name__ == "__main__":
