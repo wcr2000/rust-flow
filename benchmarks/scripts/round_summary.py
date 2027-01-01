@@ -220,6 +220,56 @@ def b02_records(root: Path, pairs: list[tuple]) -> list[dict]:
     return [b02_cell(root, profile, engine) for profile, engine in pairs]
 
 
+# idle baseline: the round's <profile>/raw/B01/<engine>/summary.json (RSI-031)
+B01_DIR = ("raw", "B01")
+
+
+def b01_cell(root: Path, profile: str, engine: str) -> dict:
+    """One engine's recorded B01 idle-baseline summary (RSI-031).
+
+    ``BENCHMARK_PROTOCOL.md`` publication template bullet 4 asks for core vs
+    total memory beside cold vs warm.  The B01 sweep samples 600 s of idle per
+    profile and engine and records the core RSS and total memory distributions
+    (p50/p95/min/max MiB), the health-check counts, the launch-to-healthy and
+    start-to-ready milliseconds, the last per-component samples and the B01
+    correctness verdict.  Those are read as recorded; a round without the file
+    yields ``recorded`` False (the summary prints ``not recorded``), never zeros.
+    """
+    path = root / profile / B01_DIR[0] / B01_DIR[1] / engine / "summary.json"
+    entry = {"profile": profile, "engine": engine, "recorded": False, "path": None}
+    if not path.is_file():
+        return entry
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return entry
+    if not isinstance(data, dict):
+        return entry
+    health = data.get("health_checks") if isinstance(data.get("health_checks"), dict) else {}
+    correctness = data.get("correctness") if isinstance(data.get("correctness"), dict) else {}
+    components = data.get("last_components") if isinstance(data.get("last_components"), dict) else {}
+    entry.update({
+        "recorded": True,
+        "path": path.relative_to(root).as_posix(),
+        "idle_seconds": data.get("idle_seconds"),
+        "interval_s": data.get("interval_s"),
+        "samples": data.get("samples"),
+        "startup_ms": data.get("startup_ms"),
+        "startup_ready_ms": data.get("startup_ready_ms"),
+        "core_rss_mib": _dist(data.get("core_rss_mib")),
+        "total_mem_mib": _dist(data.get("total_mem_mib")),
+        "health": {"checked": health.get("checked"), "ok": health.get("ok")},
+        "components": {str(k): v for k, v in components.items()},
+        "pass": correctness.get("pass"),
+    })
+    return entry
+
+
+def b01_records(root: Path, pairs: list[tuple]) -> list[dict]:
+    """The round's B01 idle-baseline record for every (profile, engine) cell pair."""
+    return [b01_cell(root, profile, engine) for profile, engine in pairs]
+
+
 # unsupported cases: the na.txt note run_suite.sh leaves where the driver
 # refused a cell as not supported (RSI-030)
 UNSUPPORTED_FILE = "na.txt"
@@ -381,6 +431,7 @@ def build(root: Path, caveats: list[str] | None = None,
         "correctness": {"failures": gate["failures"],
                         "lost_or_duplicated": gate["lost_or_duplicated"], "w3": gate["w3"]},
         "cold_warm": b02_records(root, pairs),
+        "idle": b01_records(root, pairs),
         "unsupported": unsupported_cases(root),
         "caveats": list(caveats or []),
         "reviewer": reviewer or None,
@@ -544,6 +595,66 @@ def _cold_warm_lines(entries: list[dict] | None) -> list[str]:
     return lines
 
 
+def _mib_text(label: str, dist: dict | None) -> str | None:
+    """A recorded B01 memory distribution as ``<label> p50 X [min-max] MiB (n N)``."""
+    if not dist or dist.get("p50") is None or dist.get("min") is None or dist.get("max") is None:
+        return None
+    return (f"{label} p50 {_fmt(float(dist['p50']))} "
+            f"[{_fmt(float(dist['min']))}-{_fmt(float(dist['max']))}] MiB (n {dist.get('n')})")
+
+
+def _idle_line(entry: dict) -> str:
+    """One profile/engine pair's recorded B01 idle baseline (RSI-031)."""
+    name = f"{entry['profile']}/{entry['engine']}"
+    if not entry.get("recorded"):
+        return f"- {name}: not recorded"
+    bits = []
+    idle = []
+    if entry.get("idle_seconds") is not None:
+        span = f"idle {_fmt(float(entry['idle_seconds']))} s"
+        if entry.get("interval_s") is not None:
+            span += f" at {_fmt(float(entry['interval_s']))} s intervals"
+        if entry.get("samples") is not None:
+            span += f" ({entry['samples']} samples)"
+        idle.append(span)
+    memory = [text for text in (_mib_text(label, entry.get(field))
+                                for label, field in (("core RSS", "core_rss_mib"),
+                                                     ("total mem", "total_mem_mib")))
+              if text]
+    start = [f"{label} {_fmt(float(entry[field]))} ms"
+             for label, field in (("startup", "startup_ms"), ("start-to-ready", "startup_ready_ms"))
+             if entry.get(field) is not None]
+    bits += [", ".join(group) for group in (idle, memory, start) if group]
+    health = entry.get("health") or {}
+    if health.get("checked") is not None:
+        bits.append(f"health {health.get('ok')}/{health['checked']} ok")
+    comps = entry.get("components") or {}
+    if comps:
+        bits.append("components " + ", ".join(
+            f"{key} {_fmt(float(value))}" if isinstance(value, (int, float)) else f"{key} {value}"
+            for key, value in comps.items()))
+    if entry.get("pass") is not None:
+        bits.append("correctness " + ("pass" if entry["pass"] else "FAIL"))
+    return f"- {name}: " + "; ".join(bits)
+
+
+def _idle_lines(entries: list[dict] | None) -> list[str]:
+    """The protocol template's idle core-vs-total memory evidence, as recorded (RSI-031)."""
+    lines = ["## Idle baseline (B01)"]
+    entries = entries or []
+    if not any(e.get("recorded") for e in entries):
+        lines.append("- not recorded in this round — no <profile>/raw/B01/<engine>/summary.json "
+                     "(BENCHMARK_PROTOCOL.md publication template: core vs total memory)")
+        return lines
+    lines.append("- B01 idle baseline: idle sampled per profile and engine; core RSS and total "
+                 "memory p50 [min-max] across samples, startup and start-to-ready ms, health "
+                 "checks ok/checked and last components, from each engine's "
+                 "<profile>/raw/B01/<engine>/summary.json")
+    for entry in entries:
+        lines.append(_idle_line(entry))
+    return lines
+
+
 def _unsupported_lines(entries: list[dict] | None) -> list[str]:
     """The protocol template's unsupported cases, as recorded (RSI-030)."""
     entries = entries or []
@@ -616,6 +727,8 @@ def render(result: dict) -> str:
     lines += _unsupported_lines(result.get("unsupported"))
     lines.append("")
     lines += _cold_warm_lines(result.get("cold_warm"))
+    lines.append("")
+    lines += _idle_lines(result.get("idle"))
     lines.append("")
     lines.append("## Caveats")
     if not result["caveats"] and not result["unmeasured"] and not result.get("unmeasured_resources"):

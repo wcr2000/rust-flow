@@ -240,6 +240,17 @@ the driver refused a cell as not supported (RSI-030): `round_summary.py` reads e
 `kind/w6_notify_branches/rustflow-k8s/repeat-00`; an empty file is not a record), and
 `- unsupported cases (N/A): none recorded` for a round with none.
 
+The round's idle baseline (B01) is the remaining recorded half of the template's fourth
+bullet (RSI-031): the `## Idle baseline (B01)` section reads each engine's recorded idle
+summary (`<profile>/raw/B01/<engine>/summary.json`) and prints one line per profile/engine
+pair — idle seconds at the sampling interval (samples), core RSS and total memory p50
+[min-max] MiB (n), startup and start-to-ready ms, health checks ok/checked, the last
+per-component samples and the B01 correctness verdict. On the 2026-12-21 copy the six lines
+equal the round README's B01 table (single host `rustflow`: 600 samples at 1 s, core RSS
+p50 `6.19` [6.19-6.19] MiB, total `9.30` [9.04-9.77] MiB, health 10/10 ok); a round with no
+B01 file reads `not recorded in this round — no <profile>/raw/B01/<engine>/summary.json`
+(never zeros).
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.

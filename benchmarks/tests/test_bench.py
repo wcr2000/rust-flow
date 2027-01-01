@@ -2592,6 +2592,91 @@ class RoundSummaryTests(unittest.TestCase):
         self.assertEqual(round_summary._cold_warm_line(missing),
                          "- kind/no-such-engine: not recorded")
 
+    def write_b01(self, root, profile, engine, *, idle_seconds=600.0, interval_s=1.0,
+                  samples=600, passed=True):
+        """A B01 idle-baseline summary in the round's recorded shape."""
+        d = root / profile / "raw" / "B01" / engine
+        d.mkdir(parents=True, exist_ok=True)
+
+        def dist(values):
+            return {"n": len(values), "p50": statistics.median(values), "p95": max(values),
+                    "min": min(values), "max": max(values)}
+
+        data = {"engine": engine, "profile": profile, "idle_seconds": idle_seconds,
+                "interval_s": interval_s, "startup_ms": 845.35, "startup_ready_ms": 145.69,
+                "startup_detail": "ok", "health_detail": "ok", "samples": samples,
+                "core_rss_mib": dist([6.19, 6.19]), "total_mem_mib": dist([9.04, 9.76]),
+                "health_checks": {"checked": 10, "ok": 10, "last": "ok"},
+                "last_components": {"rustflow": 9.53},
+                "correctness": {"pass": passed, "reason": "healthy during idle"}}
+        (d / "summary.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def test_idle_baseline_is_reported_from_the_b01_records(self):
+        """RSI-031: the protocol template's core vs total memory is read from B01."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_b01(root, "single-host", "rustflow")
+            result = round_summary.build(root)
+            entry = next(e for e in result["idle"]
+                         if (e["profile"], e["engine"]) == ("single-host", "rustflow"))
+            self.assertTrue(entry["recorded"])
+            self.assertEqual(entry["path"], "single-host/raw/B01/rustflow/summary.json")
+            self.assertEqual(entry["samples"], 600)
+            self.assertEqual(entry["core_rss_mib"],
+                             {"n": 2, "p50": 6.19, "p95": 6.19, "min": 6.19, "max": 6.19})
+            self.assertAlmostEqual(entry["total_mem_mib"]["p50"], 9.4, places=6)
+            self.assertEqual(entry["health"], {"checked": 10, "ok": 10})
+            self.assertEqual(entry["components"], {"rustflow": 9.53})
+            self.assertTrue(entry["pass"])
+            text = round_summary.render(result)
+            self.assertIn("## Idle baseline (B01)\n", text)
+            self.assertIn("- single-host/rustflow: idle 600.00 s at 1.00 s intervals "
+                          "(600 samples); core RSS p50 6.19 [6.19-6.19] MiB (n 2), total mem "
+                          "p50 9.40 [9.04-9.76] MiB (n 2); startup 845.35 ms, start-to-ready "
+                          "145.69 ms; health 10/10 ok; components rustflow 9.53; "
+                          "correctness pass", text)
+            self.assertIn("- kind/rustflow-k8s: not recorded", text)
+            self.assertNotIn("None", text)
+
+    def test_a_round_without_b01_records_says_idle_baseline_is_not_recorded(self):
+        """A round with no B01 sweep prints one not-recorded line, never zeros."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertEqual(len(result["idle"]), 6)
+            self.assertTrue(all(e["recorded"] is False for e in result["idle"]))
+            text = round_summary.render(result)
+            self.assertIn("## Idle baseline (B01)\n- not recorded in this round — no "
+                          "<profile>/raw/B01/<engine>/summary.json", text)
+            self.assertNotIn("- single-host/rustflow: not recorded", text)
+
+    def test_committed_round_idle_baseline_matches_the_recorded_readme_table(self):
+        """The B01 line reproduces the committed round README's idle table."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        entry = round_summary.b01_cell(base, "single-host", "rustflow")
+        self.assertTrue(entry["recorded"])
+        self.assertEqual((entry["samples"], entry["interval_s"], entry["idle_seconds"]),
+                         (600, 1.0, 600.0))
+        self.assertEqual(entry["core_rss_mib"]["p50"], 6.19)
+        self.assertEqual(entry["total_mem_mib"]["p50"], 9.3)
+        self.assertEqual(entry["health"], {"checked": 10, "ok": 10})
+        self.assertIn("- single-host/rustflow: idle 600.00 s at 1.00 s intervals (600 samples); "
+                      "core RSS p50 6.19 [6.19-6.19] MiB (n 600), total mem p50 9.30 "
+                      "[9.04-9.77] MiB (n 600); startup 845.35 ms, start-to-ready 145.69 ms; "
+                      "health 10/10 ok; components rustflow 9.53; correctness pass",
+                      round_summary._idle_line(entry))
+        kind = round_summary.b01_cell(base, "kind", "airflow-k8s")
+        self.assertEqual((kind["samples"], kind["interval_s"]), (40, 15.0))
+        self.assertIn("core RSS p50 1003.00 [925.00-1069.00] MiB (n 40), total mem p50 "
+                      "1054.00 [975.00-1120.00] MiB (n 40)", round_summary._idle_line(kind))
+        self.assertIn("health 9/9 ok", round_summary._idle_line(kind))
+        self.assertIn("components api-server 291.00", round_summary._idle_line(kind))
+        missing = round_summary.b01_cell(base, "kind", "no-such-engine")
+        self.assertFalse(missing["recorded"])
+        self.assertEqual(round_summary._idle_line(missing), "- kind/no-such-engine: not recorded")
+
     def test_unsupported_case_notes_are_reported_from_the_recorded_files(self):
         """RSI-030: the protocol template's unsupported cases are the recorded na.txt notes."""
         with tempfile.TemporaryDirectory() as td:
