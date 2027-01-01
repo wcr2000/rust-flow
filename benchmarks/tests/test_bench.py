@@ -2592,6 +2592,61 @@ class RoundSummaryTests(unittest.TestCase):
         self.assertEqual(round_summary._cold_warm_line(missing),
                          "- kind/no-such-engine: not recorded")
 
+    def test_unsupported_case_notes_are_reported_from_the_recorded_files(self):
+        """RSI-030: the protocol template's unsupported cases are the recorded na.txt notes."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            na = root / "kind" / "raw" / "measured" / "w6_notify_branches" / "rustflow-k8s" / "repeat-00"
+            na.mkdir(parents=True)
+            (na / "na.txt").write_text(
+                "N/A: w6_notify_branches is not_supported_until RF-112 (#24)\n", encoding="utf-8")
+            empty = root / "kind" / "raw" / "measured" / "w2_fanout_mapped" / "rustflow-k8s" / "repeat-00"
+            empty.mkdir(parents=True)
+            (empty / "na.txt").write_text("", encoding="utf-8")
+            result = round_summary.build(root)
+            self.assertEqual(result["unsupported"], [{
+                "profile": "kind", "workload": "w6_notify_branches", "engine": "rustflow-k8s",
+                "repeat": 0,
+                "path": "kind/raw/measured/w6_notify_branches/rustflow-k8s/repeat-00/na.txt",
+                "note": "N/A: w6_notify_branches is not_supported_until RF-112 (#24)"}])
+            text = round_summary.render(result)
+            self.assertIn("- unsupported cases (N/A): 1 recorded — a cell the driver refused as not "
+                          "supported, never a measured cell\n"
+                          "  - kind/w6_notify_branches/rustflow-k8s/repeat-00: N/A: w6_notify_branches "
+                          "is not_supported_until RF-112 (#24)", text)
+            self.assertNotIn("w2_fanout_mapped", text)
+
+    def test_a_round_without_unsupported_cases_says_none_recorded(self):
+        """A round with no na.txt record prints one none-recorded line, never a blank line."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertEqual(result["unsupported"], [])
+            text = round_summary.render(result)
+            self.assertIn("- unsupported cases (N/A): none recorded\n", text)
+
+    def test_committed_round_unsupported_cases_match_the_recorded_na_notes(self):
+        """The committed 2026-12-21 round's two N/A cells render from their na.txt files."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        entries = round_summary.unsupported_cases(base)
+        self.assertEqual([(e["profile"], e["workload"], e["engine"], e["repeat"]) for e in entries],
+                         [("kind", "w2_fanout_mapped", "rustflow-k8s", 0),
+                          ("kind", "w6_notify_branches", "rustflow-k8s", 0)])
+        self.assertEqual(entries[0]["note"], "N/A: w2_fanout_mapped is not_supported_until "
+                                             "RF-117 (#29), RF-111 (#23), RF-112 (#24)")
+        self.assertEqual(entries[1]["note"],
+                         "N/A: w6_notify_branches is not_supported_until RF-112 (#24)")
+        lines = round_summary._unsupported_lines(entries)
+        self.assertEqual(lines[0], "- unsupported cases (N/A): 2 recorded — a cell the driver "
+                                    "refused as not supported, never a measured cell")
+        self.assertEqual(lines[1], "  - kind/w2_fanout_mapped/rustflow-k8s/repeat-00: N/A: "
+                                   "w2_fanout_mapped is not_supported_until RF-117 (#29), "
+                                   "RF-111 (#23), RF-112 (#24)")
+        self.assertEqual(lines[2], "  - kind/w6_notify_branches/rustflow-k8s/repeat-00: N/A: "
+                                   "w6_notify_branches is not_supported_until RF-112 (#24)")
+
 
 if __name__ == "__main__":
     unittest.main()

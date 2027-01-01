@@ -52,6 +52,12 @@ The fourth bullet's cold vs warm start is rendered from the round's B02 sweep
 distributions and the ok / state-retained counts; a pair the round has no B02
 file for reads ``not recorded``, never zero.
 
+The third bullet's unsupported cases are the ``na.txt`` notes ``run_suite.sh``
+leaves where the driver refused a cell as not supported (RSI-030): every note
+under ``<profile>/raw/measured*/<workload>/<engine>/repeat-NN/`` is printed
+under Correctness as recorded; a round with none reads ``none recorded`` and
+an empty file is not a record.
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -214,6 +220,43 @@ def b02_records(root: Path, pairs: list[tuple]) -> list[dict]:
     return [b02_cell(root, profile, engine) for profile, engine in pairs]
 
 
+# unsupported cases: the na.txt note run_suite.sh leaves where the driver
+# refused a cell as not supported (RSI-030)
+UNSUPPORTED_FILE = "na.txt"
+
+
+def unsupported_cases(root: Path) -> list[dict]:
+    """Every recorded N/A note under the round's measured tree (RSI-030).
+
+    ``run_suite.sh`` writes ``na.txt`` beside a repeat directory and skips that
+    cell when the driver refuses it as not supported (the 2026-12-21 round
+    records two kind ``rustflow-k8s`` cells this way).  ``BENCHMARK_PROTOCOL.md``
+    publication template bullet 3 asks for the unsupported cases, so each
+    non-empty note is read as recorded; an empty file is not a record and a
+    round with none yields an empty list (the summary prints ``none recorded``).
+    """
+    found = []
+    for path in sorted(root.rglob(UNSUPPORTED_FILE)):
+        rel = path.relative_to(root).parts
+        if len(rel) != 7:
+            continue
+        profile, raw, measured, workload, engine, rep, _name = rel
+        m = criterion3_gate.REPEAT_RE.match(rep)
+        if raw != "raw" or not criterion3_gate.MEASURED_RE.match(measured) or m is None:
+            continue
+        try:
+            note = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if not note:
+            continue
+        found.append({"profile": profile, "workload": workload, "engine": engine,
+                      "repeat": int(m.group(1)), "path": path.relative_to(root).as_posix(),
+                      "note": " ".join(note.split())})
+    found.sort(key=lambda r: (r["profile"], r["workload"], r["engine"], r["repeat"]))
+    return found
+
+
 OVERLAY_MANIFEST = "overlay.json"
 # the manifest fields a publication summary prints, and the overlay records
 MANIFEST_KEEP = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version")
@@ -338,6 +381,7 @@ def build(root: Path, caveats: list[str] | None = None,
         "correctness": {"failures": gate["failures"],
                         "lost_or_duplicated": gate["lost_or_duplicated"], "w3": gate["w3"]},
         "cold_warm": b02_records(root, pairs),
+        "unsupported": unsupported_cases(root),
         "caveats": list(caveats or []),
         "reviewer": reviewer or None,
         "reproduction": reproduction,
@@ -500,6 +544,19 @@ def _cold_warm_lines(entries: list[dict] | None) -> list[str]:
     return lines
 
 
+def _unsupported_lines(entries: list[dict] | None) -> list[str]:
+    """The protocol template's unsupported cases, as recorded (RSI-030)."""
+    entries = entries or []
+    if not entries:
+        return ["- unsupported cases (N/A): none recorded"]
+    lines = [f"- unsupported cases (N/A): {len(entries)} recorded — a cell the driver "
+             "refused as not supported, never a measured cell"]
+    for e in entries:
+        lines.append(f"  - {e['profile']}/{e['workload']}/{e['engine']}/"
+                     f"repeat-{e['repeat']:02d}: {e['note']}")
+    return lines
+
+
 def render(result: dict) -> str:
     """The protocol's Publication template as markdown for a publishable round."""
     lines = [f"# RustFlow benchmark round {result['round']} — publication summary", ""]
@@ -556,6 +613,7 @@ def render(result: dict) -> str:
             f"{e} " + " | ".join(criterion3_gate.states_text(sig) for sig in sigs)
             for e, sigs in w["engines"].items())
         lines.append(f"- {criterion3_gate.W3_WORKLOAD} outcomes, {profile}: {engines} — {w['verdict']}")
+    lines += _unsupported_lines(result.get("unsupported"))
     lines.append("")
     lines += _cold_warm_lines(result.get("cold_warm"))
     lines.append("")
