@@ -82,6 +82,14 @@ driver waited (``waited_ms``) and how many were still pending
 Correctness; a cell with none is not printed and a round with none reads
 ``not recorded``.  ``--json`` carries ``drain`` per cell.
 
+The first bullet's hardware record is completed by the host limits
+``env_manifest.sh`` records beside the CPU and memory (RSI-035):
+``host.cpu_governor`` (power setting), ``host.cgroup`` (container/cgroup) and
+``host.fs_of_tmp`` (the ``/tmp`` filesystem) are printed as one
+``- host limits:`` line per manifest.  A manifest that recorded none of the
+three prints no such line; a recorded value is printed as recorded (a
+``df -T`` output keeps its data row).
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -591,8 +599,45 @@ def _one_line(value) -> str:
     return " ".join(str(value or "").split())
 
 
+HOST_LIMIT_FIELDS = (("cpu_governor", "power governor"), ("cgroup", "cgroup"),
+                     ("fs_of_tmp", "tmp fs"))
+
+
+def _limit_text(value) -> str:
+    """A recorded host-limit value on one line; a ``df -T`` record keeps its data row."""
+    rows = [ln.strip() for ln in str(value or "").splitlines() if ln.strip()]
+    if len(rows) > 1 and rows[0].lower().startswith("filesystem"):
+        rows = rows[1:]
+    return " ".join(" ".join(rows).split())
+
+
+def host_limits(record: dict) -> dict:
+    """The manifest's recorded storage, cgroup and power-setting facts (RSI-035).
+
+    Reads ``host.cpu_governor``, ``host.cgroup`` and ``host.fs_of_tmp`` as
+    ``env_manifest.sh`` records them; a field the manifest did not record is
+    absent from the dict, never invented.
+    """
+    host = (record or {}).get("host") or {}
+    out = {}
+    for key, _label in HOST_LIMIT_FIELDS:
+        text = _limit_text(host.get(key))
+        if text:
+            out[key] = text
+    return out
+
+
+def _host_limits_line(record: dict) -> str | None:
+    """One manifest's recorded host limits, or None when it recorded none."""
+    limits = host_limits(record)
+    if not limits:
+        return None
+    return "- host limits: " + "; ".join(
+        f"{label} {limits[key]}" for key, label in HOST_LIMIT_FIELDS if key in limits)
+
+
 def _manifest_lines(record: dict) -> list[str]:
-    """One manifest's recorded facts (repo, host, tools, images, chart)."""
+    """One manifest's recorded facts (repo, host, host limits, tools, images, chart)."""
     lines = []
     host = record.get("host") or {}
     repo = record.get("repo") or {}
@@ -604,6 +649,9 @@ def _manifest_lines(record: dict) -> list[str]:
         lines.append(f"- host: {host.get('os', 'unknown')}, kernel {host.get('kernel', 'unknown')}, "
                      f"{host.get('cpu_model', 'unknown')} ({host.get('cpus_online', '?')} CPUs), "
                      f"mem_total {host.get('mem_total', 'unknown')}")
+    limits = _host_limits_line(record)
+    if limits:
+        lines.append(limits)
     tools = record.get("tools") or {}
     if tools:
         lines.append("- tools: " + ", ".join(f"{k} {_one_line(v)}" for k, v in sorted(tools.items())))

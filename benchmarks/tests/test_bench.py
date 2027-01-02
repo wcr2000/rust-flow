@@ -2060,7 +2060,7 @@ class RoundSummaryTests(unittest.TestCase):
         (d / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
         return d
 
-    def write_manifest(self, root, profile):
+    def write_manifest(self, root, profile, limits=None):
         raw = {"profile": profile, "collected_utc": "2026-12-21T10:02:52Z",
                "host": {"os": "Ubuntu 24.04 LTS", "kernel": "6.6.87", "cpu_model": "Test CPU",
                         "cpus_online": 16, "mem_total": "24608956 kB"},
@@ -2071,6 +2071,7 @@ class RoundSummaryTests(unittest.TestCase):
                         "workloads_sha256": "5119c69e  /x/workloads.json"},
                "images": {"rustflow": "sha256:3a6d", "airflow": "sha256:aba1"},
                "airflow_chart_version": "1.22.0"}
+        raw["host"].update(limits or {})
         d = root / profile / "raw" / "measured"
         d.mkdir(parents=True, exist_ok=True)
         (d / f"manifest-{profile}.json").write_text(json.dumps(raw), encoding="utf-8")
@@ -3013,6 +3014,57 @@ class RoundSummaryTests(unittest.TestCase):
                          "waited ms p50 371.00 [342.00-372.00]; still pending 0")
         self.assertEqual(round_summary.cell_drain(base, rows, "single-host", "w1_sequential",
                                                   "rustflow")["recorded"], 0)
+
+    def test_host_limits_are_reported_from_the_recorded_manifest(self):
+        """A manifest's recorded power setting, cgroup and tmp fs print as one line (RSI-035)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_manifest(root, "single-host", limits={
+                "cpu_governor": "powersave",
+                "cgroup": "cgroup2fs",
+                "fs_of_tmp": "Filesystem     Type  1K-blocks     Used Available Use% Mounted on\n"
+                             "/dev/sdf       ext4 1055762868 17636620 984422776   2% /"})
+            self.write_manifest(root, "kind", limits={"cgroup": "cgroup2fs"})
+            text = round_summary.render(round_summary.build(root))
+            self.assertIn("- host limits: power governor powersave; cgroup cgroup2fs; tmp fs "
+                          "/dev/sdf ext4 1055762868 17636620 984422776 2% /\n", text)
+            self.assertIn("- host limits: cgroup cgroup2fs\n", text)
+            self.assertNotIn("Filesystem", text)
+            section = text[text.index("### single-host"):]
+            host_line = section.index("- host: Ubuntu 24.04 LTS")
+            limits_line = section.index("- host limits: power governor powersave")
+            tools_line = section.index("- tools: docker 29.1.3")
+            self.assertLess(host_line, limits_line)
+            self.assertLess(limits_line, tools_line)
+
+    def test_a_manifest_without_host_limits_prints_no_host_limits_line(self):
+        """A manifest that recorded none of the three limits gets no line, never zeros (RSI-035)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_manifest(root, "single-host")
+            self.write_manifest(root, "kind")
+            result = round_summary.build(root)
+            self.assertEqual(round_summary.host_limits(result["versions"]["single-host"]), {})
+            self.assertIsNone(round_summary._host_limits_line(result["versions"]["kind"]))
+            self.assertNotIn("- host limits:", round_summary.render(result))
+
+    def test_committed_round_host_limits_match_the_recorded_manifest(self):
+        """The committed round's host limits are its manifest's recorded values (RSI-035)."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        single = round_summary.manifest(base, "single-host")
+        self.assertEqual(round_summary.host_limits(single), {
+            "cpu_governor": "cat: /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor: "
+                            "No such file or directory",
+            "cgroup": "cgroup2fs",
+            "fs_of_tmp": "/dev/sdf ext4 1055762868 17636620 984422776 2% /"})
+        self.assertEqual(round_summary._host_limits_line(single),
+                         "- host limits: power governor cat: /sys/devices/system/cpu/cpu0/cpufreq/"
+                         "scaling_governor: No such file or directory; cgroup cgroup2fs; tmp fs "
+                         "/dev/sdf ext4 1055762868 17636620 984422776 2% /")
+        kind = round_summary.host_limits(round_summary.manifest(base, "kind"))
+        self.assertEqual(kind["fs_of_tmp"], "/dev/sdf ext4 1055762868 17693172 984366224 2% /")
 
 
 if __name__ == "__main__":
