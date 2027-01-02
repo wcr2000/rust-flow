@@ -167,7 +167,8 @@ def check_record(rerun: Path, source: Path, base: Path, target: Path) -> None:
 
 
 # the manifest fields a publication summary prints (round_summary.py)
-MANIFEST_KEEP = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version")
+MANIFEST_KEEP = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version",
+                 "durability")
 
 
 def rerun_manifests(rerun: Path) -> dict:

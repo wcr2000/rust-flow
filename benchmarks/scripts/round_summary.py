@@ -90,6 +90,12 @@ The first bullet's hardware record is completed by the host limits
 three prints no such line; a recorded value is printed as recorded (a
 ``df -T`` output keeps its data row).
 
+The same bullet's durability item is recorded by ``env_manifest.sh`` in a
+``durability`` block and printed as one ``- durability:`` line per manifest
+(RSI-037): ``rustflow_store``, ``rustflow_auth``, ``airflow_metadata_db`` and
+``airflow_auth`` as the harness config sets them.  A manifest without the
+block (the committed 2026-12-21 manifests predate it) prints no line.
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -433,7 +439,8 @@ def unsupported_cases(root: Path) -> list[dict]:
 
 OVERLAY_MANIFEST = "overlay.json"
 # the manifest fields a publication summary prints, and the overlay records
-MANIFEST_KEEP = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version")
+MANIFEST_KEEP = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version",
+                 "durability")
 
 
 def overlay_record(root: Path) -> dict | None:
@@ -478,8 +485,7 @@ def manifest(root: Path, profile: str) -> dict | None:
         raw = json.loads(found[0].read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    keep = ("collected_utc", "host", "tools", "repo", "images", "airflow_chart_version")
-    out = {k: raw.get(k) for k in keep if k in raw}
+    out = {k: raw.get(k) for k in MANIFEST_KEEP if k in raw}
     out["path"] = found[0].relative_to(root).as_posix()
     return out
 
@@ -651,8 +657,41 @@ def _host_limits_line(record: dict) -> str | None:
         f"{label} {limits[key]}" for key, label in HOST_LIMIT_FIELDS if key in limits)
 
 
+DURABILITY_FIELDS = (("rustflow_store", "RustFlow state"), ("rustflow_auth", "RustFlow auth"),
+                     ("airflow_metadata_db", "Airflow metadata DB"),
+                     ("airflow_auth", "Airflow auth"))
+
+
+def durability(record: dict) -> dict:
+    """The manifest's recorded durability and auth facts (RSI-037).
+
+    Reads the ``durability`` block ``env_manifest.sh`` writes
+    (``rustflow_store``, ``rustflow_auth``, ``airflow_metadata_db``,
+    ``airflow_auth``); a field the manifest did not record is absent from the
+    dict, never invented, and a manifest without the block returns ``{}``.
+    """
+    block = (record or {}).get("durability")
+    if not isinstance(block, dict):
+        return {}
+    out = {}
+    for key, _label in DURABILITY_FIELDS:
+        text = _one_line(block.get(key))
+        if text:
+            out[key] = text
+    return out
+
+
+def _durability_line(record: dict) -> str | None:
+    """One manifest's recorded durability and auth facts, or None when it recorded none."""
+    facts = durability(record)
+    if not facts:
+        return None
+    return "- durability: " + "; ".join(
+        f"{label} {facts[key]}" for key, label in DURABILITY_FIELDS if key in facts)
+
+
 def _manifest_lines(record: dict) -> list[str]:
-    """One manifest's recorded facts (repo, host, host limits, tools, images, chart)."""
+    """One manifest's recorded facts (repo, host, host limits, tools, images, chart, durability)."""
     lines = []
     host = record.get("host") or {}
     repo = record.get("repo") or {}
@@ -675,6 +714,9 @@ def _manifest_lines(record: dict) -> list[str]:
         lines.append("- images: " + ", ".join(f"{k} {_one_line(v)}" for k, v in sorted(images.items())))
     if record.get("airflow_chart_version"):
         lines.append(f"- airflow chart: {record['airflow_chart_version']}")
+    facts = _durability_line(record)
+    if facts:
+        lines.append(facts)
     return lines
 
 
