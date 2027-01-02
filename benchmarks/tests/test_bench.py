@@ -2949,6 +2949,71 @@ class RoundSummaryTests(unittest.TestCase):
             "failed attempts 6 (expected by design); runs triggered 30, seen 30; run states "
             "failed 3, success 27")
 
+    def test_each_cell_reports_its_recorded_cron_window_drain(self):
+        """A cell's cron window drain comes from each repeat's recorded window.json (RSI-034)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            cell = root / "single-host" / "raw" / "measured" / "w1_sequential" / "rustflow"
+            for i, waited in enumerate((1000, 1200)):
+                (cell / f"repeat-{i:02d}" / "window.json").write_text(json.dumps(
+                    {"kind": "cron", "drain": {"drained": True, "waited_ms": waited,
+                                               "still_pending": 0}}), encoding="utf-8")
+            stalled = (root / "kind" / "raw" / "measured" / "w1_sequential" / "airflow-k8s"
+                       / "repeat-00" / "window.json")
+            stalled.write_text(json.dumps(
+                {"kind": "cron", "drain": {"drained": False, "waited_ms": 3600000,
+                                           "still_pending": 38}}), encoding="utf-8")
+            result = round_summary.build(root)
+            part = self.cell(result, "single-host", "w1_sequential", "rustflow")["drain"]
+            self.assertEqual((part["recorded"], part["repeats"], part["drained"],
+                              part["still_pending"], part["waited_ms"]),
+                             (2, 3, 2, 0, [1000.0, 1200.0]))
+            text = round_summary.render(result)
+            self.assertIn("- cron window drain per cell", text)
+            self.assertIn("  - single-host/w1_sequential/rustflow: 2/2 repeats drained; waited ms "
+                          "p50 1100.00 [1000.00-1200.00]; still pending 0 "
+                          "(recorded in 2 of 3 repeats)\n", text)
+            self.assertIn("  - kind/w1_sequential/airflow-k8s: 0/1 repeats drained; waited ms "
+                          "p50 3600000.00 [3600000.00-3600000.00]; still pending 38 "
+                          "(recorded in 1 of 3 repeats)\n", text)
+            self.assertNotIn("airflow-local: 0/", text)
+            self.assertLess(text.index("- cron window drain per cell"),
+                            text.index("- unsupported cases (N/A)"))
+
+    def test_a_round_without_drain_records_says_not_recorded(self):
+        """A round whose repeats recorded no drain says so, never zeros (RSI-034)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            self.assertTrue(all(c["drain"]["recorded"] == 0 for c in result["cells"]))
+            text = round_summary.render(result)
+            self.assertIn("- cron window drain: not recorded in this round — no repeat's "
+                          "window.json records a drain (cron windows only, ADR-041)\n", text)
+            self.assertNotIn("cron window drain per cell", text)
+
+    def test_committed_round_cron_drain_matches_the_recorded_window(self):
+        """The committed round's drain records equal its w5 window.json files (RSI-034)."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        rows = criterion3_gate.repeats(base)
+        stalled = round_summary.cell_drain(base, rows, "kind", "w5_cron_fleet", "airflow-k8s")
+        self.assertEqual((stalled["recorded"], stalled["drained"], stalled["still_pending"],
+                          stalled["waited_ms"]), (3, 0, 113, [3600761.0, 3602086.0, 3600394.0]))
+        self.assertEqual(round_summary._drain_line(stalled),
+                         "  - kind/w5_cron_fleet/airflow-k8s: 0/3 repeats drained; waited ms "
+                         "p50 3600761.00 [3600394.00-3602086.00]; still pending 113")
+        drained = round_summary.cell_drain(base, rows, "single-host", "w5_cron_fleet", "rustflow")
+        self.assertEqual((drained["drained"], drained["recorded"], drained["still_pending"],
+                          drained["waited_ms"]), (3, 3, 0, [1002.0, 1002.0, 1002.0]))
+        local = round_summary.cell_drain(base, rows, "single-host", "w5_cron_fleet",
+                                         "airflow-local")
+        self.assertEqual(round_summary._drain_line(local),
+                         "  - single-host/w5_cron_fleet/airflow-local: 3/3 repeats drained; "
+                         "waited ms p50 371.00 [342.00-372.00]; still pending 0")
+        self.assertEqual(round_summary.cell_drain(base, rows, "single-host", "w1_sequential",
+                                                  "rustflow")["recorded"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -73,6 +73,15 @@ the run states.  A cell whose repeats recorded none of those fields reads
 ``not recorded`` — never zeros — and a partial record says how many repeats it
 covers.  ``--json`` carries ``effects`` per cell.
 
+The cron window drain outcome recorded beside the window is rendered too
+(RSI-034): a cron repeat's ``window.json`` ``drain`` records whether the runs
+still in flight finished when the window closed (``drained``), how long the
+driver waited (``waited_ms``) and how many were still pending
+(``still_pending``) — the property criterion 3's cron repeats failed on in
+2026-12-21 (ADR-041).  Each cell that recorded one gets one line under
+Correctness; a cell with none is not printed and a round with none reads
+``not recorded``.  ``--json`` carries ``drain`` per cell.
+
 Exit codes: 0 summary printed/written; 1 ``--check`` and criterion 3 not met;
 2 refusal (not met, or not a directory) with the reason on stderr and nothing
 written.
@@ -322,6 +331,46 @@ def cell_effects(summaries: list[dict], repeats: int) -> dict:
             "runs_triggered": triggered, "runs_seen": seen, "run_states": states}
 
 
+# cron window drain (RSI-034): the record the driver writes into a cron
+# repeat's window.json when the window closes (ADR-041)
+DRAIN_FIELDS = ("drained", "waited_ms", "still_pending")
+
+
+def cell_drain(root: Path, rows: list[dict], profile: str, workload: str,
+               engine: str) -> dict:
+    """The cron window drain outcome a cell's repeats recorded (RSI-034).
+
+    ``driver.py`` closes a cron window by draining the runs still in flight and
+    writes what happened into the repeat's ``window.json`` ``drain``
+    (``drained``, ``waited_ms``, ``still_pending``); only a cron window records
+    one.  A repeat whose ``window.json`` has no ``drain`` is left out of the
+    counts and counted in ``recorded`` only, so a partial record says how many
+    repeats it covers and a cell with none reads ``recorded`` 0 — never a
+    default and never zeros passed off as a drain.
+    """
+    record = {"profile": profile, "workload": workload, "engine": engine,
+              "repeats": 0, "recorded": 0, "drained": 0, "still_pending": 0,
+              "waited_ms": []}
+    for row in rows:
+        if (row["profile"], row["workload"], row["engine"]) != (profile, workload, engine):
+            continue
+        record["repeats"] += 1
+        window = root / Path(row["path"]).parent / "window.json"
+        try:
+            data = json.loads(window.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        drain = data.get("drain")
+        if not isinstance(drain, dict) or not all(k in drain for k in DRAIN_FIELDS):
+            continue
+        record["recorded"] += 1
+        record["drained"] += int(bool(drain.get("drained")))
+        record["still_pending"] += int(drain.get("still_pending") or 0)
+        if drain.get("waited_ms") is not None:
+            record["waited_ms"].append(float(drain["waited_ms"]))
+    return record
+
+
 # unsupported cases: the na.txt note run_suite.sh leaves where the driver
 # refused a cell as not supported (RSI-030)
 UNSUPPORTED_FILE = "na.txt"
@@ -489,6 +538,7 @@ def build(root: Path, caveats: list[str] | None = None,
             "resources": cell_resources(summaries),
             "workload_scope": cell_workload(root, key[0], key[1], key[2]),
             "effects": cell_effects(summaries, len(items)),
+            "drain": cell_drain(root, rows, key[0], key[1], key[2]),
         })
     profiles = sorted({c["profile"] for c in cells})
     unmeasured = []
@@ -779,6 +829,33 @@ def _effects_lines(cells: list[dict]) -> list[str]:
     return lines
 
 
+def _drain_line(record: dict) -> str:
+    """One cell's recorded cron window drain outcome (RSI-034)."""
+    name = f"{record['profile']}/{record['workload']}/{record['engine']}"
+    bits = [f"{record['drained']}/{record['recorded']} repeats drained"]
+    waits = record.get("waited_ms") or []
+    if waits:
+        bits.append(f"waited ms p50 {_fmt(statistics.median(waits))} "
+                    f"[{_fmt(min(waits))}-{_fmt(max(waits))}]")
+    bits.append(f"still pending {record['still_pending']}")
+    text = f"  - {name}: " + "; ".join(bits)
+    if record["recorded"] < (record.get("repeats") or 0):
+        text += f" (recorded in {record['recorded']} of {record['repeats']} repeats)"
+    return text
+
+
+def _drain_lines(cells: list[dict] | None) -> list[str]:
+    """Every cell's recorded cron window drain, under Correctness (RSI-034)."""
+    recorded = [c for c in (cells or []) if (c.get("drain") or {}).get("recorded")]
+    if not recorded:
+        return ["- cron window drain: not recorded in this round — no repeat's window.json "
+                "records a drain (cron windows only, ADR-041)"]
+    lines = ["- cron window drain per cell (from each repeat's window.json drain: repeats "
+             "drained, waited ms p50 [min-max] across repeats, runs still pending):"]
+    lines += [_drain_line(c["drain"]) for c in recorded]
+    return lines
+
+
 def _unsupported_lines(entries: list[dict] | None) -> list[str]:
     """The protocol template's unsupported cases, as recorded (RSI-030)."""
     entries = entries or []
@@ -880,6 +957,7 @@ def render(result: dict) -> str:
             for e, sigs in w["engines"].items())
         lines.append(f"- {criterion3_gate.W3_WORKLOAD} outcomes, {profile}: {engines} — {w['verdict']}")
     lines += _effects_lines(result["cells"])
+    lines += _drain_lines(result["cells"])
     lines += _unsupported_lines(result.get("unsupported"))
     lines.append("")
     lines += _cold_warm_lines(result.get("cold_warm"))
