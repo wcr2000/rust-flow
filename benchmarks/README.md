@@ -320,6 +320,18 @@ it) prints no line and the 2026-12-21 MET copy stays 641 lines; `--json` `versio
 `durability` per profile; an overlay re-run manifest carries the block through
 `round_overlay.py`'s `MANIFEST_KEEP`.
 
+The protocol's repeat minimum is rendered too (RSI-038): `BENCHMARK_PROTOCOL.md` "Run sequence"
+step 3 (and `PLAN.md` Procedure step 3) asks for at least 5 independent repeats per
+scenario/config, 10 preferred, and `round_summary.py` prints a `## Repeat counts vs the protocol
+minimum` block right after the scope — one count line (`N of M cell(s) below the minimum of 5;
+K at 5-9; J at 10 or more`) and one line per below-minimum cell with its scored repeat count
+(`kind/w1_sequential/airflow-k8s: 1 repeat — below the protocol minimum 5 (preferred 10)`); when
+every cell meets the minimum the block prints `every one of N cell(s) meets the protocol minimum
+of 5 repeat(s)` and no cell lines; `--json` carries `repeat_minimum` (`minimum`, `preferred`,
+`cells`, `below`, `at_minimum`, `at_preferred`). The block records the counts only — criterion 3's
+verdict is untouched — and the committed 2026-12-21 round holds 27 of its 38 cells below the
+minimum (13 at 1 repeat, 14 at 3, 11 at 5).
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
