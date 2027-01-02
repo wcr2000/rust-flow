@@ -285,6 +285,15 @@ record says `(recorded in N of M repeats)`, a round whose repeats recorded none 
 drain: not recorded in this round — ...`, cells that recorded none (every non-cron workload) are not
 printed, and `--json` carries `drain` per cell.
 
+The first template bullet's hardware record also carries the host limits `env_manifest.sh` records
+(RSI-035): every profile manifest's `host.cpu_governor` (power setting), `host.cgroup`
+(container/cgroup) and `host.fs_of_tmp` (`/tmp` filesystem) print as one `- host limits:` line
+after the `- host:` line — on the 2026-12-21 copy `- host limits: power governor cat:
+/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor: No such file or directory; cgroup cgroup2fs;
+tmp fs /dev/sdf ext4 1055762868 17636620 984422776 2% /` for single-host (638 -> 640 lines, the two
+profile lines added). A `df -T` value keeps its data row (the header line is dropped); a manifest that
+recorded none of the three prints no line, and a field it did not record is omitted, never invented.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
