@@ -59,6 +59,21 @@ manifest = {
         "postgres": image_id("postgres:17"), "redis": image_id("redis:7.4"),
     },
     "airflow_chart_version": os.environ.get("AIRFLOW_CHART_VERSION", "1.22.0") if profile == "kind" else None,
+    # Durability and auth settings the harness configures (BENCHMARK_PROTOCOL "Record" and
+    # publication template bullet 1), as the config in this tree sets them:
+    # benchmarks/config/rustflow/{compose.yaml,k8s.yaml} pass --token-file /run/bench/api-token
+    # and keep state in a SQLite dir (/state) that crates/rustflow-storage/src/lib.rs opens
+    # with PRAGMA journal_mode = WAL and synchronous FULL; Airflow's metadata DB is the
+    # postgres:17 compose container (single-host) or the chart's bundled postgresql (kind);
+    # driver.py logs in to the Airflow API with username/password at /auth/token.
+    "durability": {
+        "rustflow_store": "SQLite (PRAGMA journal_mode=WAL, synchronous=FULL) in /state",
+        "rustflow_auth": "API token (--token-file /run/bench/api-token)",
+        "airflow_metadata_db": ("PostgreSQL (Airflow chart %s bundled postgresql, postgresql.enabled)"
+                                % os.environ.get("AIRFLOW_CHART_VERSION", "1.22.0"))
+                               if profile == "kind" else "postgres:17 (container rfbench-postgres)",
+        "airflow_auth": "username/password (POST /auth/token)",
+    },
 }
 print(json.dumps(manifest, indent=2))
 PY

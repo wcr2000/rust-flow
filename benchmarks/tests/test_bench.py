@@ -2060,7 +2060,7 @@ class RoundSummaryTests(unittest.TestCase):
         (d / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
         return d
 
-    def write_manifest(self, root, profile, limits=None):
+    def write_manifest(self, root, profile, limits=None, durability=None):
         raw = {"profile": profile, "collected_utc": "2026-12-21T10:02:52Z",
                "host": {"os": "Ubuntu 24.04 LTS", "kernel": "6.6.87", "cpu_model": "Test CPU",
                         "cpus_online": 16, "mem_total": "24608956 kB"},
@@ -2072,6 +2072,8 @@ class RoundSummaryTests(unittest.TestCase):
                "images": {"rustflow": "sha256:3a6d", "airflow": "sha256:aba1"},
                "airflow_chart_version": "1.22.0"}
         raw["host"].update(limits or {})
+        if durability is not None:
+            raw["durability"] = durability
         d = root / profile / "raw" / "measured"
         d.mkdir(parents=True, exist_ok=True)
         (d / f"manifest-{profile}.json").write_text(json.dumps(raw), encoding="utf-8")
@@ -3065,6 +3067,68 @@ class RoundSummaryTests(unittest.TestCase):
                          "/dev/sdf ext4 1055762868 17636620 984422776 2% /")
         kind = round_summary.host_limits(round_summary.manifest(base, "kind"))
         self.assertEqual(kind["fs_of_tmp"], "/dev/sdf ext4 1055762868 17693172 984366224 2% /")
+
+    def test_durability_is_reported_from_the_recorded_manifest(self):
+        """A manifest's recorded durability and auth facts print as one line (RSI-037)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            full = {"rustflow_store": "SQLite (PRAGMA journal_mode=WAL, synchronous=FULL) in /state",
+                    "rustflow_auth": "API token (--token-file /run/bench/api-token)",
+                    "airflow_metadata_db": "postgres:17 (container rfbench-postgres)",
+                    "airflow_auth": "username/password (POST /auth/token)"}
+            self.write_manifest(root, "single-host", durability=full)
+            self.write_manifest(root, "kind", durability={"rustflow_store": "SQLite"})
+            text = round_summary.render(round_summary.build(root))
+            self.assertIn(
+                "- durability: RustFlow state SQLite (PRAGMA journal_mode=WAL, synchronous=FULL) "
+                "in /state; RustFlow auth API token (--token-file /run/bench/api-token); "
+                "Airflow metadata DB postgres:17 (container rfbench-postgres); "
+                "Airflow auth username/password (POST /auth/token)\n", text)
+            self.assertIn("- durability: RustFlow state SQLite\n", text)
+            section = text[text.index("### single-host"):]
+            chart_line = section.index("- airflow chart: 1.22.0")
+            durability_line = section.index("- durability: RustFlow state")
+            self.assertLess(chart_line, durability_line)
+
+    def test_a_manifest_without_durability_prints_no_durability_line(self):
+        """A manifest that recorded no durability facts gets no line, never a guess (RSI-037)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_manifest(root, "single-host")
+            self.write_manifest(root, "kind")
+            result = round_summary.build(root)
+            self.assertEqual(round_summary.durability(result["versions"]["single-host"]), {})
+            self.assertIsNone(round_summary._durability_line(result["versions"]["kind"]))
+            self.assertNotIn("- durability:", round_summary.render(result))
+
+    def test_committed_round_manifests_predate_the_durability_record(self):
+        """The 2026-12-21 manifests recorded no durability block, so none is printed (RSI-037)."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        for profile in ("single-host", "kind"):
+            record = round_summary.manifest(base, profile)
+            self.assertEqual(round_summary.durability(record), {})
+            self.assertIsNone(round_summary._durability_line(record))
+
+    def test_env_manifest_records_the_durability_block_for_both_profiles(self):
+        """env_manifest.sh writes the durability block the summary renders (RSI-037)."""
+        bash = shutil.which("bash")
+        if not bash:
+            self.skipTest("bash is not available on this host")
+        script = BENCH / "scripts" / "env_manifest.sh"
+        for profile, db in (("single-host", "postgres:17 (container rfbench-postgres)"),
+                            ("kind", "PostgreSQL (Airflow chart 1.22.0 bundled postgresql, "
+                                     "postgresql.enabled)")):
+            p = subprocess.run([bash, str(script), profile], capture_output=True, text=True,
+                               timeout=180)
+            self.assertEqual(p.returncode, 0, p.stderr[-500:])
+            block = json.loads(p.stdout)["durability"]
+            self.assertEqual(block, {
+                "rustflow_store": "SQLite (PRAGMA journal_mode=WAL, synchronous=FULL) in /state",
+                "rustflow_auth": "API token (--token-file /run/bench/api-token)",
+                "airflow_metadata_db": db,
+                "airflow_auth": "username/password (POST /auth/token)"})
 
     def test_window_scoped_runs_are_reported_from_the_recorded_counters(self):
         """RSI-036: pre-window catch-up runs and post-window runs a repeat recorded."""

@@ -308,6 +308,18 @@ records, which predate RSI-012), and a round whose repeats recorded neither prin
 `--json` cell `effects` carries `pre_window_runs`, `pre_window_recorded`, `post_window_runs`,
 `post_window_attempts` and `post_window_recorded`.
 
+The same template bullet's durability item is recorded and rendered too (RSI-037): `env_manifest.sh`
+writes a `durability` block into every profile manifest (`rustflow_store`, `rustflow_auth`,
+`airflow_metadata_db`, `airflow_auth` — the settings this tree's config sets: SQLite in `/state`
+opened WAL + `synchronous=FULL`, the `--token-file` API token, `postgres:17` container
+`rfbench-postgres` on single-host or the chart's bundled postgresql on kind, Airflow
+username/password at `/auth/token`), and `round_summary.py` prints it as one `- durability:
+RustFlow state ...; RustFlow auth ...; Airflow metadata DB ...; Airflow auth ...` line per manifest
+after `- airflow chart:`. A manifest without the block (the committed 2026-12-21 manifests predate
+it) prints no line and the 2026-12-21 MET copy stays 641 lines; `--json` `versions` carries
+`durability` per profile; an overlay re-run manifest carries the block through
+`round_overlay.py`'s `MANIFEST_KEEP`.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
