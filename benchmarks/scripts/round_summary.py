@@ -318,12 +318,24 @@ def cell_effects(summaries: list[dict], repeats: int) -> dict:
     covers instead of passing as the whole cell.
     """
     recorded = attempts = effects = failed = expected = triggered = seen = 0
+    pre_window = pre_window_recorded = post_runs = post_attempts = post_recorded = 0
     states: dict[str, int] = {}
     for summary in summaries:
         run_states = summary.get("run_states")
         if any(k not in summary for k in EFFECT_COUNTS) or not isinstance(run_states, dict):
             continue
         recorded += 1
+        pre = summary.get("pre_window_runs")
+        if isinstance(pre, int) and not isinstance(pre, bool):
+            pre_window_recorded += 1
+            pre_window += pre
+        post_r = summary.get("post_window_runs")
+        post_a = summary.get("post_window_attempts")
+        if (isinstance(post_r, int) and not isinstance(post_r, bool)
+                and isinstance(post_a, int) and not isinstance(post_a, bool)):
+            post_recorded += 1
+            post_runs += post_r
+            post_attempts += post_a
         attempts += int(summary.get("attempts") or 0)
         effects += int(summary.get("effects") or 0)
         triggered += int(summary.get("runs_triggered") or 0)
@@ -336,7 +348,10 @@ def cell_effects(summaries: list[dict], repeats: int) -> dict:
             states[state] = states.get(state, 0) + int(count or 0)
     return {"recorded": recorded, "repeats": repeats, "attempts": attempts,
             "effects": effects, "failed_attempts": failed, "expected_by_design": expected,
-            "runs_triggered": triggered, "runs_seen": seen, "run_states": states}
+            "runs_triggered": triggered, "runs_seen": seen, "run_states": states,
+            "pre_window_runs": pre_window, "pre_window_recorded": pre_window_recorded,
+            "post_window_runs": post_runs, "post_window_attempts": post_attempts,
+            "post_window_recorded": post_recorded}
 
 
 # cron window drain (RSI-034): the record the driver writes into a cron
@@ -877,6 +892,53 @@ def _effects_lines(cells: list[dict]) -> list[str]:
     return lines
 
 
+def _window_scope_lines(cells: list[dict]) -> list[str]:
+    """The runs a cell's repeat booked outside its window (RSI-036).
+
+    ``summarize.py`` records ``pre_window_runs`` for every repeat (cron
+    catch-up runs booked before the window opened: counted for correctness,
+    excluded from latency) and, since RSI-012, ``post_window_runs`` /
+    ``post_window_attempts`` for runs created after the window closed.  They
+    explain why a cell's ``attempts`` exceed its ``runs_seen``, so the cells
+    that recorded a pre-window run are named with the others counted as zero;
+    the post-window line appears only where a repeat recorded a nonzero count.
+    """
+    pre_hits: list[str] = []
+    pre_zero = 0
+    post_hits: list[str] = []
+    for cell in cells:
+        record = cell.get("effects") or {}
+        name = f"{cell['profile']}/{cell['workload']}/{cell['engine']}"
+        repeats = record.get("repeats") or 0
+        n = record.get("pre_window_recorded") or 0
+        if n:
+            total = record.get("pre_window_runs") or 0
+            if total:
+                per = total / n
+                per_text = f"{per:.0f}" if float(per).is_integer() else f"{per:.1f}"
+                pre_hits.append(f"{name} {total} ({per_text} per repeat, recorded in {n} of "
+                                f"{repeats} repeats)")
+            else:
+                pre_zero += 1
+        m = record.get("post_window_recorded") or 0
+        if m and (record.get("post_window_runs") or record.get("post_window_attempts")):
+            post_hits.append(f"{name} {record.get('post_window_runs') or 0} run(s), "
+                             f"{record.get('post_window_attempts') or 0} attempt(s) "
+                             f"(recorded in {m} of {repeats} repeats)")
+    lines: list[str] = []
+    if pre_hits:
+        tail = f"; 0 in the other {pre_zero} recorded cell(s)" if pre_zero else ""
+        lines.append("- pre-window catch-up runs (each repeat's summary.json `pre_window_runs`; "
+                     "booked by the engine before the window opened — counted for correctness, "
+                     "excluded from latency): " + ", ".join(pre_hits) + tail)
+    if post_hits:
+        lines.append("- post-window runs excluded from latency (each repeat's summary.json "
+                     "`post_window_runs`/`post_window_attempts`, kept by summarize.py "
+                     "post_window when a drain-first close leaves runs created after the "
+                     "window): " + ", ".join(post_hits))
+    return lines
+
+
 def _drain_line(record: dict) -> str:
     """One cell's recorded cron window drain outcome (RSI-034)."""
     name = f"{record['profile']}/{record['workload']}/{record['engine']}"
@@ -1005,6 +1067,7 @@ def render(result: dict) -> str:
             for e, sigs in w["engines"].items())
         lines.append(f"- {criterion3_gate.W3_WORKLOAD} outcomes, {profile}: {engines} — {w['verdict']}")
     lines += _effects_lines(result["cells"])
+    lines += _window_scope_lines(result["cells"])
     lines += _drain_lines(result["cells"])
     lines += _unsupported_lines(result.get("unsupported"))
     lines.append("")

@@ -294,6 +294,20 @@ tmp fs /dev/sdf ext4 1055762868 17636620 984422776 2% /` for single-host (638 ->
 profile lines added). A `df -T` value keeps its data row (the header line is dropped); a manifest that
 recorded none of the three prints no line, and a field it did not record is omitted, never invented.
 
+The window-scoped runs each repeat recorded beside its counters are rendered too (RSI-036):
+`summarize.py` writes `pre_window_runs` into every repeat's `summary.json` (cron catch-up runs
+booked before the window opened — counted for correctness, excluded from latency) and, since
+RSI-012, `post_window_runs`/`post_window_attempts` (runs created after the window closed).
+Under `## Correctness`, after the effects lines, `_window_scope_lines()` names every cell whose
+repeats recorded a pre-window run as `<cell> N (<per> per repeat, recorded in N of M repeats)`
+and counts the rest `; 0 in the other N recorded cell(s)` — on the 2026-12-21 copy one line names
+the four Airflow `w5_cron_fleet` cells at 60 (20 per repeat) with `0 in the other 34 recorded
+cell(s)`, which is why those cells' `attempts` exceed their `runs seen`; a post-window line
+prints only where a repeat recorded a nonzero post-window count (absent from the 2026-12-21
+records, which predate RSI-012), and a round whose repeats recorded neither prints no line.
+`--json` cell `effects` carries `pre_window_runs`, `pre_window_recorded`, `post_window_runs`,
+`post_window_attempts` and `post_window_recorded`.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
