@@ -627,6 +627,6 @@ experiments keep their numbers.
 - Baseline / candidate metric: before — 641 lines on the 2026-12-21 MET copy, `benchmarks/tests` 247 (3 skipped); candidate — 672 lines (27 below-minimum cell lines), 251 tests (3 skipped).
 - Verified: the 4 new tests fail with `round_summary.py` at HEAD (`errors=4`); after the change `-k protocol_minimum` 3 OK, `-k committed_round_repeat_counts` 1 OK, `-k RoundSummaryTests` 53 OK, full `benchmarks/tests` `Ran 251 tests in 20.495s OK (skipped=3)`; scratch MET copy probe rc 0, 672 lines.
 - Regression / security: no `.rs`, workflow, gate, protocol or existing test expectation touched; criterion 3 unchanged; reads the round directory only; files kept CRLF.
-- Decision: accepted; PR #PENDING, CI PENDING; no release (tooling/docs only).
+- Decision: accepted; PR #81, CI 6/6 success on head `abf3b3d`; no release (tooling/docs only).
 - Lesson: see `RSI_MEMORY.md` (RSI-038).
 - Next: RSI-039 — re-rank first; the backlog is drained except B01/B12/B23/B40: B12/B23 are blocked on the `RFBench` node (a main-session job) and B40 is the maintainer decision RSI-038 exposed (full dedicated-host round at >= 5 repeats per cell vs a reduced-repeat round published with the recorded shortfall as a caveat); B01 stays blocked behind criterion 3 and B40.
