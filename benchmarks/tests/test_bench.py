@@ -3066,6 +3066,103 @@ class RoundSummaryTests(unittest.TestCase):
         kind = round_summary.host_limits(round_summary.manifest(base, "kind"))
         self.assertEqual(kind["fs_of_tmp"], "/dev/sdf ext4 1055762868 17693172 984366224 2% /")
 
+    def test_window_scoped_runs_are_reported_from_the_recorded_counters(self):
+        """RSI-036: pre-window catch-up runs and post-window runs a repeat recorded."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            self.write_manifest(root, "single-host")
+            self.write_manifest(root, "kind")
+
+            def stamp(profile, workload, engine, repeat, **counters):
+                d = (root / profile / "raw" / "measured" / workload / engine
+                     / f"repeat-{repeat:02d}" / "summary.json")
+                summary = json.loads(d.read_text(encoding="utf-8"))
+                summary.update({"attempts": 10, "effects": 10, "runs_triggered": 0,
+                                "runs_seen": 2, "run_states": {"success": 2}})
+                summary.update(counters)
+                d.write_text(json.dumps(summary), encoding="utf-8")
+
+            for rep in range(3):
+                stamp("single-host", "w1_sequential", "airflow-local", rep,
+                      pre_window_runs=20, post_window_runs=0, post_window_attempts=0)
+                stamp("single-host", "w1_sequential", "rustflow", rep, pre_window_runs=0)
+                stamp("kind", "w1_sequential", "airflow-k8s", rep, pre_window_runs=20)
+            stamp("kind", "w1_sequential", "airflow-k8s", 0, post_window_runs=5,
+                  post_window_attempts=8)
+            result = round_summary.build(root)
+            full = self.cell(result, "single-host", "w1_sequential", "airflow-local")["effects"]
+            self.assertEqual((full["pre_window_runs"], full["pre_window_recorded"],
+                              full["post_window_runs"], full["post_window_attempts"],
+                              full["post_window_recorded"]), (60, 3, 0, 0, 3))
+            zero = self.cell(result, "single-host", "w1_sequential", "rustflow")["effects"]
+            self.assertEqual((zero["pre_window_runs"], zero["pre_window_recorded"]), (0, 3))
+            text = round_summary.render(result)
+            self.assertIn(
+                "- pre-window catch-up runs (each repeat's summary.json `pre_window_runs`; "
+                "booked by the engine before the window opened — counted for correctness, "
+                "excluded from latency): kind/w1_sequential/airflow-k8s 60 "
+                "(20 per repeat, recorded in 3 of 3 repeats), "
+                "single-host/w1_sequential/airflow-local 60 (20 per repeat, recorded in 3 of "
+                "3 repeats); 0 in the other 1 recorded cell(s)\n", text)
+            self.assertIn(
+                "- post-window runs excluded from latency (each repeat's summary.json "
+                "`post_window_runs`/`post_window_attempts`, kept by summarize.py post_window "
+                "when a drain-first close leaves runs created after the window): "
+                "kind/w1_sequential/airflow-k8s 5 run(s), 8 attempt(s) (recorded in 1 of 3 "
+                "repeats)\n", text)
+            self.assertLess(text.index("- task runtime effects per cell"),
+                            text.index("- pre-window catch-up runs"))
+            self.assertLess(text.index("- pre-window catch-up runs"),
+                            text.index("- unsupported cases (N/A)"))
+
+    def test_a_round_without_window_scoped_runs_prints_no_window_scope_line(self):
+        """A round whose repeats recorded no pre/post-window count says nothing (RSI-036)."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            for profile, engines in criterion3_gate.PLAN_SETUPS.items():
+                for engine in engines:
+                    for rep in range(3):
+                        d = (root / profile / "raw" / "measured" / "w1_sequential" / engine
+                             / f"repeat-{rep:02d}" / "summary.json")
+                        summary = json.loads(d.read_text(encoding="utf-8"))
+                        summary.update({"attempts": 10, "effects": 10, "runs_triggered": 1,
+                                        "runs_seen": 1, "run_states": {"success": 1}})
+                        d.write_text(json.dumps(summary), encoding="utf-8")
+            result = round_summary.build(root)
+            self.assertEqual(round_summary._window_scope_lines(result["cells"]), [])
+            text = round_summary.render(result)
+            self.assertNotIn("pre-window", text)
+            self.assertNotIn("post-window", text)
+            self.assertNotIn("recorded cell(s)", text)
+
+    def test_committed_round_pre_window_runs_match_the_recorded_repeats(self):
+        """The committed round's w5 pre-window runs equal its repeats' records (RSI-036)."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+
+        def effects(profile, workload, engine, repeats):
+            d = base / profile / "raw" / "measured" / workload / engine
+            summaries = [json.loads((d / f"repeat-{i:02d}" / "summary.json")
+                                    .read_text(encoding="utf-8")) for i in range(repeats)]
+            return round_summary.cell_effects(summaries, len(summaries))
+
+        airflow = effects("single-host", "w5_cron_fleet", "airflow-local", 3)
+        self.assertEqual((airflow["pre_window_runs"], airflow["pre_window_recorded"],
+                          airflow["post_window_recorded"]), (60, 3, 0))
+        rustflow = effects("single-host", "w5_cron_fleet", "rustflow", 3)
+        self.assertEqual((rustflow["pre_window_runs"], rustflow["pre_window_recorded"]),
+                         (0, 3))
+        lines = round_summary._window_scope_lines([
+            {"profile": "single-host", "workload": "w5_cron_fleet",
+             "engine": "airflow-local", "effects": airflow},
+            {"profile": "single-host", "workload": "w5_cron_fleet",
+             "engine": "rustflow", "effects": rustflow}])
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].endswith(
+            "single-host/w5_cron_fleet/airflow-local 60 (20 per repeat, recorded in 3 of 3 "
+            "repeats); 0 in the other 1 recorded cell(s)"))
+
 
 if __name__ == "__main__":
     unittest.main()
