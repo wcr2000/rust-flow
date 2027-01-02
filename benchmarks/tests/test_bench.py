@@ -2085,13 +2085,14 @@ class RoundSummaryTests(unittest.TestCase):
                 "dispatch_ms": {"n": 0, "p50": None, "p95": None, "p99": None,
                                 "min": None, "max": None}}
 
-    def met_round(self, root):
+    def met_round(self, root, repeats=3, w3_repeats=1):
         """A complete round (both profiles, six setups, w3) that passes criterion 3."""
         for profile, engines in criterion3_gate.PLAN_SETUPS.items():
             for e in engines:
-                self.write_repeat(root, profile, "w3_retry_timeout", e, 0, states={"failed": 1},
-                                  expected_by_design=True)
-                for rep in range(3):
+                for rep in range(w3_repeats):
+                    self.write_repeat(root, profile, "w3_retry_timeout", e, rep,
+                                      states={"failed": 1}, expected_by_design=True)
+                for rep in range(repeats):
                     metrics = (self.series(rep) if (profile, e) == ("single-host", "rustflow")
                                else None)
                     self.write_repeat(root, profile, "w1_sequential", e, rep, metrics=metrics)
@@ -3227,6 +3228,81 @@ class RoundSummaryTests(unittest.TestCase):
             "single-host/w5_cron_fleet/airflow-local 60 (20 per repeat, recorded in 3 of 3 "
             "repeats); 0 in the other 1 recorded cell(s)"))
 
+    def test_repeat_counts_below_the_protocol_minimum_are_listed(self):
+        """RSI-038: a cell under the protocol's 5 repeats is named with its count."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root)
+            result = round_summary.build(root)
+            record = result["repeat_minimum"]
+            self.assertEqual((record["minimum"], record["preferred"], record["cells"]),
+                             (5, 10, 12))
+            self.assertEqual(len(record["below"]), 12)
+            self.assertEqual(record["at_minimum"], 0)
+            self.assertEqual(record["at_preferred"], 0)
+            self.assertEqual(record["below"][0],
+                             {"profile": "kind", "workload": "w1_sequential",
+                              "engine": "airflow-k8s", "repeats": 3})
+            text = round_summary.render(result)
+            self.assertIn("## Repeat counts vs the protocol minimum", text)
+            self.assertIn("Protocol (BENCHMARK_PROTOCOL.md \"Run sequence\" step 3; PLAN.md "
+                          "Procedure step 3): at least 5 independent repeats per "
+                          "scenario/config, 10 preferred.", text)
+            self.assertIn("- 12 of 12 cell(s) below the minimum of 5; 0 at 5-9; 0 at 10 or more",
+                          text)
+            self.assertIn("- kind/w1_sequential/airflow-k8s: 3 repeats — below the protocol "
+                          "minimum 5 (preferred 10)", text)
+            self.assertIn("- kind/w3_retry_timeout/airflow-k8s: 1 repeat — below the protocol "
+                          "minimum 5 (preferred 10)", text)
+            self.assertLess(text.index("## Repeat counts vs the protocol minimum"),
+                            text.index("## Versions and hardware"))
+
+    def test_a_round_meeting_the_protocol_minimum_reports_none_below(self):
+        """RSI-038: 5 repeats per cell clears the minimum; the count line says so."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.met_round(root, repeats=5, w3_repeats=5)
+            result = round_summary.build(root)
+            record = result["repeat_minimum"]
+            self.assertEqual((record["cells"], record["below"], record["at_minimum"],
+                              record["at_preferred"]), (12, [], 12, 0))
+            text = round_summary.render(result)
+            self.assertIn("- 0 of 12 cell(s) below the minimum of 5; 12 at 5-9; 0 at 10 or more",
+                          text)
+            self.assertIn("- every one of 12 cell(s) meets the protocol minimum of 5 repeat(s)",
+                          text)
+            self.assertNotIn("— below the protocol minimum", text)
+
+    def test_repeat_minimum_separates_the_minimum_and_the_preferred_count(self):
+        """RSI-038: a cell below 5 is listed, 5-9 counts at the minimum, 10+ at preferred."""
+        cells = [{"profile": "single-host", "workload": f"w{i}_x", "engine": "rustflow",
+                  "repeats": n} for i, n in enumerate((0, 1, 4, 5, 9, 10, 12))]
+        record = round_summary.repeat_minimum(cells)
+        self.assertEqual([b["repeats"] for b in record["below"]], [0, 1, 4])
+        self.assertEqual((record["at_minimum"], record["at_preferred"], record["cells"]),
+                         (2, 2, 7))
+        lines = round_summary._repeat_min_lines(record)
+        self.assertIn("- 3 of 7 cell(s) below the minimum of 5; 2 at 5-9; 2 at 10 or more",
+                      lines[2])
+        self.assertEqual(len(lines), 3 + 3)
+
+    def test_committed_round_repeat_counts_against_the_protocol_minimum(self):
+        """RSI-038: the 2026-12-21 round holds 27 of 38 cells below the minimum of 5."""
+        base = BENCH / "results" / "2026-12-21" / "63319a5"
+        cells: dict[tuple, int] = {}
+        for r in criterion3_gate.repeats(base):
+            key = (r["profile"], r["workload"], r["engine"])
+            cells[key] = cells.get(key, 0) + 1
+        record = round_summary.repeat_minimum(
+            [{"profile": k[0], "workload": k[1], "engine": k[2], "repeats": n}
+             for k, n in sorted(cells.items())])
+        self.assertEqual((record["cells"], len(record["below"]), record["at_minimum"],
+                          record["at_preferred"]), (38, 27, 11, 0))
+        self.assertEqual(sorted({b["repeats"] for b in record["below"]}), [1, 3])
+        self.assertIn({"profile": "kind", "workload": "w5_cron_fleet",
+                       "engine": "airflow-k8s", "repeats": 3}, record["below"])
+        self.assertNotIn(("single-host", "w1_sequential", "rustflow"),
+                         [(b["profile"], b["workload"], b["engine"]) for b in record["below"]])
 
 if __name__ == "__main__":
     unittest.main()

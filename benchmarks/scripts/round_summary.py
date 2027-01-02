@@ -121,6 +121,11 @@ TASK_PODS = "task-pods"
 RESOURCE_FIELDS = ("peak_mib", "core_mem_p50_mib", "total_mem_p50_mib", "cpu_seconds")
 # recorded cell scope (RSI-032): a pipeline set longer than this reads "<N> (<first> … <last>)"
 MAX_LISTED_PIPELINES = 4
+# the protocol's repeat minimum (RSI-038): BENCHMARK_PROTOCOL.md "Run sequence"
+# step 3 and benchmarks/PLAN.md Procedure step 3 ask for at least 5 independent
+# repeats per scenario/config, 10 preferred
+PROTOCOL_MIN_REPEATS = 5
+PROTOCOL_PREFERRED_REPEATS = 10
 
 
 def _quartiles(values: list[float]) -> dict | None:
@@ -400,6 +405,32 @@ def cell_drain(root: Path, rows: list[dict], profile: str, workload: str,
     return record
 
 
+def repeat_minimum(cells: list[dict]) -> dict:
+    """Each cell's scored repeat count against the protocol's repeat minimum (RSI-038).
+
+    ``BENCHMARK_PROTOCOL.md`` "Run sequence" step 3 (and ``benchmarks/PLAN.md``
+    Procedure step 3) asks for at least 5 independent repeats per
+    scenario/config, 10 preferred.  The count is the repeats the cell was
+    scored on (never an assumed default); a cell below the minimum is named
+    with its count, and no gate verdict is derived from this record.
+    """
+    below = []
+    at_minimum = 0
+    at_preferred = 0
+    for c in cells:
+        n = int(c.get("repeats") or 0)
+        if n < PROTOCOL_MIN_REPEATS:
+            below.append({"profile": c["profile"], "workload": c["workload"],
+                          "engine": c["engine"], "repeats": n})
+        elif n < PROTOCOL_PREFERRED_REPEATS:
+            at_minimum += 1
+        else:
+            at_preferred += 1
+    return {"minimum": PROTOCOL_MIN_REPEATS, "preferred": PROTOCOL_PREFERRED_REPEATS,
+            "cells": len(cells), "below": below, "at_minimum": at_minimum,
+            "at_preferred": at_preferred}
+
+
 # unsupported cases: the na.txt note run_suite.sh leaves where the driver
 # refused a cell as not supported (RSI-030)
 UNSUPPORTED_FILE = "na.txt"
@@ -604,6 +635,7 @@ def build(root: Path, caveats: list[str] | None = None,
         "reproduction": reproduction,
         "unmeasured": unmeasured,
         "unmeasured_resources": unmeasured_resources,
+        "repeat_minimum": repeat_minimum(cells),
     }
 
 
@@ -1051,6 +1083,30 @@ def _workload_line(record: dict | None) -> str:
     return "- workload: " + "; ".join(parts)
 
 
+def _repeat_min_lines(record: dict | None) -> list[str]:
+    """Each cell's repeat count against the protocol's repeat minimum (RSI-038)."""
+    lines = ["## Repeat counts vs the protocol minimum",
+             f"Protocol (BENCHMARK_PROTOCOL.md \"Run sequence\" step 3; PLAN.md Procedure step 3): "
+             f"at least {PROTOCOL_MIN_REPEATS} independent repeats per scenario/config, "
+             f"{PROTOCOL_PREFERRED_REPEATS} preferred."]
+    if not record:
+        lines.append("- repeats vs the protocol minimum: not recorded")
+        return lines
+    lines.append(f"- {len(record['below'])} of {record['cells']} cell(s) below the minimum of "
+                 f"{record['minimum']}; {record['at_minimum']} at {record['minimum']}-"
+                 f"{record['preferred'] - 1}; {record['at_preferred']} at "
+                 f"{record['preferred']} or more")
+    if not record["below"]:
+        lines.append(f"- every one of {record['cells']} cell(s) meets the protocol minimum of "
+                     f"{record['minimum']} repeat(s)")
+    for b in record["below"]:
+        one = "repeat" if b["repeats"] == 1 else "repeats"
+        lines.append(f"- {b['profile']}/{b['workload']}/{b['engine']}: {b['repeats']} {one} "
+                     f"— below the protocol minimum {record['minimum']} "
+                     f"(preferred {record['preferred']})")
+    return lines
+
+
 def render(result: dict) -> str:
     """The protocol's Publication template as markdown for a publishable round."""
     lines = [f"# RustFlow benchmark round {result['round']} — publication summary", ""]
@@ -1070,6 +1126,8 @@ def render(result: dict) -> str:
         else:
             lines.append(f"Overlay: `{overlay['path']}` is present but unreadable — the repeats "
                          "it replaced and their manifest are not known")
+    lines.append("")
+    lines += _repeat_min_lines(result.get("repeat_minimum"))
     lines.append("")
     lines.append("## Versions and hardware")
     for profile in sc["profiles"]:
