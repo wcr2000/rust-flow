@@ -27,6 +27,7 @@ scripts/rerun_plan.py          the run_suite.sh re-run command read from a round
 scripts/fetch_airflow_chart.py the pinned Airflow Helm chart a kind round needs, digest-verified for the host
 scripts/node_preflight.py      read-only READY / NOT READY check of a benchmark host before a kind re-run
 scripts/round_summary.py       publication summary of a round from its recorded files, gated on criterion 3
+scripts/repeat_plan.py         repeats a round is missing to reach the protocol repeat minimum, with the recorded window time
 scripts/run_suite.sh           cold repeats with rotating engine order, for one workload
 scripts/idle_start.py          B01 (idle 10 min) and B02 (cold start, warm restart) for every setup
 scripts/env_manifest.sh        records host, tools, commit and image IDs
@@ -331,6 +332,20 @@ of 5 repeat(s)` and no cell lines; `--json` carries `repeat_minimum` (`minimum`,
 `cells`, `below`, `at_minimum`, `at_preferred`). The block records the counts only — criterion 3's
 verdict is untouched — and the committed 2026-12-21 round holds 27 of its 38 cells below the
 minimum (13 at 1 repeat, 14 at 3, 11 at 5).
+
+The repeat gap is costed too (RSI-039): `benchmarks/scripts/repeat_plan.py <round> [--target N]
+[--json] [--check]` plans the repeats a round is missing to reach the protocol's repeat minimum
+(default target 5; `--target 10` for the preferred) from the round's own records — per below-target
+cell the missing repeat count, the cell's recorded median `window.json` window (`end_ms` -
+`start_ms`) over its recorded repeats and the extra window time those repeats would take, plus
+totals (missing repeats, recorded window time, extra window time and the window time at the
+target) and a note that setup/teardown/warm-up are not recorded and that `round_overlay.py`
+replaces existing repeat numbers only (a round at the target is run whole). On the 2026-12-21
+round the plan reads 27 of 38 cells below 5, 80 repeats missing, 9,176.9 s recorded measurement
+window and 9,417.1 s (2.62 h) extra -> 18,594.0 s (5.16 h) at 5 per cell (270 missing,
++28,032.7 s at the preferred 10); `--check` exits 1 while any cell is below the target and 0
+when every cell meets it; `--json` prints the record; a round with no measured repeat or a
+target below 1 is refused rc 2. 6 new `RepeatPlanTests`.
 
 ## Rules
 

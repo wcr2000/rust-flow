@@ -32,6 +32,7 @@ import idle_start  # noqa: E402
 import node_preflight  # noqa: E402
 import round_overlay  # noqa: E402
 import round_summary  # noqa: E402
+import repeat_plan  # noqa: E402
 import rerun_plan  # noqa: E402
 import summarize  # noqa: E402
 
@@ -3303,6 +3304,132 @@ class RoundSummaryTests(unittest.TestCase):
                        "engine": "airflow-k8s", "repeats": 3}, record["below"])
         self.assertNotIn(("single-host", "w1_sequential", "rustflow"),
                          [(b["profile"], b["workload"], b["engine"]) for b in record["below"]])
+
+
+class RepeatPlanTests(unittest.TestCase):
+    """RSI-039: the repeat gap to the protocol minimum and its recorded window cost."""
+
+    ROUND = BENCH / "results" / "2026-12-21" / "63319a5"
+    SCRIPT = BENCH / "scripts" / "repeat_plan.py"
+
+    def write_repeat(self, root, profile, workload, engine, repeat, window_ms=1000,
+                     with_window=True):
+        d = root / profile / "raw" / "measured" / workload / engine / f"repeat-{repeat:02d}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "summary.json").write_text(json.dumps({
+            "run_states": {"succeeded": 1}, "correctness": {"pass": True}}), encoding="utf-8")
+        if with_window:
+            (d / "window.json").write_text(json.dumps({
+                "engine": engine, "workload": workload, "repeat": repeat,
+                "start_ms": 1000000, "end_ms": 1000000 + window_ms}), encoding="utf-8")
+        return d
+
+    def run_cli(self, *args):
+        return subprocess.run([sys.executable, str(self.SCRIPT), *args],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_the_2026_12_21_round_plans_80_missing_repeats_at_the_minimum_of_5(self):
+        record = repeat_plan.plan(self.ROUND)
+        t = record["totals"]
+        self.assertEqual((record["target"], record["protocol_minimum"], record["protocol_preferred"]),
+                         (5, 5, 10))
+        self.assertEqual((t["cells"], t["repeats"], t["below"], t["missing_repeats"],
+                          t["unestimated_cells"], t["window_recorded_cells"]),
+                         (38, 110, 27, 80, 0, 38))
+        self.assertAlmostEqual(t["recorded_window_ms"], 9176909.0, delta=1.0)
+        self.assertAlmostEqual(t["extra_window_ms"], 9417082.0, delta=1.0)
+        c = next(x for x in record["cells"] if (x["profile"], x["workload"], x["engine"])
+                 == ("kind", "w1_sequential", "airflow-k8s"))
+        self.assertEqual((c["repeats"], c["missing"], c["window_repeats"]), (1, 4, 1))
+        self.assertAlmostEqual(c["median_window_ms"], 271643.0, delta=1.0)
+        self.assertAlmostEqual(c["extra_window_ms"], 1086572.0, delta=1.0)
+        ten = repeat_plan.plan(self.ROUND, 10)
+        self.assertEqual((ten["target"], ten["totals"]["below"], ten["totals"]["missing_repeats"]),
+                         (10, 38, 270))
+
+    def test_a_round_at_the_target_plans_no_missing_repeat_and_check_exits_0(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            for rep in range(5):
+                self.write_repeat(root, "single-host", "w1_sequential", "rustflow", rep,
+                                  window_ms=2000 + rep * 100)
+            record = repeat_plan.plan(root)
+            self.assertEqual((record["totals"]["below"], record["totals"]["missing_repeats"],
+                              record["totals"]["extra_window_ms"]), (0, 0, 0))
+            text = repeat_plan.render(record)
+            self.assertIn("every cell meets the target of 5 repeat(s): no repeat missing", text)
+            self.assertNotIn("missing;", text)
+            proc = self.run_cli(str(root), "--check")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn("0 cell(s) below the target of 5", proc.stdout)
+
+    def test_a_round_below_the_target_reports_the_gap_and_check_exits_1(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.write_repeat(root, "kind", "w5_cron_fleet", "airflow-k8s", 0, window_ms=120000)
+            self.write_repeat(root, "kind", "w5_cron_fleet", "airflow-k8s", 1, window_ms=120000)
+            text = repeat_plan.render(repeat_plan.plan(root))
+            self.assertIn("- cells 1, scored repeats 2; 1 cell(s) below the target of 5", text)
+            self.assertIn("- missing to the target: 3 repeat(s) across 1 cell(s)", text)
+            self.assertIn("- recorded measurement-window time: 240.0 s over 2 repeat(s)", text)
+            self.assertIn("- the missing repeats add 360.0 s at each cell's recorded median window "
+                          "-> 600.0 s at the target of 5", text)
+            self.assertIn("- kind/w5_cron_fleet/airflow-k8s: 2 repeats, 3 missing; median window "
+                          "120.0 s over 2 recorded repeat(s); extra 360.0 s", text)
+            self.assertIn("round_overlay.py replaces existing repeat numbers only", text)
+            proc = self.run_cli(str(root), "--check")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("1 cell(s) below the target of 5", proc.stdout)
+
+    def test_a_cell_without_a_recorded_window_reports_its_gap_without_a_time(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "round"
+            self.write_repeat(root, "kind", "w1_sequential", "rustflow-k8s", 0, with_window=False)
+            record = repeat_plan.plan(root)
+            c = record["cells"][0]
+            self.assertEqual((c["missing"], c["median_window_ms"], c["extra_window_ms"],
+                              c["window_repeats"]), (4, None, None, 0))
+            self.assertEqual(record["totals"]["unestimated_cells"], 1)
+            text = repeat_plan.render(record)
+            self.assertIn("- kind/w1_sequential/rustflow-k8s: 1 repeat, 4 missing; window not "
+                          "recorded — extra time not estimated", text)
+            self.assertIn("1 cell(s) hold no readable window.json", text)
+            self.assertIn("(1 cell(s) not estimated)", text)
+            proc = self.run_cli(str(root), "--json")
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIsNone(json.loads(proc.stdout)["cells"][0]["median_window_ms"])
+
+    def test_window_ms_reads_end_minus_start_and_refuses_what_is_not_a_window(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "window.json").write_text(json.dumps({"start_ms": 1000, "end_ms": 3500}),
+                                           encoding="utf-8")
+            self.assertEqual(repeat_plan.window_ms(d), 2500.0)
+            (d / "window.json").write_text(json.dumps({"start_ms": 3500, "end_ms": 1000}),
+                                           encoding="utf-8")
+            self.assertIsNone(repeat_plan.window_ms(d))
+            (d / "window.json").write_text(json.dumps({"start_ms": True, "end_ms": 2000}),
+                                           encoding="utf-8")
+            self.assertIsNone(repeat_plan.window_ms(d))
+            (d / "window.json").write_text(json.dumps({"start_ms": 1000}), encoding="utf-8")
+            self.assertIsNone(repeat_plan.window_ms(d))
+            (d / "window.json").write_text("{not json", encoding="utf-8")
+            self.assertIsNone(repeat_plan.window_ms(d))
+            self.assertIsNone(repeat_plan.window_ms(d / "missing"))
+
+    def test_the_cli_refuses_an_empty_round_and_a_target_below_one(self):
+        with tempfile.TemporaryDirectory() as td:
+            empty = Path(td) / "empty"
+            empty.mkdir()
+            proc = self.run_cli(str(empty))
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("refused: no measured repeat", proc.stderr)
+            root = Path(td) / "round"
+            self.write_repeat(root, "single-host", "w1_sequential", "rustflow", 0)
+            proc = self.run_cli(str(root), "--target", "0")
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn("refused: target must be at least 1 repeat, got 0", proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
