@@ -275,6 +275,16 @@ the round README's correctness tables. A cell whose repeats recorded none of tho
 (never zeros), a cell covered by only some of its repeats says `(recorded in N of M repeats)`, and
 `--json` carries `effects` per cell.
 
+The cron window drain each cron repeat recorded is rendered too (RSI-034): the driver closes a
+window by draining the runs in flight and writes `drain` (`drained`, `waited_ms`, `still_pending`)
+into the repeat's `window.json` (ADR-041). Under `## Correctness` every cell whose repeats recorded
+one gets a line — on the 2026-12-21 round `single-host/w5_cron_fleet/rustflow: 3/3 repeats drained;
+waited ms p50 1002.00 [1002.00-1002.00]; still pending 0` and `kind/w5_cron_fleet/airflow-k8s: 0/3
+repeats drained; waited ms p50 3600761.00 [3600394.00-3602086.00]; still pending 113` — a partial
+record says `(recorded in N of M repeats)`, a round whose repeats recorded none reads `- cron window
+drain: not recorded in this round — ...`, cells that recorded none (every non-cron workload) are not
+printed, and `--json` carries `drain` per cell.
+
 ## Rules
 
 - No result is published without its manifest, raw files and a passing correctness gate.
